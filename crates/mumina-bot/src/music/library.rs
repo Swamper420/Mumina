@@ -6,6 +6,7 @@
 //! Like [`MusicCache`], every method is synchronous; reach them through
 //! [`AsyncMusicCache`](crate::music::AsyncMusicCache), which runs them on `spawn_blocking`.
 
+mod artist_info;
 mod async_api;
 mod history;
 mod playlist_kinds;
@@ -18,21 +19,22 @@ mod test_support;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mumina_protocol::MusicPlaylistKind;
+use mumina_protocol::{MusicPlaylistKind, MusicReleaseInfo};
 use rusqlite::Connection;
 
 use crate::BotError;
 use crate::music::cache::{CachedTrack, MusicCache, sqlite_err};
 use crate::music::playlist::TrackEntry;
 
+pub use artist_info::{cover_key_album, picture_key_artist};
 pub use playlists::clean_playlist_name;
 pub use queue::{QueuedSong, StoredQueue};
 pub use releases::{SavedReleases, same_artist};
 
 /// Plays remembered in the history (older ones are dropped).
 pub const MAX_HISTORY_ROWS: i64 = 5_000;
-/// Saved playlists per bot.
-pub const MAX_PLAYLISTS: i64 = 500;
+/// Saved playlists per bot, albums, EPs and singles included. They are listed in one frame.
+pub const MAX_PLAYLISTS: i64 = 1_500;
 
 pub(super) fn create_library_tables(conn: &Connection) -> Result<(), BotError> {
     conn.execute_batch(
@@ -70,7 +72,8 @@ pub(super) fn create_library_tables(conn: &Connection) -> Result<(), BotError> {
     .map_err(sqlite_err)?;
     playlist_kinds::migrate(conn)?;
     queue::create_tables(conn)?;
-    releases::create_tables(conn)
+    releases::create_tables(conn)?;
+    artist_info::create_tables(conn)
 }
 
 /// What the bot remembers about a song: enough to queue it again, cached or not.
@@ -165,6 +168,10 @@ pub struct PlaylistRow {
     pub artist: Option<String>,
     /// Songs whose covers stand for the playlist.
     pub cover_keys: Vec<String>,
+    /// What is known about an album.
+    pub release: MusicReleaseInfo,
+    /// Thumbnail key of the artist's picture, if there is one.
+    pub artist_key: Option<String>,
 }
 
 /// One song of a saved playlist, with its cache entry if it is saved.

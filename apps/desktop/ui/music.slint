@@ -224,7 +224,7 @@ export component MusicView inherits Rectangle {
                 return reject;
             }
             if e.text == Key.Return && MusicState.add-text != "" && !MusicState.add-is-link {
-                MusicState.search-youtube();
+                MusicState.search-online(true);
                 return accept;
             }
             // The bot's volume, in small steps.

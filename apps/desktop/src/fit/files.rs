@@ -2,6 +2,7 @@
 //! going through folders, picking, and dragging files onto a folder.
 use super::*;
 use crate::files::testing::{Browser, library};
+use mumina_client_core::SharedFilesView;
 use slint::Model;
 use slint::platform::Key;
 use std::time::{Duration, Instant};
@@ -19,8 +20,12 @@ struct Stage {
 
 impl Stage {
     fn new(size: (u32, u32), touch: bool) -> Self {
+        Self::over(library(), size, touch)
+    }
+
+    fn over(view: SharedFilesView, size: (u32, u32), touch: bool) -> Self {
         let screen = Screen::new();
-        let browser = Browser::new(library());
+        let browser = Browser::new(view);
         browser.main.ui.global::<Theme>().set_touch(touch);
         browser.main.ui.show().unwrap();
         browser.main.store().set_connected(true);
@@ -442,4 +447,112 @@ fn the_side_bar_folds() {
     assert_eq!(state.get_tree().row_count(), 3);
     let crumbs: Vec<_> = state.get_crumbs().iter().map(|c| c.key).collect();
     assert_eq!(crumbs, ["all", "c2", "f6", "f7", "f8"]);
+}
+
+#[test]
+fn the_side_buttons_walk_through_the_folders() {
+    use crate::pages::{Side, side_button};
+    let stage = Stage::new(LARGE, false);
+    let state = stage.state();
+    let store = stage.browser.main.store();
+    let press = |side| {
+        side_button(&stage.browser.main, side);
+        stage.look();
+    };
+    crate::pages::show(&stage.browser.main, crate::PageId::Files);
+    let first = state.get_place();
+    stage.go("c1");
+    stage.go("f1");
+    let item = state.get_items().row_data(0).unwrap().id;
+    state.invoke_choose(item, false, false);
+    // What is selected comes first.
+    press(Side::Back);
+    assert_eq!(
+        (state.get_place().as_str(), state.get_selection_count()),
+        ("f1", 0)
+    );
+    press(Side::Back);
+    assert_eq!(state.get_place(), "c1");
+    press(Side::Forward);
+    assert_eq!(state.get_place(), "f1");
+    press(Side::Forward);
+    assert_eq!(state.get_place(), "f1", "nothing further ahead");
+    // A search is a step too, and going back and forth between the two ends.
+    state.set_query("a".into());
+    state.set_search_open(true);
+    state.invoke_filters_changed();
+    press(Side::Back);
+    assert_eq!(
+        (state.get_place().as_str(), state.get_query().as_str()),
+        ("f1", "")
+    );
+    press(Side::Back);
+    press(Side::Back);
+    assert_eq!(state.get_place(), first);
+    // Out of the page, and in again where it was left.
+    press(Side::Back);
+    assert_eq!(store.get_page(), crate::PageId::None);
+    press(Side::Back);
+    assert_eq!(store.get_page(), crate::PageId::None);
+    press(Side::Forward);
+    assert_eq!(store.get_page(), crate::PageId::Files);
+    press(Side::Forward);
+    assert_eq!(state.get_place(), "c1");
+    // Forward does nothing behind a dialog.
+    press(Side::Back);
+    state.set_limits_open(true);
+    press(Side::Forward);
+    assert_eq!(state.get_place(), first);
+}
+
+#[test]
+fn files_posted_in_chat_can_be_deleted() {
+    let mut view = library();
+    let post = view.files.iter().position(|f| !f.in_library).unwrap();
+    let kept = view
+        .files
+        .iter()
+        .position(|f| f.in_library && f.message_id.is_some());
+    let kept = kept.unwrap();
+    for (n, file) in view.files.iter_mut().enumerate() {
+        file.can_manage = n == post || n == kept;
+    }
+    let id = |n: usize| view.files[n].media_id.clone();
+    let (post, kept) = (id(post), id(kept));
+    let other = view.files.iter().find(|f| !f.can_manage && !f.in_library);
+    let other = other.unwrap().media_id.clone();
+    let stage = Stage::over(view, LARGE, false);
+    let state = stage.state();
+    state.set_query("".into());
+    let ask = |id: &str| {
+        // Every file, whatever folder it is in.
+        state.invoke_go("all".into());
+        state.set_query(".".into());
+        state.invoke_filters_changed();
+        state.invoke_choose(id.into(), false, false);
+        stage.look();
+        assert_eq!(state.get_selection_count(), 1);
+        state.invoke_act(FileAction::Delete);
+        state.get_subject().can_delete
+    };
+    assert!(ask(&post));
+    assert!(state.get_confirm_open());
+    let text = state.get_confirm_text();
+    assert!(text.ends_with("It disappears from the chat too."), "{text}");
+    assert_eq!(state.get_confirm_option(), "");
+    stage.shot("large-delete-post");
+    state.set_confirm_open(false);
+
+    // A library file may stay in the chat.
+    assert!(ask(&kept));
+    let text = state.get_confirm_text();
+    assert!(
+        text.ends_with("It stays in the chat it was posted in."),
+        "{text}"
+    );
+    assert_eq!(state.get_confirm_option(), "Also delete from the chat");
+    state.set_confirm_open(false);
+
+    assert!(!ask(&other));
+    assert!(!state.get_confirm_open());
 }

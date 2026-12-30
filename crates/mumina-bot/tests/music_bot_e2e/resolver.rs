@@ -76,6 +76,21 @@ impl MockResolver {
     }
 }
 
+fn roadtrip() -> ResolvedRelease {
+    ResolvedRelease {
+        title: "Roadtrip Mix".into(),
+        url: "https://www.youtube.com/playlist?list=PLroadtrip".into(),
+        thumbnail_url: Some(
+            "https://yt3.googleusercontent.com/roadtrip-cover=w544-h544-l90-rj".into(),
+        ),
+        info: MusicReleaseInfo {
+            kind: Some(MusicReleaseKind::Ep),
+            year: Some(1999),
+        },
+        artist: None,
+    }
+}
+
 impl MediaResolver for MockResolver {
     fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
         Box::pin(async { Ok(Some("2020.01.01".into())) })
@@ -151,6 +166,33 @@ impl MediaResolver for MockResolver {
         })
     }
 
+    fn search_songs<'a>(
+        &'a self,
+        _query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(async move {
+            self.search_calls.fetch_add(1, Ordering::SeqCst);
+            let songs = ["https://www.youtube.com/watch?v=aaaaaaaaaaa"];
+            let songs = songs.iter().map(|url| self.tracks[*url].0.clone());
+            Ok(songs.take(limit).collect())
+        })
+    }
+
+    fn search_albums<'a>(
+        &'a self,
+        _query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedRelease>, String>> {
+        Box::pin(async move {
+            let album = ResolvedRelease {
+                artist: Some("Mock Artist".into()),
+                ..roadtrip()
+            };
+            Ok([album].into_iter().take(limit).collect())
+        })
+    }
+
     fn search_channels<'a>(
         &'a self,
         _query: &'a str,
@@ -160,9 +202,9 @@ impl MediaResolver for MockResolver {
             let channels = vec![ResolvedChannel {
                 id: "UC_mock_artist".into(),
                 name: "Mock Artist".into(),
-                url: "https://www.youtube.com/@MockArtist".into(),
-                subscribers: Some(125_000),
-                description: Some("Official artist channel".into()),
+                url: "https://www.youtube.com/channel/UC_mock_artist".into(),
+                description: Some("125K monthly audience".into()),
+                thumbnail_url: None,
             }];
             Ok(channels.into_iter().take(limit).collect())
         })
@@ -174,15 +216,10 @@ impl MediaResolver for MockResolver {
         max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
         Box::pin(async move {
-            let releases = vec![ResolvedRelease {
-                title: "Roadtrip Mix".into(),
-                url: "https://www.youtube.com/playlist?list=PLroadtrip".into(),
-                track_count: Some(3),
-                thumbnail_url: None,
-            }];
             Ok(ResolvedChannelReleases {
                 channel_name: "Mock Artist".into(),
-                releases: releases.into_iter().take(max_releases).collect(),
+                picture_url: Some("https://127.0.0.1:1/picture.jpg".into()),
+                releases: [roadtrip()].into_iter().take(max_releases).collect(),
             })
         })
     }

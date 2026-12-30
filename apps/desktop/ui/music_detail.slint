@@ -57,7 +57,7 @@ component HeroButtons inherits HorizontalLayout {
         horizontal-stretch: 0;
         text: "New releases";
         icon: @image-url("icons/refresh.svg");
-        tip: "Check YouTube for releases by this artist that are not here yet";
+        tip: "Check YouTube Music for releases by this artist that are not here yet";
         clicked => { root.new-releases(); }
     }
     AeroButton {
@@ -199,7 +199,7 @@ export component ArtistHero inherits Hero {
     card: MusicState.artist-card;
     kind: "ARTIST";
     title: MusicState.artist-name;
-    facts: MusicState.artist-card.detail;
+    facts: MusicState.artist-facts;
     play(how) => { MusicState.artist-action(MusicState.artist-name, how); }
     more(x, y) => { MusicState.open-card-menu(MusicState.artist-card, x, y); }
 }
@@ -210,7 +210,7 @@ export component DetailPane inherits VerticalLayout {
     Hero {
         short: root.short;
         card: MusicState.detail-card;
-        kind: MusicState.detail-card.kind == 1 ? "ALBUM" : MusicState.detail-card.kind == 2 ? "DISCOGRAPHY" : "PLAYLIST";
+        kind: MusicState.detail-card.kind == 1 ? (MusicState.detail-card.release == 1 ? "EP" : MusicState.detail-card.release == 2 ? "SINGLE" : "ALBUM") : MusicState.detail-card.kind == 2 ? "DISCOGRAPHY" : "PLAYLIST";
         title: MusicState.detail-card.title;
         link: MusicState.detail-artist;
         facts: MusicState.detail-facts;

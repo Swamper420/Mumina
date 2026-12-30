@@ -26,10 +26,14 @@ impl MusicWin {
     }
 
     pub(super) fn open_card_menu(&self, card: MusicCard, x: f32, y: f32) {
-        let menu = if card.kind == cards::ARTIST {
-            MusicMenu::Artist
-        } else {
-            MusicMenu::Playlist
+        let menu = match card.kind {
+            cards::ARTIST => MusicMenu::Artist,
+            cards::ONLINE_ALBUM => {
+                let artist = self.online_artist_of(card.id).unwrap_or_default();
+                self.state().set_menu_artist(artist.into());
+                MusicMenu::Online
+            }
+            _ => MusicMenu::Playlist,
         };
         self.state().set_menu_card(card);
         self.open_menu(menu, x, y);

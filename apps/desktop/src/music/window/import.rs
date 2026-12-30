@@ -192,6 +192,7 @@ impl MusicWin {
                 url: release.url,
                 kind: MusicPlaylistKind::Album,
                 artist: Some(run.artist_name.clone()),
+                release: release.release,
             },
         };
         let bot = run.bot;
@@ -257,7 +258,7 @@ impl MusicWin {
             }
         } else {
             let mut parts = vec![format!(
-                "Imported {} album{}",
+                "Imported {} release{}",
                 run.imported,
                 if run.imported == 1 { "" } else { "s" }
             )];

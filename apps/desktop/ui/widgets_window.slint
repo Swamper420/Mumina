@@ -219,8 +219,8 @@ export component ResizeEdges inherits Rectangle {
     }
 }
 
-/// Header of a view shown as a page of the main window: Back (Esc or the mouse back button
-/// work too), the view's icon and title, and Detach to move it into its own window.
+/// Header of a view shown as a page of the main window: Back (Esc and the mouse back button
+/// lead there too), the view's icon and title, and Detach to move it into its own window.
 export component PageHeader inherits Rectangle {
     in property <image> icon;
     in property <string> title;
@@ -241,7 +241,7 @@ export component PageHeader inherits Rectangle {
         FlatIconButton {
             icon: @image-url("icons/arrow-left.svg");
             icon-size: Theme.touch ? 16px : 14px;
-            tip: "Back (Esc or the mouse back button)";
+            tip: "Back to the chat (Esc)";
             sound: 7;
             height: Theme.touch ? 38px : 28px;
             width: Theme.touch ? 44px : 40px;

@@ -232,6 +232,7 @@ fn install(app: &Rc<ArcadeMenu>) {
             }
         },
         |_| {},
+        |_| {},
     );
 }
 

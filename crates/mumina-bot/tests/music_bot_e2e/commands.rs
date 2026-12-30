@@ -237,6 +237,14 @@ async fn music_bot_commands_caching_and_stereo_playback_e2e() {
         .expect("send !stop");
     wait_bot_reply(&human, bot_pk, "Stopped playback.").await;
 
+    // Words after !play are a song on YouTube Music. The queue was idle, so it starts at once.
+    human
+        .send_chat_message(1, "!play alpha track".into(), None)
+        .await
+        .expect("send !play");
+    wait_bot_reply(&human, bot_pk, "#6").await;
+    assert_eq!(resolver.search_calls.load(Ordering::SeqCst), 2);
+
     pump_task.abort();
     drop(engine);
     if let Ok(bot) = Arc::try_unwrap(bot) {

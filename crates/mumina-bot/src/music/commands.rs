@@ -56,6 +56,8 @@ pub enum MusicCommand {
     AddUrl(String),
     /// `!playlist {url} [{offset}]` — add playlist items starting from 1-based `offset` (default 1).
     AddPlaylist { url: String, offset: usize },
+    /// `!play {keywords}` — add the best match on YouTube Music.
+    PlaySong(String),
     /// `!yplay {keywords}` — search YouTube and add the first result to the playlist.
     YoutubePlay(String),
     /// `!seek <1:30 | +15 | -10>` — seek inside the current song.
@@ -85,8 +87,9 @@ pub const MUSIC_HELP_TEXT: &str = "\
 Music commands:\n\
   {p}url <url> — add YouTube, SoundCloud, etc.\n\
   {p}playlist <url> [offset] — add a playlist starting from item #offset\n\
-  {p}yplay <keywords> — add the first YouTube search result\n\
-  {p}play [num] ({p}p) — resume / start playing (or jump to #num)\n\
+  {p}play <keywords> ({p}p) — add a song from YouTube Music\n\
+  {p}yplay <keywords> — add the first YouTube video found\n\
+  {p}play [num] — resume / start playing (or jump to #num)\n\
   {p}pause · {p}stop · {p}skip · {p}prev · {p}seek <1:30|+15|-10>\n\
   {p}volume [0-100] — get or set volume\n\
   {p}now ({p}np) — show current song · {p}queue [page] ({p}q) — show playlist\n\
@@ -137,7 +140,10 @@ pub fn parse_music_command(prefix: &str, body: &str) -> Option<Result<MusicComma
             } else {
                 match parse_positive_usize(arg) {
                     Some(num) => MusicCommand::Play(Some(num)),
-                    None => return usage("play [number] (1-based playlist index)"),
+                    None if arg.bytes().all(|b| b.is_ascii_digit()) => {
+                        return usage("play [number | song]");
+                    }
+                    None => MusicCommand::PlaySong(arg.to_string()),
                 }
             }
         }
@@ -274,10 +280,10 @@ mod tests {
             Some(Ok(MusicCommand::Play(Some(12))))
         );
         assert!(matches!(parse_music_command("!", "!play 0"), Some(Err(_))));
-        assert!(matches!(
-            parse_music_command("!", "!play abc"),
-            Some(Err(_))
-        ));
+        assert_eq!(
+            parse_music_command("!", "!play 99 red balloons"),
+            Some(Ok(MusicCommand::PlaySong("99 red balloons".into())))
+        );
 
         assert_eq!(
             parse_music_command("!", "!skip"),

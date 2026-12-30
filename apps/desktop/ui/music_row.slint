@@ -331,11 +331,13 @@ export component EmptyText inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     in property <image> icon: @image-url("icons/music.svg");
+    // Only the text and the buttons (phones held sideways have no room for more).
+    in property <bool> compact;
     VerticalLayout {
         alignment: center;
-        padding: 24px;
+        padding: root.compact ? 8px : 24px;
         spacing: 8px;
-        HorizontalLayout {
+        if !root.compact: HorizontalLayout {
             alignment: center;
             Rectangle {
                 width: 52px;
@@ -360,7 +362,7 @@ export component EmptyText inherits Rectangle {
             horizontal-alignment: center;
             wrap: word-wrap;
         }
-        if root.hint != "": Muted {
+        if root.hint != "" && !root.compact: Muted {
             text: root.hint;
             horizontal-alignment: center;
             wrap: word-wrap;

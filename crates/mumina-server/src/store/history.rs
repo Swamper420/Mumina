@@ -4,7 +4,7 @@ use super::{
 use mumina_protocol::{
     ChannelId, ChatMessageDto, HistoryQuery, PublicKeyBytes, search::match_token,
 };
-use rusqlite::{params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::{collections::HashMap, sync::Arc};
 
 impl ServerStore {
@@ -148,6 +148,37 @@ fn read_page(
         .conn
         .lock()
         .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+    read_rows(inner, &conn, channel_id, selection, values, limit)
+}
+
+/// One message as the chat shows it now.
+pub(super) fn read_message(
+    inner: &ServerStoreInner,
+    conn: &Connection,
+    message_id: i64,
+) -> Result<Option<ChatMessageDto>, ServerError> {
+    let channel_id: Option<ChannelId> = conn
+        .query_row(
+            "SELECT channel_id FROM messages WHERE id = ?1",
+            [message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(channel_id) = channel_id else {
+        return Ok(None);
+    };
+    let (mut found, _) = read_rows(inner, conn, channel_id, "m.id = ?2", &[message_id], 1)?;
+    Ok(found.pop())
+}
+
+fn read_rows(
+    inner: &ServerStoreInner,
+    conn: &Connection,
+    channel_id: ChannelId,
+    selection: &str,
+    values: &[i64],
+    limit: usize,
+) -> Result<(Vec<ChatMessageDto>, bool), ServerError> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.id,m.sender_pubkey,m.sender_nickname,m.created_at_ms,m.edited_at_ms,
                 m.deleted_at_ms,m.body_nonce,m.body_ciphertext,
@@ -182,13 +213,13 @@ fn read_page(
         let attachments = if deleted_at_unix_ms.is_some() {
             Vec::new()
         } else {
-            interactions::message_attachments(&conn, &inner.storage_key, id)?
+            interactions::message_attachments(conn, &inner.storage_key, id)?
         };
         out.push(ChatMessageDto {
-            mentions: interactions::mentions(&conn, id)?,
-            reactions: interactions::reactions(&conn, id)?,
+            mentions: interactions::mentions(conn, id)?,
+            reactions: interactions::reactions(conn, id)?,
             reply: if row.get::<_, bool>(9)? && deleted_at_unix_ms.is_none() {
-                social::preview(&conn, &inner.storage_key, channel_id, id)?
+                social::preview(conn, &inner.storage_key, channel_id, id)?
             } else {
                 None
             },

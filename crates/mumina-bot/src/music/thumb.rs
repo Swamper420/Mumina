@@ -76,6 +76,28 @@ pub(crate) fn remote_cover_urls(key: &str, px: u16) -> Vec<String> {
         .collect()
 }
 
+/// Whether a release's picture is its album cover, not one of a video of it.
+#[must_use]
+pub(crate) fn is_album_cover(url: &str) -> bool {
+    [
+        "https://yt3.googleusercontent.com/",
+        "https://lh3.googleusercontent.com/",
+    ]
+    .iter()
+    .any(|host| url.starts_with(host))
+}
+
+/// An album cover of about `px` a side: they are served in any size.
+#[must_use]
+pub(crate) fn album_cover_url(url: &str, px: u16) -> String {
+    let sized = url.rsplit_once("=w").and_then(|(base, size)| {
+        let (_, rest) = size.split_once("-h")?;
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        Some(format!("{base}=w{px}-h{px}{rest}"))
+    });
+    sized.unwrap_or_else(|| url.to_string())
+}
+
 impl PreviewThumbCache {
     pub(crate) fn register_url(&mut self, key: String, url: String) {
         if !self.urls.contains_key(&key) {
@@ -432,7 +454,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs network access"]
     async fn live_covers_are_square_pictures() {
-        use crate::music::youtube_topic::fetch_release_tab;
+        use crate::music::youtube_music::YouTubeMusic;
         mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::new();
         let mut covers = Vec::new();
@@ -442,9 +464,9 @@ mod tests {
             }
         }
         let channel = "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg";
-        let found = fetch_release_tab(&http, channel, 5)
-            .await
-            .expect("releases");
+        let music = YouTubeMusic::new(http.clone());
+        let found = music.artist(channel, 5).await.expect("releases");
+        covers.push((found.picture_url.expect("picture"), 512));
         for release in found.releases {
             covers.push((release.thumbnail_url.expect("cover"), 96));
         }

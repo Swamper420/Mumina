@@ -9,6 +9,7 @@ use tokio::sync::{RwLock, mpsc};
 use tracing::debug;
 
 use crate::config::ServerError;
+use crate::server::chat::broadcast_chat;
 use crate::state::ServerState;
 use crate::store::ServerStore;
 use crate::transport::{PeerRecv, PeerSend};
@@ -53,7 +54,7 @@ pub async fn handle_files_stream(
             Some(session) => session.peer.is_admin,
             None => break,
         };
-        let replies = answer(frame, account, is_admin, &store).await;
+        let replies = answer(frame, account, is_admin, &store, &state).await;
         for reply in replies {
             if reply_tx.send(reply).await.is_err() {
                 break;
@@ -70,6 +71,7 @@ async fn answer(
     account: AccountId,
     is_admin: bool,
     store: &ServerStore,
+    state: &RwLock<ServerState>,
 ) -> Vec<FilesFrame> {
     let done = |request_id: u64, result: Result<(), ServerError>| match result {
         Ok(()) => vec![FilesFrame::Done { request_id }],
@@ -106,10 +108,25 @@ async fn answer(
         FilesFrame::Remove {
             request_id,
             media_id,
+            from_chat: false,
         } => {
             let result = store.remove_from_library(media_id, account, is_admin).await;
             done(request_id, result.map(drop))
         }
+        FilesFrame::Remove {
+            request_id,
+            media_id,
+            from_chat: true,
+        } => match store.delete_shared_file(media_id, account, is_admin).await {
+            Ok(changes) => {
+                let targets = state.read().await.all_chat_txs();
+                for change in changes {
+                    broadcast_chat(&targets, change).await;
+                }
+                done(request_id, Ok(()))
+            }
+            Err(err) => done(request_id, Err(err)),
+        },
         FilesFrame::CreateFolder {
             request_id,
             place,

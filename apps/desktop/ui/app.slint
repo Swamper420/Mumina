@@ -84,6 +84,13 @@ export component AppWindow inherits Window {
         true
     }
 
+    // Something is open over the chat or a page.
+    public pure function overlay-open() -> bool {
+        MenuState.kind != 0 || ModerationState.open || MediaState.lightbox-open || MediaState.player-open
+            || Store.share-fullscreen || SettingsState.open || ShareDialogState.open || EditHistoryState.open
+            || Store.emoji-picker-open || ChannelDialogState.mode != 0 || ConnectState.open
+    }
+
     // Esc: close the top-most menu, viewer or dialog of the main window; false when none is open.
     function close-overlay() -> bool {
         if MenuState.kind != 0 {

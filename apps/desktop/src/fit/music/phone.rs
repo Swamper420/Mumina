@@ -84,16 +84,22 @@ fn dialogs_and_pages(size: (u32, u32)) {
     assert!(stage.finds((right, right), (bottom - 45., bottom - 8.), import));
     stage.state().invoke_artist_close();
 
-    // The button at the end of the results. (What the import said is gone after a while.)
+    // The buttons at the end of the results. (What the import said is gone after a while.)
     stage.state().set_status_text("".into());
     stage.state().invoke_go(MusicTab::Queue);
     search(&mut stage, "harbor");
     stage.look();
     stage.screen.scroll_down(w / 2., h * 0.7);
     stage.look();
-    let youtube = |r: &MusicRequest| matches!(r, MusicRequest::Search { .. });
+    let videos = |r: &MusicRequest| matches!(r, MusicRequest::Search { music: false, .. });
+    let music = |r: &MusicRequest| matches!(r, MusicRequest::Search { music: true, .. });
     let end = if w > h { h - 52. } else { h - 64. };
-    assert!(stage.finds((w / 2., w / 2.), (end - 50., end - 10.), youtube));
+    assert!(stage.finds((w / 2., w / 2.), (end - 40., end - 10.), videos));
+    stage.back();
+    stage.look();
+    stage.screen.scroll_down(w / 2., h * 0.7);
+    stage.look();
+    assert!(stage.finds((w / 2., w / 2.), (end - 100., end - 60.), music));
     stage.back();
     stage.back();
     assert!(!stage.state().get_search_open());

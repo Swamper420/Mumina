@@ -1,5 +1,6 @@
 // What the top box finds among everything the bot has: artists, albums, playlists and songs, the
-// best of each first. YouTube is only searched with its own button (or Ctrl+Enter).
+// best of each first. YouTube Music (songs, artists and albums) and YouTube (videos) are only searched
+// with their own buttons (or Ctrl+Enter).
 
 import { Theme } from "theme.slint";
 import { AeroButton, LinkButton, ScrollView, TipArea, UiSound } from "widgets.slint";
@@ -51,13 +52,22 @@ component CardTile inherits Rectangle {
     background: ta.pressed ? Theme.row-selected : ta.has-hover ? Theme.row-hover-accent : #ffffff06;
     accessible-role: button;
     accessible-label: root.card.title;
-    accessible-action-default => { MusicState.visit(root.card); }
+    // What is found online is not in the library: it has no page, only things to do with it.
+    property <bool> online: root.card.kind >= 4;
+    function open(x: length, y: length) {
+        if root.online {
+            MusicState.open-card-menu(root.card, x, y);
+        } else {
+            MusicState.visit(root.card);
+        }
+    }
+    accessible-action-default => { root.open(root.absolute-position.x, root.absolute-position.y + root.height); }
     ta := TipArea {
         mouse-cursor: pointer;
         clicked => {
             if !self.long-pressed {
                 UiSound.play(6);
-                MusicState.visit(root.card);
+                root.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         pointer-event(e) => {
@@ -95,20 +105,28 @@ component CardTile inherits Rectangle {
     }
 }
 
-/// Up to two rows of cards with a link to the rest.
+/// The first rows of cards with a link to the rest: their own page, or (group 0) more rows here.
 component CardGroup inherits VerticalLayout {
     in property <string> title;
     in property <[MusicCard]> cards;
     in property <int> group;
     in property <length> space;
+    in property <int> rows: 2;
+    property <bool> open;
     property <int> cols: max(1, floor(root.space / (Theme.touch ? 170px : 200px)));
-    property <int> shown: min(root.cards.length, 2 * root.cols);
+    property <int> shown: root.open ? root.cards.length : min(root.cards.length, root.rows * root.cols);
     property <length> tile: Theme.touch ? 62px : 52px;
     property <length> gap: 6px;
     GroupTitle {
         text: root.title;
         link: root.cards.length > root.shown ? "Show all " + root.cards.length : "";
-        show-all => { MusicState.show-group(root.group); }
+        show-all => {
+            if root.group == 0 {
+                root.open = true;
+            } else {
+                MusicState.show-group(root.group);
+            }
+        }
     }
     Rectangle {
         height: ceil(root.shown / root.cols) * (root.tile + root.gap);
@@ -179,18 +197,35 @@ component SongGroup inherits VerticalLayout {
     Rectangle { height: 6px; }
 }
 
-component YouTubeButton inherits HorizontalLayout {
-    in property <bool> prominent;
+component VideoLink inherits HorizontalLayout {
     alignment: center;
-    AeroButton {
-        height: Theme.touch ? 48px : 32px;
-        max-width: 460px;
-        text: "Search YouTube for “" + (MusicState.add-text.character-count > 40 ? "this" : MusicState.add-text) + "”";
-        icon: @image-url("icons/search.svg");
-        primary: root.prominent;
-        tip: "Ctrl+Enter";
-        clicked => { MusicState.search-youtube(); }
+    LinkButton {
+        height: Theme.touch ? 40px : 18px;
+        text: "Search videos on YouTube instead";
+        tip: "For what YouTube Music does not have";
+        clicked => { MusicState.search-online(false); }
     }
+}
+
+/// The ways on from what the bot has.
+component OnlineButtons inherits VerticalLayout {
+    in property <bool> prominent;
+    property <string> words: MusicState.add-text.character-count > 40 ? "this" : MusicState.add-text;
+    spacing: Theme.touch ? 8px : 10px;
+    padding-top: 6px;
+    HorizontalLayout {
+        alignment: center;
+        AeroButton {
+            height: Theme.touch ? 48px : 32px;
+            max-width: 460px;
+            text: "Search YouTube Music for “" + root.words + "”";
+            icon: @image-url("icons/search.svg");
+            primary: root.prominent;
+            tip: "Songs, artists and albums (Ctrl+Enter)";
+            clicked => { MusicState.search-online(true); }
+        }
+    }
+    VideoLink { }
 }
 
 component Overview inherits Rectangle {
@@ -199,9 +234,10 @@ component Overview inherits Rectangle {
     property <length> space: root.width - (Theme.touch ? 24px : 36px);
     if root.nothing: EmptyText {
         icon: @image-url("icons/search.svg");
+        compact: root.height < 270px;
         text: MusicState.found-loading ? "Searching…" : "Nothing here matches “" + MusicState.add-text + "”";
         hint: MusicState.found-loading ? "" : "This looks through your artists, albums, playlists and songs.";
-        if !MusicState.found-loading: YouTubeButton { prominent: true; }
+        if !MusicState.found-loading: OnlineButtons { prominent: true; }
     }
     if !root.nothing: ScrollView {
         content-y <=> MusicState.found-scroll;
@@ -254,7 +290,49 @@ component Overview inherits Rectangle {
                 most: 3;
                 show-all => { MusicState.show-found-queue(); }
             }
-            YouTubeButton { }
+            OnlineButtons { }
+        }
+    }
+}
+
+/// What YouTube Music has.
+component MusicResults inherits Rectangle {
+    property <length> space: root.width - (Theme.touch ? 24px : 36px);
+    property <bool> nothing: MusicState.search-results.length == 0 && MusicState.online-artists.length == 0 && MusicState.online-albums.length == 0;
+    if root.nothing: EmptyText {
+        icon: @image-url("icons/search.svg");
+        compact: root.height < 270px;
+        text: MusicState.search-loading ? "Searching YouTube Music…" : "Nothing found on YouTube Music";
+        hint: MusicState.search-loading ? "" : "Try different words, or paste a link.";
+        if !MusicState.search-loading: VideoLink { }
+    }
+    if !root.nothing: ScrollView {
+        VerticalLayout {
+            padding: 8px;
+            padding-left: Theme.touch ? 8px : 12px;
+            padding-right: Theme.touch ? 16px : 24px;
+            padding-bottom: 12px;
+            spacing: 2px;
+            alignment: start;
+            if MusicState.online-artists.length > 0: CardGroup {
+                title: "Artists";
+                cards: MusicState.online-artists;
+                space: root.space;
+                rows: 1;
+            }
+            if MusicState.online-albums.length > 0: CardGroup {
+                title: "Albums, EPs and singles";
+                cards: MusicState.online-albums;
+                space: root.space;
+            }
+            if MusicState.search-results.length > 0: SongGroup {
+                title: "Songs";
+                songs: MusicState.search-results;
+                total: MusicState.search-results.length;
+                most: MusicState.search-results.length;
+                list: 4;
+            }
+            VideoLink { }
         }
     }
 }
@@ -265,8 +343,8 @@ export component SearchPane inherits VerticalLayout {
         can-go-back: root.group != 0;
         back => { MusicState.show-group(0); }
         title: root.group == 1 ? "Artists" : root.group == 2 ? "Albums" : root.group == 3 ? "Playlists"
-            : root.group == 4 ? "Songs" : root.group == 5 ? "YouTube" : "Results";
-        facts: root.group == 5 ? (MusicState.search-loading ? "Searching for “" : "Best matches for “") + MusicState.search-query + "”"
+            : root.group == 4 ? "Songs" : root.group == 5 ? "YouTube Music" : root.group == 6 ? "YouTube" : "Results";
+        facts: root.group >= 5 ? (MusicState.search-loading ? "Searching for “" : "Best matches for “") + MusicState.search-query + "”"
             : "for “" + MusicState.add-text + "”" + (root.group == 4 ? "  ·  " + MusicState.found-songs-total : "");
         HeaderButton {
             text: Theme.touch ? "" : "Close";
@@ -286,17 +364,18 @@ export component SearchPane inherits VerticalLayout {
             rows: MusicState.found-songs;
             list: 5;
         }
-        if root.group == 5 && MusicState.search-results.length == 0: EmptyText {
+        if root.group == 5: MusicResults { }
+        if root.group == 6 && MusicState.search-results.length == 0: EmptyText {
             icon: @image-url("icons/search.svg");
             text: MusicState.search-loading ? "Searching YouTube…" : "No matching videos found";
             hint: MusicState.search-loading ? "" : "Try different words, or paste a link.";
         }
-        if root.group == 5: SongList {
+        if root.group == 6: SongList {
             rows: MusicState.search-results;
             list: 4;
         }
     }
     if MusicState.selected-count > (Theme.touch ? 0 : 1): SelectionBar {
-        list: root.group == 0 ? -1 : root.group == 5 ? 4 : 5;
+        list: root.group == 0 ? -1 : root.group >= 5 ? 4 : 5;
     }
 }

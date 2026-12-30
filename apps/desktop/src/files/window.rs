@@ -3,6 +3,7 @@ use super::{
     FilesPresenter, FilesState, FilesUi, FilesWindow, Place, actions, attach, back, close, detach,
     player, preferences, transfers,
 };
+use crate::pages;
 use slint::ComponentHandle as _;
 use std::rc::Rc;
 
@@ -199,6 +200,8 @@ pub(super) fn wire_window(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, own: &File
     let w3 = Rc::downgrade(ui);
     let a1 = Rc::downgrade(app);
     let a2 = Rc::downgrade(app);
+    let w4 = Rc::downgrade(ui);
+    let a3 = Rc::downgrade(app);
     crate::window::wire_detached_window(
         own,
         move |focused| {
@@ -219,6 +222,19 @@ pub(super) fn wire_window(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, own: &File
         move |path| {
             if let (Some(ui), Some(app)) = (w3.upgrade(), a2.upgrade()) {
                 transfers::queue_uploads(&app, &ui, vec![path]);
+            }
+        },
+        move |side| {
+            if let (Some(ui), Some(app)) = (w4.upgrade(), a3.upgrade())
+                && !pages::is_ptt(&app, side)
+            {
+                let fs = ui.state();
+                match side {
+                    pages::Side::Back => {
+                        fs.invoke_step_back();
+                    }
+                    pages::Side::Forward => fs.invoke_step_forward(),
+                }
             }
         },
     );

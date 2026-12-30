@@ -215,11 +215,13 @@ impl SharedFiles {
         .await
     }
 
-    /// Take a file out of the library (the server deletes it unless a chat message carries it).
-    pub async fn remove(&self, media_id: String) -> Result<(), ClientError> {
+    /// Take a file out of the library. The server deletes it unless a chat message carries it;
+    /// with `from_chat` it is deleted from chat too.
+    pub async fn remove(&self, media_id: String, from_chat: bool) -> Result<(), ClientError> {
         self.request(|request_id| FilesFrame::Remove {
             request_id,
             media_id,
+            from_chat,
         })
         .await
     }

@@ -100,6 +100,8 @@ mod tests {
             },
             artist: artist.map(Into::into),
             cover_keys: Vec::new(),
+            release: Default::default(),
+            artist_key: None,
         }
     }
 

@@ -12,6 +12,7 @@ mod chat;
 mod control;
 mod files;
 mod media;
+mod music_release;
 mod probe;
 pub mod search;
 mod video;
@@ -56,6 +57,7 @@ pub use media::{
     MAX_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_CHUNK_BYTES, MediaDetails, MediaDownloadRequest,
     MediaThumbnailResponse, UPLOAD_CANCELLED, UploadOptions, normalize_transfer_chunk_bytes,
 };
+pub use music_release::{MusicReleaseInfo, MusicReleaseKind};
 pub use probe::{
     MAX_PROBE_BYTES, MAX_PROBE_DURATION_MS, MAX_PROBE_RECORD_BYTES, PROBE_RECORD_HEADER_LEN,
     PROBE_REPORT_INTERVAL_MS, PROBE_VERSION, ProbeRecordHeader, ProbeRecordKind, ProbeRefusal,

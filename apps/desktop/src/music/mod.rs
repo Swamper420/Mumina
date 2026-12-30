@@ -62,6 +62,7 @@ struct Local {
     load_again: bool,
     bar_bot: Option<u16>,
     thumbs: Thumbs,
+    way: window::way::Way,
 }
 
 impl Local {
@@ -89,13 +90,18 @@ pub(super) fn parse_thumb_id(id: &str) -> Option<(u16, u16, &str)> {
     ))
 }
 
+/// Show the player on the bot the bar is about.
+pub fn open(app: &Rc<MusicPresenter>) {
+    let bot = app.model.local.borrow().bar_bot;
+    window::open_for(app, bot);
+}
+
 pub fn install(app: &Rc<MusicPresenter>) {
     let bar = app.ui.global::<MusicBar>();
     let a = Rc::downgrade(app);
     bar.on_open(move || {
         if let Some(app) = a.upgrade() {
-            let bot = app.model.local.borrow().bar_bot;
-            window::open_for(&app, bot);
+            open(&app);
         }
     });
     let a = Rc::downgrade(app);
@@ -198,6 +204,7 @@ pub fn close(app: &MusicPresenter) {
 
 /// Leave the player page (Back, Esc, mouse back, or another page opening).
 pub fn back(app: &Rc<MusicPresenter>) {
+    crate::pages::left(app, crate::PageId::Music);
     window::close(app);
     update_timer(app);
 }

@@ -39,6 +39,7 @@ find again only by scrolling through each channel's history. Constraints:
    still carries it, so chat history never loses an attachment. Otherwise the row and the
    encrypted blob are deleted. Attachments of deleted chat messages are still never
    garbage-collected, because bots reuse `media_id`s (the music bot's thumbnails).
+   *Extended after v10.0.0, see the amendment below.*
 6. **Renames are for library files only.** A chat attachment's name is part of what its sender
    posted. A rename re-encrypts the stored filename under a fresh nonce.
 7. **Desktop: its own window.** `FilesWindow` is a frameless Slint window like Draw & Guess, with
@@ -55,3 +56,21 @@ find again only by scrolling through each channel's history. Constraints:
   people's disks.
 - The `is_bot` flag of `known_peers` is now persisted, so the list can mark files uploaded by
   bots.
+
+## Amendment (after v10.0.0): deleting files that are posted in chat
+
+Files that were only posted in chat could not be deleted from Files by anybody, not even by an admin.
+The button was greyed out, and the server refused.
+
+- `FilesFrame::Remove` has a `from_chat` flag. With it, the server deletes the file from the library
+  and from every message that carries it. The uploader or an admin may do this, whoever posted the
+  message. A message that has text or other attachments stays, and one with nothing left in it is
+  deleted. Everyone's chat is updated at once.
+- Files lists the same picture once, however often it was uploaded, so all posts of it that the person
+  may delete go together.
+- Without the flag nothing changed: a library file that is also in chat stays there. The dialog offers
+  *Also delete from the chat*.
+- What a bot uploaded leaves the list and the chat, but its content is kept, because the bot may post
+  the same `media_id` again.
+- The flag is `#[serde(default)]` and needs no new protocol version. Servers up to v10.0.0 ignore it
+  and answer that the file is not in the library.

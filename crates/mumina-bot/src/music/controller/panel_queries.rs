@@ -1,35 +1,33 @@
-//! Library, history, playlist, thumbnail, and YouTube search handlers for `MusicPanel`.
+//! Library, history, playlist and thumbnail handlers for `MusicPanel`.
 
 use std::path::PathBuf;
 
 use mumina_protocol::{
-    BotPanelResponse, MAX_ARTIST_RELEASES, MAX_CHANNEL_RESULTS, MAX_PANEL_PAGE, MAX_SEARCH_RESULTS,
-    MusicChannel, MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort, MusicPlaylistItem,
-    MusicPlaylistKind, MusicPlaylistSummary, MusicRelease, MusicResponse, MusicSource, MusicTrack,
-    clip_panel_text,
+    BotPanelResponse, MAX_PANEL_PAGE, MusicHistoryEntry, MusicLibraryEntry, MusicLibrarySort,
+    MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary, MusicReleaseInfo, MusicResponse,
+    MusicSource,
 };
-
-use tracing::debug;
 
 use super::MusicBotEngine;
 use crate::BotError;
 use crate::music::MAX_SONGS;
-use crate::music::library::{LibraryRow, SavedSong, same_artist};
+use crate::music::library::{LibraryRow, SavedSong, cover_key_album, picture_key_artist};
 use crate::music::thumb::{
-    MAX_THUMBNAIL_PX, fetch_preview_thumbnail, has_remote_cover, remote_cover_urls,
-    square_cover_jpeg,
+    MAX_THUMBNAIL_PX, album_cover_url, fetch_preview_thumbnail, has_remote_cover, is_album_cover,
+    remote_cover_urls, square_cover_jpeg,
 };
-use crate::music::youtube_topic::is_album_link;
-use crate::music::ytdlp_channels::ResolvedChannelReleases;
 
-use super::panel_publish::{
-    artist, cached_track_view, done, failed, plural, saved_track_view, web_link,
-};
+use super::panel_publish::{cached_track_view, done, failed, plural, saved_track_view};
 
 /// Largest square a saved (512 px wide, 16:9) picture has.
 const SAVED_COVER_PX: u16 = 288;
-/// Channels of the same name looked at when nobody picked the artist's.
-const MAX_CHANNELS_TRIED: usize = 3;
+
+/// How a new playlist is filed.
+pub(super) struct Filing {
+    pub(super) kind: MusicPlaylistKind,
+    pub(super) artist: Option<String>,
+    pub(super) release: MusicReleaseInfo,
+}
 
 impl MusicBotEngine {
     pub(super) async fn history(&self, offset: u32, limit: u16) -> BotPanelResponse {
@@ -112,6 +110,8 @@ impl MusicBotEngine {
                         kind: p.kind,
                         artist: p.artist,
                         cover_keys: p.cover_keys,
+                        release: p.release,
+                        artist_key: p.artist_key,
                     })
                     .collect(),
             )),
@@ -148,13 +148,13 @@ impl MusicBotEngine {
     async fn new_playlist(
         &self,
         name: String,
-        (kind, artist): (MusicPlaylistKind, Option<String>),
+        filing: Filing,
         nick: &str,
     ) -> Result<i64, BotError> {
         let cache = &self.core.cache;
         let id = cache.create_playlist(name, nick.to_string()).await?;
-        if kind != MusicPlaylistKind::Playlist
-            && let Err(err) = cache.set_playlist_kind(id, kind, artist).await
+        if filing.kind != MusicPlaylistKind::Playlist
+            && let Err(err) = self.file_playlist(id, filing).await
         {
             cache.delete_playlist(id).await?;
             return Err(err);
@@ -162,14 +162,35 @@ impl MusicBotEngine {
         Ok(id)
     }
 
+    /// File a playlist under a kind; returns its name.
+    pub(super) async fn file_playlist(&self, id: i64, filing: Filing) -> Result<String, BotError> {
+        let cache = &self.core.cache;
+        let Filing {
+            kind,
+            artist,
+            release,
+        } = filing;
+        let name = cache.set_playlist_kind(id, kind, artist.clone()).await?;
+        if kind == MusicPlaylistKind::Album {
+            cache.set_release_info(id, release).await?;
+        }
+        if let Some(artist) = artist
+            && kind != MusicPlaylistKind::Playlist
+            && !release.is_complete()
+        {
+            cache.check_artist_in(artist, 0).await?;
+        }
+        Ok(name)
+    }
+
     pub(super) async fn create_playlist(
         &self,
         name: String,
         from_queue: bool,
-        filed: (MusicPlaylistKind, Option<String>),
+        filing: Filing,
         nick: &str,
     ) -> BotPanelResponse {
-        let id = match self.new_playlist(name.clone(), filed, nick).await {
+        let id = match self.new_playlist(name.clone(), filing, nick).await {
             Ok(id) => id,
             Err(err) => return failed(err),
         };
@@ -264,7 +285,17 @@ impl MusicBotEngine {
         if ready.is_some() {
             return ready;
         }
-        for url in remote_cover_urls(key, max_px).into_iter().chain(known_url) {
+        let mut urls = remote_cover_urls(key, max_px);
+        urls.extend(known_url.map(|url| album_cover_url(&url, max_px)));
+        if let Some(artist) = picture_key_artist(key) {
+            let saved = self.core.cache.artist_picture(artist.to_string()).await;
+            urls.extend(saved.ok().flatten());
+        } else if let Some(album) = cover_key_album(key) {
+            let (cover, song) = self.core.cache.album_cover(album).await.unwrap_or_default();
+            urls.extend(cover.map(|url| album_cover_url(&url, max_px)));
+            urls.extend(song.iter().flat_map(|key| remote_cover_urls(key, max_px)));
+        }
+        for url in urls {
             if let Some(jpeg) = fetch_preview_thumbnail(&self.core.http, &url, max_px).await {
                 self.core.preview_thumbs.lock().await.insert_jpeg(
                     key.to_string(),
@@ -277,204 +308,12 @@ impl MusicBotEngine {
         None
     }
 
-    /// Search YouTube for up to `limit` tracks so the listener can pick the right one.
-    pub(super) async fn search_youtube(&self, query: String, limit: u8) -> BotPanelResponse {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return failed("type something to search for");
-        }
-        let limit = usize::from(limit.clamp(1, MAX_SEARCH_RESULTS));
-        let resolved = match self.core.resolver.search_youtube_many(trimmed, limit).await {
-            Ok(tracks) => tracks,
-            Err(err) => return failed(format!("YouTube search failed: {err}")),
-        };
-        let keys: Vec<String> = resolved.iter().map(|t| t.canonical_key.clone()).collect();
-        let cached_map = self
-            .core
-            .cache
-            .lookup_many_keys(keys)
-            .await
-            .unwrap_or_default();
-        let mut preview_urls = Vec::new();
-        let tracks = resolved
-            .into_iter()
-            .map(|r| {
-                if let Some(cached) = cached_map.get(&r.canonical_key) {
-                    cached_track_view(cached)
-                } else {
-                    let has_thumbnail = if let Some(url) = r.thumbnail_url {
-                        preview_urls.push((r.canonical_key.clone(), url));
-                        true
-                    } else {
-                        false
-                    };
-                    MusicTrack {
-                        key: r.canonical_key,
-                        title: clip_panel_text(&r.title),
-                        artist: artist(r.uploader.as_deref()),
-                        duration_ms: r.duration_ms,
-                        url: web_link(&r.source_url),
-                        requested_by: String::new(),
-                        cached: false,
-                        has_thumbnail,
-                    }
-                }
-            })
-            .collect();
-        if !preview_urls.is_empty() {
-            let mut thumbs = self.core.preview_thumbs.lock().await;
-            for (k, url) in preview_urls {
-                thumbs.register_url(k, url);
-            }
-        }
-        BotPanelResponse::Music(MusicResponse::SearchResults {
-            query: clip_panel_text(trimmed),
-            tracks,
-        })
-    }
-
-    /// Search YouTube channels matching an artist name.
-    pub(super) async fn search_channels(&self, query: String, limit: u8) -> BotPanelResponse {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return failed("type an artist name to search for");
-        }
-        let limit = usize::from(limit.clamp(1, MAX_CHANNEL_RESULTS));
-        let resolved = match self.core.resolver.search_channels(trimmed, limit).await {
-            Ok(channels) => channels,
-            Err(err) => return failed(format!("YouTube channel search failed: {err}")),
-        };
-        let channels = resolved
-            .into_iter()
-            .map(|c| MusicChannel {
-                id: clip_panel_text(&c.id),
-                name: clip_panel_text(&c.name),
-                url: c.url,
-                subscribers: c.subscribers,
-                description: c.description.map(|d| clip_panel_text(&d)),
-            })
-            .collect();
-        BotPanelResponse::Music(MusicResponse::Channels {
-            query: clip_panel_text(trimmed),
-            channels,
-        })
-    }
-
-    /// List releases (albums, EPs, singles) on a YouTube artist channel.
-    pub(super) async fn channel_releases(&self, channel_url: String) -> BotPanelResponse {
-        let resolved = match self.releases_of(&channel_url).await {
-            Ok(r) => r,
-            Err(err) => return failed(err),
-        };
-        let remembered = self
-            .core
-            .cache
-            .set_artist_channel(resolved.channel_name.clone(), channel_url);
-        if let Err(err) = remembered.await {
-            debug!(error = %err, "could not remember an artist's channel");
-        }
-        self.releases_answer(resolved).await
-    }
-
-    /// Releases of `artist` that no saved album or discography of theirs came from.
-    pub(super) async fn new_releases(&self, artist: String) -> BotPanelResponse {
-        let artist = artist.trim().to_string();
-        if artist.is_empty() {
-            return failed("say which artist to check");
-        }
-        let known = match self.core.cache.artist_channel(artist.clone()).await {
-            Ok(url) => url,
-            Err(err) => return failed(err),
-        };
-        let found = match known {
-            Some(url) => self.releases_of(&url).await,
-            None => self.find_artist_releases(&artist).await,
-        };
-        let mut resolved = match found {
-            Ok(r) => r,
-            Err(err) => return failed(err),
-        };
-        let saved = match self.core.cache.saved_releases(artist).await {
-            Ok(saved) => saved,
-            Err(err) => return failed(err),
-        };
-        resolved.releases.retain(|r| !saved.has(&r.title, &r.url));
-        self.releases_answer(resolved).await
-    }
-
-    async fn releases_of(&self, channel_url: &str) -> Result<ResolvedChannelReleases, String> {
-        self.core
-            .resolver
-            .resolve_channel_releases(channel_url, MAX_ARTIST_RELEASES)
-            .await
-            .map_err(|err| format!("Could not load channel releases: {err}"))
-    }
-
-    /// Releases of an artist nobody picked a channel for: from the most followed channel of that
-    /// name that has albums (fan channels only have playlists).
-    async fn find_artist_releases(&self, artist: &str) -> Result<ResolvedChannelReleases, String> {
-        let limit = usize::from(MAX_CHANNEL_RESULTS);
-        let found = self.core.resolver.search_channels(artist, limit).await;
-        let mut channels = found.map_err(|err| format!("YouTube channel search failed: {err}"))?;
-        channels.retain(|c| same_artist(&c.name, artist));
-        channels.sort_by_key(|c| std::cmp::Reverse(c.subscribers));
-        let mut problem = None;
-        for channel in channels.iter().take(MAX_CHANNELS_TRIED) {
-            match self.releases_of(&channel.url).await {
-                Ok(mut r) => {
-                    r.releases.retain(|r| is_album_link(&r.url));
-                    if !r.releases.is_empty() {
-                        return Ok(r);
-                    }
-                }
-                Err(err) => problem = Some(err),
-            }
-        }
-        Err(problem.unwrap_or_else(|| {
-            format!(
-                "no YouTube channel with releases by \"{artist}\" was found; import the artist once to pick it"
-            )
-        }))
-    }
-
-    async fn releases_answer(&self, resolved: ResolvedChannelReleases) -> BotPanelResponse {
-        let mut preview_urls = Vec::new();
-        let releases = resolved
-            .releases
-            .into_iter()
-            .map(|r| {
-                let has_thumbnail = if let Some(thumb_url) = r.thumbnail_url {
-                    preview_urls.push((r.url.clone(), thumb_url));
-                    true
-                } else {
-                    false
-                };
-                MusicRelease {
-                    title: clip_panel_text(&r.title),
-                    url: r.url,
-                    track_count: r.track_count,
-                    has_thumbnail,
-                }
-            })
-            .collect();
-        if !preview_urls.is_empty() {
-            let mut thumbs = self.core.preview_thumbs.lock().await;
-            for (k, url) in preview_urls {
-                thumbs.register_url(k, url);
-            }
-        }
-        BotPanelResponse::Music(MusicResponse::ChannelReleases {
-            channel_name: clip_panel_text(&resolved.channel_name),
-            releases,
-        })
-    }
-
     /// Resolve a release/playlist link and save it as a new playlist in one atomic step.
     pub(super) async fn create_playlist_from_link(
         &self,
         name: String,
         url: String,
-        filed: (MusicPlaylistKind, Option<String>),
+        filing: Filing,
         nick: &str,
     ) -> BotPanelResponse {
         let trimmed_name = name.trim();
@@ -491,7 +330,7 @@ impl MusicBotEngine {
         }
         let songs: Vec<SavedSong> = entries.iter().map(SavedSong::from_entry).collect();
         let playlist_id = match self
-            .new_playlist(trimmed_name.to_string(), filed, nick)
+            .new_playlist(trimmed_name.to_string(), filing, nick)
             .await
         {
             Ok(id) => id,
@@ -504,7 +343,12 @@ impl MusicBotEngine {
             .await
         {
             Ok(n) => {
-                let _ = self.core.cache.add_playlist_source(playlist_id, url).await;
+                let cache = &self.core.cache;
+                let cover = self.core.preview_thumbs.lock().await.get_url(&url);
+                if let Some(cover) = cover.filter(|url| is_album_cover(url)) {
+                    let _ = cache.set_album_cover(playlist_id, cover).await;
+                }
+                let _ = cache.add_playlist_source(playlist_id, url).await;
                 done(format!(
                     "Saved {n} song{} as \"{trimmed_name}\".",
                     plural(n)

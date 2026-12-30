@@ -88,16 +88,55 @@ no cover, and moving or adding many songs took one request each.
   channel an artist was imported from and `playlist_sources` the links each list was made from;
   albums saved earlier are recognized by name. Combined discographies saved earlier have neither, so
   their releases show up as new.
-  An artist nobody imported yet is looked up by name, and the most followed channel of that name with
-  albums on it wins.
-- Releases are read from the channel's `/releases` page, up to `MAX_ARTIST_RELEASES` (500), because
-  `yt-dlp` lists them without covers or song counts. `yt-dlp` remains the fallback.
+  An artist nobody imported yet is looked up by name.
 - `cache.db` gains `queue_items`. While connected, the bot compares the queue's revision and current
   song every second and stores what changed, so even a crash loses at most a second of edits. A
   restarted bot has the queue back but does not start playing.
 - `MusicPanel.warning` is for what the bot's owner should fix, for as long as it is so: today a `yt-dlp`
   that is older than 90 days or does not run. `notice` stays for passing events.
 - The speaker glides to a new volume along the slider scale instead of jumping.
+
+### Amendment (after v10.0.0): YouTube Music, artist pictures, album covers, EPs and singles, years
+
+Artists looked like a mosaic of their covers, albums were sorted by title, and everything short was
+"a single or EP".
+
+- Artists, their releases, and songs come from YouTube Music. Before, the bot pieced releases together
+  from YouTube channel pages, which have no kinds, years or covers and list one artist on up to three
+  channels. YouTube itself is a separate, plain search for videos.
+- The bot reads YouTube Music's own page data (`youtubei/v1`, no account or key). This interface is
+  not documented, so it can change. Then searches and artist pages show an error, while links and the
+  YouTube search keep working through `yt-dlp`. There is no fallback to channel pages, which would
+  bring back the matching between the two sites.
+- Every release has a playlist (`OLAK5uy_…`) that `yt-dlp` plays from YouTube. Artist pages open with
+  the id of any channel of the artist, so channels remembered earlier still work, and `@name` links
+  are resolved. YouTube Music lists at most 100 albums, and 100 singles and EPs, per artist, and does
+  not say how many songs a release has (`MusicRelease::track_count` stays empty).
+- `MusicRequest::Search` has a `music` flag. With it, `SearchResults` also has `artists` and `albums`.
+  An older bot ignores the flag and answers with videos.
+- `MusicReleaseInfo { kind, year }` describes a release (`Album`, `Ep` or `Single`). It is part of
+  `MusicRelease`, `MusicPlaylistSummary`, `CreatePlaylistFromLink` and `SetPlaylistKind`. An EP is
+  still filed as `MusicPlaylistKind::Album`, so v10.0.0 clients keep reading the list.
+- All new fields are `#[serde(default)]` and need no new protocol version. An older server drops them
+  when it relays, and clients then guess the kind from the number of songs (up to 3: single, up to 6:
+  EP) and sort by title.
+- Albums saved earlier came from YouTube, which uses other playlist ids for the same releases. They are
+  recognized by title, without "(feat. …)", and by length where an artist used a title twice.
+- Only the year is kept. Song pages have a full date for some releases, but it is often that of a
+  remaster.
+- `MusicPlaylistSummary::artist_key` is the `Thumbnail` key of the artist's picture on YouTube
+  Music (`artist:<name>`). `MusicChannel::has_thumbnail` does the same for artists in a search.
+- `cache.db` gains `playlists.release_kind`, `playlists.release_year` and `artist_info` (picture
+  address, and when to look the artist up again). While connected, the bot looks up the library's
+  artists one after another, and again after 30 days, so albums saved earlier are filled in too. What
+  somebody set by hand is not overwritten. An artist nobody picked gives their picture only when
+  they have at least one of the saved albums.
+- Albums have their own cover. An album used to borrow the picture of its first song, which is
+  often a still of the music video. `playlists.cover_url` keeps the cover's address, and
+  `cover_keys` then holds a single `album:<id>:<tag>` key. The tag is a part of the address, so
+  clients fetch a changed cover again. An album that YouTube
+  Music does not have keeps its first song's picture.
+- A bot keeps 1,500 playlists instead of 500, because singles add up. The list still fits in one frame.
 
 ## Consequences
 

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::SessionId;
+use crate::{MusicReleaseInfo, SessionId};
 
 /// Longest queue a music panel carries (`MusicPanel::queue_total` counts the rest).
 pub const MAX_PANEL_QUEUE: usize = 16;
@@ -24,11 +24,11 @@ pub const MAX_PANEL_TEXT: usize = 300;
 pub const MAX_PLAYLIST_NAME: usize = 80;
 /// Largest piece of a song file a bot sends in one `MusicResponse::SongFile`.
 pub const MAX_SONG_CHUNK: u32 = 512 * 1024;
-/// Most YouTube search results a bot returns in one `MusicResponse::SearchResults`.
+/// Most songs, albums and artists each that a bot returns in one `MusicResponse::SearchResults`.
 pub const MAX_SEARCH_RESULTS: u8 = 10;
-/// Most YouTube artist channels a bot returns in one `MusicResponse::Channels`.
+/// Most artists a bot returns in one `MusicResponse::Channels`.
 pub const MAX_CHANNEL_RESULTS: u8 = 10;
-/// Most releases a bot returns from one artist channel in `MusicResponse::ChannelReleases`.
+/// Most releases of one artist a bot returns in `MusicResponse::ChannelReleases`.
 pub const MAX_ARTIST_RELEASES: usize = 500;
 /// Most songs whose covers stand for a playlist (`MusicPlaylistSummary::cover_keys`).
 pub const MAX_PLAYLIST_COVERS: usize = 4;
@@ -271,7 +271,8 @@ pub enum MusicPlaylistKind {
     /// Put together by someone.
     #[default]
     Playlist,
-    /// One release of `MusicPlaylistSummary::artist`.
+    /// One release of `MusicPlaylistSummary::artist`: an album, EP or single
+    /// (`MusicPlaylistSummary::release`).
     Album,
     /// Several releases of `MusicPlaylistSummary::artist` in one list.
     Discography,
@@ -387,6 +388,9 @@ pub enum MusicRequest {
         playlist_id: i64,
         kind: MusicPlaylistKind,
         artist: Option<String>,
+        /// Corrects what is known about an album; what is `None` stays as it was.
+        #[serde(default)]
+        release: MusicReleaseInfo,
     },
     AddToPlaylist {
         playlist_id: i64,
@@ -417,22 +421,25 @@ pub enum MusicRequest {
         offset: u64,
         max_len: u32,
     },
-    /// Search YouTube and return up to `limit` (clamped to `1..=MAX_SEARCH_RESULTS`) matches so
-    /// the listener can pick one to queue.
+    /// Search for something to queue, up to `limit` (clamped to `1..=MAX_SEARCH_RESULTS`) of each
+    /// kind: on YouTube Music (songs, albums and artists), or YouTube (videos).
     Search {
         query: String,
         limit: u8,
+        /// YouTube Music. Older bots search YouTube whatever this says.
+        #[serde(default)]
+        music: bool,
     },
-    /// Search YouTube channels by artist name (up to `MAX_CHANNEL_RESULTS`).
+    /// Search YouTube Music for artists (up to `MAX_CHANNEL_RESULTS`).
     SearchChannels {
         query: String,
         limit: u8,
     },
-    /// List releases (albums, EPs, singles) on a YouTube artist channel.
+    /// List an artist's releases (albums, EPs, singles) by a link to their channel.
     ChannelReleases {
         channel_url: String,
     },
-    /// Releases on `artist`'s YouTube channel that no saved album or discography of theirs came
+    /// Releases of `artist` on YouTube Music that no saved album or discography of theirs came
     /// from. Answered with `MusicResponse::ChannelReleases`.
     NewReleases {
         artist: String,
@@ -443,6 +450,9 @@ pub enum MusicRequest {
         url: String,
         kind: MusicPlaylistKind,
         artist: Option<String>,
+        /// As the bot listed it (`MusicRelease::release`).
+        #[serde(default)]
+        release: MusicReleaseInfo,
     },
 }
 
@@ -479,6 +489,12 @@ pub struct MusicPlaylistSummary {
     /// Keys of the first songs with different cover art (`MusicRequest::Thumbnail`), at most
     /// `MAX_PLAYLIST_COVERS`.
     pub cover_keys: Vec<String>,
+    /// What is known about an album.
+    #[serde(default)]
+    pub release: MusicReleaseInfo,
+    /// Key of the artist's picture (`MusicRequest::Thumbnail`), when the bot has one.
+    #[serde(default)]
+    pub artist_key: Option<String>,
 }
 
 impl MusicPlaylistSummary {
@@ -510,7 +526,7 @@ pub struct MusicPlaylistItem {
     pub track: MusicTrack,
 }
 
-/// One YouTube channel returned by `MusicRequest::SearchChannels`.
+/// An artist on YouTube Music.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MusicChannel {
     pub id: String,
@@ -518,9 +534,12 @@ pub struct MusicChannel {
     pub url: String,
     pub subscribers: Option<u64>,
     pub description: Option<String>,
+    /// The bot has the artist's picture (`MusicRequest::Thumbnail` keyed by `url`).
+    #[serde(default)]
+    pub has_thumbnail: bool,
 }
 
-/// One release (album, EP, or single playlist) on an artist channel.
+/// An album, EP or single on YouTube Music.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MusicRelease {
     pub title: String,
@@ -529,6 +548,11 @@ pub struct MusicRelease {
     /// The bot has cover art for this release (`MusicRequest::Thumbnail` keyed by `url`).
     #[serde(default)]
     pub has_thumbnail: bool,
+    #[serde(default)]
+    pub release: MusicReleaseInfo,
+    /// Whose it is, where that does not go without saying (search results).
+    #[serde(default)]
+    pub artist: Option<String>,
 }
 
 /// Answers to the music listing requests.
@@ -580,17 +604,21 @@ pub enum MusicResponse {
         #[serde(with = "crate::cbor_bytes")]
         bytes: Vec<u8>,
     },
-    /// YouTube search matches for `query`.
+    /// What matches `query`, best first. Only YouTube Music has artists and albums.
     SearchResults {
         query: String,
         tracks: Vec<MusicTrack>,
+        #[serde(default)]
+        artists: Vec<MusicChannel>,
+        #[serde(default)]
+        albums: Vec<MusicRelease>,
     },
-    /// YouTube channels matching `query`.
+    /// Artists matching `query`.
     Channels {
         query: String,
         channels: Vec<MusicChannel>,
     },
-    /// Releases (albums, EPs, singles) found on a YouTube artist channel.
+    /// Releases (albums, EPs, singles) of an artist.
     ChannelReleases {
         channel_name: String,
         releases: Vec<MusicRelease>,
@@ -615,7 +643,7 @@ pub fn clip_chars(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{decode_cbor_payload, encode_cbor_frame};
+    use crate::{MusicReleaseKind, decode_cbor_payload, encode_cbor_frame};
 
     fn track(n: usize) -> MusicTrack {
         MusicTrack {
@@ -645,6 +673,8 @@ mod tests {
             },
             artist: artist.map(Into::into),
             cover_keys: vec!["youtube:x".into()],
+            release: MusicReleaseInfo::default(),
+            artist_key: artist.map(|_| "artist:x".into()),
         }
     }
 
@@ -669,8 +699,46 @@ mod tests {
         assert_eq!(&decoded, frame);
     }
 
+    /// v10.0.0 peers know neither release details nor pictures.
+    #[test]
+    fn peers_without_release_details_are_understood() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct OldRelease {
+            title: String,
+            url: String,
+            track_count: Option<u32>,
+            has_thumbnail: bool,
+        }
+        let old = OldRelease {
+            title: "Discovery".into(),
+            url: "https://example.com".into(),
+            track_count: Some(14),
+            has_thumbnail: true,
+        };
+        let sent = encode_cbor_frame(&old).expect("encode");
+        let mut new: MusicRelease = decode_cbor_payload(&sent[4..]).expect("from an old peer");
+        assert_eq!(new.release, MusicReleaseInfo::default());
+        new.release.year = Some(2001);
+        new.release.kind = Some(MusicReleaseKind::Album);
+        let sent = encode_cbor_frame(&new).expect("encode");
+        let read: OldRelease = decode_cbor_payload(&sent[4..]).expect("by an old peer");
+        assert_eq!(read, old);
+    }
+
     #[test]
     fn frames_cbor_round_trip() {
+        let discovery = MusicReleaseInfo {
+            kind: Some(MusicReleaseKind::Album),
+            year: Some(2001),
+        };
+        let daft_punk = MusicChannel {
+            id: "UC_kRDKYrUlrbtrSiyu5Tflg".into(),
+            name: "Daft Punk".into(),
+            url: "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg".into(),
+            subscribers: Some(4_200_000),
+            description: Some("Official channel".into()),
+            has_thumbnail: true,
+        };
         let panel = BotPanel::Music(MusicPanel {
             status: MusicStatus::Playing,
             current_index: Some(1),
@@ -810,6 +878,7 @@ mod tests {
                 request: BotPanelRequest::Music(MusicRequest::Search {
                     query: "never gonna give you up".into(),
                     limit: 5,
+                    music: true,
                 }),
             },
             BotPanelFrame::Reply {
@@ -818,6 +887,15 @@ mod tests {
                 response: BotPanelResponse::Music(MusicResponse::SearchResults {
                     query: "never gonna give you up".into(),
                     tracks: vec![track(0), track(1)],
+                    artists: vec![daft_punk.clone()],
+                    albums: vec![MusicRelease {
+                        title: "Discovery".into(),
+                        url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
+                        track_count: None,
+                        has_thumbnail: true,
+                        release: discovery,
+                        artist: Some("Daft Punk".into()),
+                    }],
                 }),
             },
             BotPanelFrame::Request {
@@ -833,13 +911,7 @@ mod tests {
                 request_id: 10,
                 response: BotPanelResponse::Music(MusicResponse::Channels {
                     query: "daft punk".into(),
-                    channels: vec![MusicChannel {
-                        id: "UC_kRDKYrUlrbtrSiyu5Tflg".into(),
-                        name: "Daft Punk".into(),
-                        url: "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg".into(),
-                        subscribers: Some(4_200_000),
-                        description: Some("Official channel".into()),
-                    }],
+                    channels: vec![daft_punk],
                 }),
             },
             BotPanelFrame::Request {
@@ -859,6 +931,8 @@ mod tests {
                         url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
                         track_count: Some(14),
                         has_thumbnail: true,
+                        release: discovery,
+                        artist: None,
                     }],
                 }),
             },
@@ -870,6 +944,7 @@ mod tests {
                     url: "https://www.youtube.com/playlist?list=OLAK5uy_123".into(),
                     kind: MusicPlaylistKind::Album,
                     artist: Some("Daft Punk".into()),
+                    release: discovery,
                 }),
             },
             BotPanelFrame::Error {

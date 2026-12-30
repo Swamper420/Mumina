@@ -254,7 +254,10 @@ pub fn playlist_detail(p: &MusicPlaylistSummary) -> String {
 /// The line under an open playlist's name.
 #[must_use]
 pub fn playlist_facts(p: &MusicPlaylistSummary, now: i64) -> String {
-    let mut facts = playlist_detail(p);
+    let mut facts = match p.release.year {
+        Some(year) => format!("{year} · {}", playlist_detail(p)),
+        None => playlist_detail(p),
+    };
     if !p.created_by.is_empty() {
         facts.push_str(&format!(" · by {}", p.created_by));
     }

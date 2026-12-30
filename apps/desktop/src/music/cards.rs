@@ -1,13 +1,20 @@
 //! What the bot's saved playlists become: handmade playlists on one side, artists with their
-//! albums on the other. Pure, unit-tested.
+//! releases on the other. Pure, unit-tested.
 
-use mumina_protocol::{MusicPlaylistKind, MusicPlaylistSummary, MusicSource, MusicTrack};
+use std::cmp::Reverse;
+
+use mumina_protocol::{
+    MusicPlaylistKind, MusicPlaylistSummary, MusicReleaseKind, MusicSource, MusicTrack,
+};
 
 use super::rows;
-use crate::MusicCard;
+use crate::{MusicCard, MusicSection};
 
 /// `MusicCard.kind` of an artist.
 pub const ARTIST: i32 = 3;
+/// `MusicCard.kind` of what was found on YouTube Music.
+pub const ONLINE_ALBUM: i32 = 4;
+pub const ONLINE_ARTIST: i32 = 5;
 
 /// Everything the bot has by one artist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +53,87 @@ fn owner(p: &MusicPlaylistSummary) -> &str {
     }
 }
 
+/// Kinds of release, in the order they are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shelf {
+    Album,
+    Ep,
+    Single,
+    Discography,
+}
+
+impl Shelf {
+    #[must_use]
+    pub fn of(p: &MusicPlaylistSummary) -> Self {
+        if p.kind == MusicPlaylistKind::Discography {
+            Self::Discography
+        } else {
+            p.release.kind_or_guess(p.track_count).into()
+        }
+    }
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Album => "Albums",
+            Self::Ep => "EPs",
+            Self::Single => "Singles",
+            Self::Discography => "Discographies",
+        }
+    }
+
+    /// One of them, in a sentence.
+    #[must_use]
+    pub const fn noun(self) -> &'static str {
+        match self {
+            Self::Album => "album",
+            Self::Ep => "EP",
+            Self::Single => "single",
+            Self::Discography => "discography",
+        }
+    }
+
+    fn counted(self, n: usize) -> String {
+        match (self, n) {
+            (_, 1) => format!("1 {}", self.noun()),
+            (Self::Discography, _) => format!("{n} discographies"),
+            _ => format!("{n} {}s", self.noun()),
+        }
+    }
+}
+
+impl From<MusicReleaseKind> for Shelf {
+    fn from(kind: MusicReleaseKind) -> Self {
+        match kind {
+            MusicReleaseKind::Album => Self::Album,
+            MusicReleaseKind::Ep => Self::Ep,
+            MusicReleaseKind::Single => Self::Single,
+        }
+    }
+}
+
+/// The headings of `lists`, which are in shelf order: none when all are albums.
+#[must_use]
+pub fn sections(lists: &[&MusicPlaylistSummary]) -> Vec<MusicSection> {
+    let mut out: Vec<(Shelf, i32)> = Vec::new();
+    for p in lists {
+        let shelf = Shelf::of(p);
+        match out.last_mut() {
+            Some((last, count)) if *last == shelf => *count += 1,
+            _ => out.push((shelf, 1)),
+        }
+    }
+    if matches!(out[..], [(Shelf::Album, _)]) {
+        return Vec::new();
+    }
+    out.into_iter()
+        .map(|(shelf, count)| MusicSection {
+            title: shelf.title().into(),
+            count,
+        })
+        .collect()
+}
+
 /// Albums and discographies by artist, whatever the case of the name, in name order.
 #[must_use]
 pub fn artists(lists: &[MusicPlaylistSummary]) -> Vec<Artist> {
@@ -62,9 +150,27 @@ pub fn artists(lists: &[MusicPlaylistSummary]) -> Vec<Artist> {
     for artist in &mut out {
         artist
             .lists
-            .sort_by_cached_key(|p| (p.kind as u8, p.title().to_lowercase()));
+            .sort_by_cached_key(|p| (Shelf::of(p), newest(p), p.title().to_lowercase()));
     }
     out.sort_by_cached_key(|a| a.name.to_lowercase());
+    out
+}
+
+/// Sorts by year, the latest first and unknown ones last.
+fn newest(p: &MusicPlaylistSummary) -> Reverse<Option<u16>> {
+    Reverse(p.release.year)
+}
+
+/// Releases whose name or artist holds `query`, kind by kind, by title or the latest first.
+#[must_use]
+pub fn pick_releases<'a>(
+    lists: impl Iterator<Item = &'a MusicPlaylistSummary>,
+    query: &str,
+    by_year: bool,
+) -> Vec<&'a MusicPlaylistSummary> {
+    let mut out = pick(lists.filter(|p| !is_handmade(p)), query, false);
+    // Stable: titles stay in order.
+    out.sort_by_key(|p| (Shelf::of(p), by_year.then(|| newest(p))));
     out
 }
 
@@ -104,20 +210,45 @@ impl Artist {
         }
     }
 
+    /// What `sources` plays.
+    fn counted(&self) -> Vec<&MusicPlaylistSummary> {
+        let albums: Vec<_> = self.albums().collect();
+        if albums.is_empty() {
+            self.lists.iter().collect()
+        } else {
+            albums
+        }
+    }
+
+    fn songs(&self) -> String {
+        rows::songs(self.counted().iter().map(|p| p.track_count).sum())
+    }
+
+    /// "11 albums · 1 EP · 25 singles · 190 songs".
+    #[must_use]
+    pub fn facts(&self) -> String {
+        let shelves = [Shelf::Album, Shelf::Ep, Shelf::Single, Shelf::Discography];
+        let mut facts: Vec<String> = shelves
+            .into_iter()
+            .map(|s| (s, self.lists.iter().filter(|p| Shelf::of(p) == s).count()))
+            .filter(|(_, n)| *n > 0)
+            .map(|(s, n)| s.counted(n))
+            .collect();
+        facts.push(self.songs());
+        facts.join(" · ")
+    }
+
+    /// Their picture, else the covers of their albums.
     #[must_use]
     pub fn card(&self) -> MusicCard {
-        let albums = self.albums().count();
-        let counted: Vec<_> = if albums > 0 {
-            self.albums().collect()
-        } else {
-            self.lists.iter().collect()
-        };
-        let songs = counted.iter().map(|p| p.track_count).sum();
-        let what = match albums {
-            0 => "Discography".to_string(),
-            1 => "1 album".to_string(),
-            n => format!("{n} albums"),
-        };
+        let counted = self.counted();
+        let first = counted.first().map_or(Shelf::Album, |p| Shelf::of(p));
+        // A small card names the kind that matters most.
+        let same = counted.iter().filter(|p| Shelf::of(p) == first).count();
+        let detail = format!("{} · {}", first.counted(same), self.songs());
+        if let Some(picture) = self.lists.iter().find_map(|p| p.artist_key.as_ref()) {
+            return card(-1, &self.name, detail, ARTIST, &[picture]);
+        }
         // One cover per album, so an artist does not look like their first album.
         let mut keys: Vec<&String> = counted
             .iter()
@@ -126,17 +257,11 @@ impl Artist {
         if keys.len() < 4 {
             keys.extend(counted.iter().flat_map(|p| p.cover_keys.iter().skip(1)));
         }
-        card(
-            -1,
-            &self.name,
-            format!("{what} · {}", rows::songs(songs)),
-            ARTIST,
-            &keys,
-        )
+        card(-1, &self.name, detail, ARTIST, &keys)
     }
 }
 
-/// `by`: show whose album it is instead of its length.
+/// `by`: show whose release it is instead of its length.
 #[must_use]
 pub fn list_card(p: &MusicPlaylistSummary, by: bool) -> MusicCard {
     let kind = match p.kind {
@@ -144,10 +269,19 @@ pub fn list_card(p: &MusicPlaylistSummary, by: bool) -> MusicCard {
         MusicPlaylistKind::Album => 1,
         MusicPlaylistKind::Discography => 2,
     };
-    let detail = if by && kind != 0 {
-        owner(p).to_string()
-    } else {
-        rows::playlist_detail(p)
+    let shelf = Shelf::of(p);
+    let year = p.release.year.map(|y| y.to_string());
+    let detail = match (by && kind != 0, year) {
+        (true, year) => {
+            let mut parts = vec![owner(p).to_string()];
+            if matches!(shelf, Shelf::Ep | Shelf::Single) {
+                parts.push(shelf.noun().into());
+            }
+            parts.extend(year);
+            parts.join(" · ")
+        }
+        (false, Some(year)) => format!("{year} · {}", rows::songs(p.track_count)),
+        (false, None) => rows::playlist_detail(p),
     };
     let keys: Vec<&String> = p.cover_keys.iter().collect();
     // An album has one cover, whatever its songs carry.
@@ -156,10 +290,17 @@ pub fn list_card(p: &MusicPlaylistSummary, by: bool) -> MusicCard {
     } else {
         &keys[..]
     };
-    card(rows::to_int(p.id), p.title(), detail, kind, keys)
+    MusicCard {
+        release: match shelf {
+            Shelf::Ep if kind == 1 => 1,
+            Shelf::Single if kind == 1 => 2,
+            _ => 0,
+        },
+        ..card(rows::to_int(p.id), p.title(), detail, kind, keys)
+    }
 }
 
-fn card(id: i32, title: &str, detail: String, kind: i32, keys: &[&String]) -> MusicCard {
+pub(super) fn card(id: i32, title: &str, detail: String, kind: i32, keys: &[&String]) -> MusicCard {
     let mut unique: Vec<&String> = Vec::new();
     for key in keys {
         if !unique.contains(key) {
@@ -218,7 +359,7 @@ pub fn pick<'a>(
         .collect();
     out.sort_by_cached_key(|p| p.title().to_lowercase());
     if recent {
-        out.sort_by_key(|p| std::cmp::Reverse(p.updated_at_unix_ms));
+        out.sort_by_key(|p| Reverse(p.updated_at_unix_ms));
     }
     out
 }
@@ -237,6 +378,7 @@ pub fn guess_artist(p: &MusicPlaylistSummary) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mumina_protocol::MusicReleaseInfo;
 
     fn list(id: i64, name: &str, kind: MusicPlaylistKind, artist: &str) -> MusicPlaylistSummary {
         MusicPlaylistSummary {
@@ -249,6 +391,8 @@ mod tests {
             kind,
             artist: (!artist.is_empty()).then(|| artist.to_string()),
             cover_keys: vec![format!("c{id}"), format!("d{id}")],
+            release: MusicReleaseInfo::default(),
+            artist_key: None,
         }
     }
 
@@ -288,6 +432,74 @@ mod tests {
         assert_eq!((card.covers, card.key_a.as_str()), (4, "c3"));
         assert_eq!(find_artist(&all, "muse - topic").unwrap().name, "Muse");
         assert!(find_artist(&all, " ").is_none());
+    }
+
+    #[test]
+    fn releases_are_shelved_by_kind_with_the_newest_first() {
+        let album = |id, title: &str, songs, year| MusicPlaylistSummary {
+            track_count: songs,
+            release: MusicReleaseInfo { kind: None, year },
+            ..list(id, title, MusicPlaylistKind::Album, "Muse")
+        };
+        let mut lists = [
+            album(1, "Absolution", 14, Some(2003)),
+            album(2, "Drones", 12, Some(2015)),
+            album(3, "Bootleg", 11, None),
+            album(4, "Uno", 2, Some(1999)),
+            album(5, "Dead Star", 5, Some(2002)),
+            album(6, "Black Holes", 11, Some(2006)),
+            album(7, "Isolated System", 9, Some(2016)),
+            list(8, "Muse", MusicPlaylistKind::Discography, "Muse"),
+        ];
+        // Known better than its length suggests.
+        lists[6].release.kind = Some(MusicReleaseKind::Single);
+        let ids = |lists: &[&MusicPlaylistSummary]| lists.iter().map(|p| p.id).collect::<Vec<_>>();
+        let all = artists(&lists);
+        let muse = &all[0];
+        let page: Vec<_> = muse.lists.iter().collect();
+        assert_eq!(ids(&page), [2, 6, 1, 3, 5, 7, 4, 8]);
+        let heads: Vec<_> = sections(&page)
+            .into_iter()
+            .map(|s| (s.title.to_string(), s.count))
+            .collect();
+        let wanted = [
+            ("Albums", 4),
+            ("EPs", 1),
+            ("Singles", 2),
+            ("Discographies", 1),
+        ];
+        assert_eq!(heads, wanted.map(|(t, n)| (t.to_string(), n)));
+        assert!(sections(&page[..4]).is_empty(), "nothing but albums");
+        assert_eq!(sections(&page[5..7]).len(), 1);
+        assert_eq!(
+            muse.facts(),
+            "4 albums · 1 EP · 2 singles · 1 discography · 64 songs"
+        );
+        assert_eq!(muse.card().detail, "4 albums · 64 songs");
+
+        let picked = |by_year| ids(&pick_releases(lists.iter(), "", by_year));
+        assert_eq!(picked(false), [1, 6, 3, 2, 5, 7, 4, 8]);
+        assert_eq!(picked(true), [2, 6, 1, 3, 5, 7, 4, 8]);
+
+        let detail = |i: usize, by| list_card(&lists[i], by).detail.to_string();
+        assert_eq!(detail(0, false), "2003 · 14 songs");
+        assert_eq!(detail(2, false), "11 songs");
+        assert_eq!(detail(0, true), "Muse · 2003");
+        assert_eq!(detail(4, true), "Muse · EP · 2002");
+        let kinds = lists.iter().map(|p| list_card(p, false).release);
+        assert_eq!(kinds.collect::<Vec<_>>(), [0, 0, 0, 2, 1, 0, 2, 0]);
+    }
+
+    #[test]
+    fn artists_show_their_channel_picture() {
+        let mut lists = [
+            list(1, "Muse - Showbiz", MusicPlaylistKind::Album, "Muse"),
+            list(2, "Muse - Drones", MusicPlaylistKind::Album, "Muse"),
+        ];
+        assert_eq!(artists(&lists)[0].card().covers, 4);
+        lists[1].artist_key = Some("artist:muse".into());
+        let card = artists(&lists)[0].card();
+        assert_eq!((card.covers, card.key_a.as_str()), (1, "artist:muse"));
     }
 
     #[test]

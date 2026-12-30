@@ -26,7 +26,7 @@ impl MusicWin {
         match prompt {
             MusicPrompt::None => {}
             MusicPrompt::AlbumArtist => {
-                self.file_as(app, playlist_id, MusicPlaylistKind::Album, Some(name));
+                self.file_as(app, playlist_id, MusicPlaylistKind::Album, Some(name), None);
             }
             MusicPrompt::Rename => {
                 // Albums are called "Artist - Title"; only the title is shown and edited.

@@ -19,7 +19,7 @@ fn roster(state: &ServerState) -> Vec<Mention> {
         .collect()
 }
 
-async fn broadcast_chat(targets: &[crate::state::ChatTarget], msg: ChatFrame) {
+pub(crate) async fn broadcast_chat(targets: &[crate::state::ChatTarget], msg: ChatFrame) {
     for tx in targets {
         tx.send(msg.clone());
     }

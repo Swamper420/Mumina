@@ -1,5 +1,5 @@
-//! The top box: words search everything the bot has, links are queued, and YouTube is searched
-//! only when asked to.
+//! The top box: words search everything the bot has, and links are queued. (Looking online, only
+//! when asked to, is in `online`.)
 
 use super::super::find;
 use super::*;
@@ -51,11 +51,11 @@ impl MusicWin {
 
     fn stop_search(&self) {
         self.search_timer.stop();
-        for list in [GEN_YOUTUBE, GEN_FOUND] {
+        for list in [GEN_ONLINE, GEN_FOUND] {
             let _ = self.next_gen(list);
         }
         let picked = self.local.borrow().selection.list();
-        if matches!(picked, Some(LIST_YOUTUBE | LIST_FOUND)) {
+        if matches!(picked, Some(LIST_ONLINE | LIST_FOUND)) {
             self.clear_selection();
         }
         let ms = self.state();
@@ -149,7 +149,7 @@ impl MusicWin {
     pub(super) fn show_group(&self, app: &Rc<MusicPresenter>, group: i32) {
         self.clear_selection();
         if group == 0 {
-            let _ = self.next_gen(GEN_YOUTUBE);
+            let _ = self.next_gen(GEN_ONLINE);
             self.state().set_search_loading(false);
         }
         self.state().set_search_group(group);
@@ -164,37 +164,5 @@ impl MusicWin {
         ms.set_queue_query(query);
         self.show_queue(app);
         self.load_queue_page(app);
-    }
-
-    pub(super) fn search_youtube(self: &Rc<Self>, app: &Rc<MusicPresenter>) {
-        let ms = self.state();
-        let query = ms.get_add_text().trim().to_string();
-        if query.is_empty() || ms.get_add_is_link() {
-            return;
-        }
-        self.clear_selection();
-        self.youtube.set_vec(Vec::new());
-        self.local.borrow_mut().youtube.clear();
-        ms.set_error("".into());
-        ms.set_search_query(query.clone().into());
-        ms.set_search_open(true);
-        ms.set_search_group(5);
-        ms.set_search_loading(true);
-        let request = MusicRequest::Search {
-            query,
-            limit: mumina_protocol::MAX_SEARCH_RESULTS,
-        };
-        self.read(app, GEN_YOUTUBE, request, |ui, app, res| {
-            ui.state().set_search_loading(false);
-            match res {
-                Ok(MusicResponse::SearchResults { tracks, .. }) => {
-                    let rows = rows::search_rows(&tracks);
-                    ui.local.borrow_mut().youtube = tracks;
-                    ui.show_rows(app, LIST_YOUTUBE, rows);
-                }
-                Ok(_) => ui.show_error(UNEXPECTED),
-                Err(e) => ui.show_error(&e),
-            }
-        });
     }
 }

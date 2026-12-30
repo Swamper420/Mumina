@@ -83,7 +83,7 @@ impl MusicWin {
     pub(super) fn show_grids(&self, app: &Rc<MusicPresenter>) {
         let ms = self.state();
         let open = ms.get_artist_name();
-        let (playlists, artists, albums, page) = {
+        let (playlists, artists, albums, sections, page) = {
             let l = self.local.borrow();
             let handmade = l.playlists.iter().filter(|p| cards::is_handmade(p));
             let playlists = cards::pick(
@@ -103,27 +103,26 @@ impl MusicWin {
                 .map(Artist::card)
                 .collect();
             let page = cards::find_artist(&l.artists, &open);
-            let albums: Vec<_> = match page {
-                Some(artist) => artist
-                    .lists
-                    .iter()
-                    .map(|p| cards::list_card(p, false))
-                    .collect(),
-                None => cards::pick(
-                    l.playlists.iter().filter(|p| !cards::is_handmade(p)),
-                    &filter,
-                    false,
-                )
-                .into_iter()
-                .map(|p| cards::list_card(p, true))
-                .collect(),
+            let releases: Vec<_> = match page {
+                Some(artist) => artist.lists.iter().collect(),
+                None => {
+                    let by_year = ms.get_album_sort() == 1;
+                    cards::pick_releases(l.playlists.iter(), &filter, by_year)
+                }
             };
-            (playlists, artists, albums, page.map(Artist::card))
+            let albums: Vec<_> = releases
+                .iter()
+                .map(|p| cards::list_card(p, page.is_none()))
+                .collect();
+            let page = page.map(|a| (a.card(), a.facts()));
+            (playlists, artists, albums, cards::sections(&releases), page)
         };
         Self::show_cards(&self.playlist_cards, playlists);
         Self::show_cards(&self.artist_cards, artists);
         Self::show_cards(&self.album_cards, albums);
-        if let Some(mut card) = page {
+        sync(&self.album_sections, sections);
+        if let Some((mut card, facts)) = page {
+            ms.set_artist_facts(facts.into());
             covers::keep_covers(&mut card, &ms.get_artist_card());
             ms.set_artist_card(card);
         }
@@ -286,7 +285,12 @@ impl MusicWin {
     // ---- Actions ----
 
     /// Put whole lists in the queue: 0 at the end, 1 play now, 2 next, 3 play now, mixed.
-    fn play_lists(self: &Rc<Self>, app: &Rc<MusicPresenter>, sources: Vec<MusicSource>, how: i32) {
+    pub(super) fn play_lists(
+        self: &Rc<Self>,
+        app: &Rc<MusicPresenter>,
+        sources: Vec<MusicSource>,
+        how: i32,
+    ) {
         let placement = match how {
             0 => MusicPlacement::End,
             2 => MusicPlacement::Next,
@@ -314,12 +318,12 @@ impl MusicWin {
                 ms.set_prompt_text(cards::guess_artist(&p).into());
                 ms.set_prompt(MusicPrompt::AlbumArtist);
             }
-            5 => self.file_as(app, p.id, MusicPlaylistKind::Playlist, None),
+            5 => self.file_as(app, p.id, MusicPlaylistKind::Playlist, None, None),
             6 => {
                 let what = if cards::is_handmade(&p) {
                     "playlist"
                 } else {
-                    "album"
+                    cards::Shelf::of(&p).noun()
                 };
                 ms.set_confirm_text(
                     format!(
@@ -331,6 +335,15 @@ impl MusicWin {
                 );
                 ms.set_confirm_open(true);
             }
+            7..=9 => {
+                let release = match action {
+                    7 => MusicReleaseKind::Album,
+                    8 => MusicReleaseKind::Ep,
+                    _ => MusicReleaseKind::Single,
+                };
+                let kind = MusicPlaylistKind::Album;
+                self.file_as(app, p.id, kind, p.artist.clone(), Some(release));
+            }
             _ => {}
         }
     }
@@ -341,13 +354,23 @@ impl MusicWin {
         playlist_id: i64,
         kind: MusicPlaylistKind,
         artist: Option<String>,
+        release: Option<MusicReleaseKind>,
     ) {
         let request = MusicRequest::SetPlaylistKind {
             playlist_id,
             kind,
             artist,
+            release: MusicReleaseInfo {
+                kind: release,
+                year: None,
+            },
         };
+        let was = self.list(playlist_id).map(|p| p.kind);
         self.act(app, request, move |ui, app| {
+            // Another kind of release stays where it is.
+            if was == Some(kind) {
+                return ui.load_playlists(app);
+            }
             // Its page moves along to the other section.
             let ms = ui.state();
             if i64::from(ms.get_playlist_id()) == playlist_id && !ms.get_search_open() {

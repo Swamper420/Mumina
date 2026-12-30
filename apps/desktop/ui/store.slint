@@ -304,6 +304,8 @@ export global Store {
     callback key-event(string, bool, bool, bool) -> bool;
     callback mouse-button(int, bool);
     in-out property <PageId> page: PageId.none;
+    // The page Back left last: the mouse forward button opens it again.
+    in-out property <PageId> last-page: PageId.none;
     // Narrow touch layout (phones) shows one pane at a time: 0 = channels & voice, 1 = chat.
     in-out property <int> mobile-pane;
     // Touch layouts: the tapped chat message, whose actions stay shown (no hover on touch).

@@ -170,8 +170,9 @@ export global FilesState {
     in property <string> confirm-title;
     in property <string> confirm-text;
     in property <string> confirm-button;
-    // Offered when folders with files in them are deleted.
-    in property <bool> confirm-asks-files;
+    // What a box in the dialog offers (empty: no box): to delete the files in a folder, or to
+    // delete library files from the chat too.
+    in property <string> confirm-option;
     in-out property <bool> confirm-files;
 
     // In-window Image Viewer (Lightbox).
@@ -295,9 +296,8 @@ export global FilesState {
             || self.move-open || self.limits-open || self.viewer-open || (self.player-open && self.player-is-video)
     }
 
-    // Esc / mouse back: close the top-most dialog, viewer or player, then the selection; false
-    // when nothing was open. On phones Back then leads up through the folders.
-    public function escape() -> bool {
+    // The top-most menu, dialog or viewer; false when none is open.
+    function close-dialog() -> bool {
         if self.menu != FilesMenu.none { self.menu = FilesMenu.none; return true; }
         if self.drag-active { self.drag-active = false; return true; }
         if self.prompt != FilesPrompt.none { self.prompt = FilesPrompt.none; return true; }
@@ -305,7 +305,11 @@ export global FilesState {
         if self.move-open { self.move-open = false; return true; }
         if self.limits-open { self.limits-open = false; return true; }
         if self.viewer-open { self.viewer-close(); return true; }
-        if self.player-open && (self.player-is-video || !Theme.touch) { self.player-close(); return true; }
+        if self.player-open && self.player-is-video { self.player-close(); return true; }
+        false
+    }
+
+    function unpick() -> bool {
         if self.details-page {
             self.details-page = false;
             if Theme.touch { self.choose("", false, false); }
@@ -313,6 +317,15 @@ export global FilesState {
         }
         if self.nav-open { self.nav-open = false; return true; }
         if self.selection-count > 0 { self.choose("", false, false); return true; }
+        false
+    }
+
+    // Esc / Android Back: close the top-most dialog, viewer or player, then the selection and the
+    // search; false when nothing was open. On phones Back then leads up through the folders.
+    public function escape() -> bool {
+        if self.close-dialog() { return true; }
+        if self.player-open && !Theme.touch { self.player-close(); return true; }
+        if self.unpick() { return true; }
         if self.query != "" || self.search-open {
             self.search-open = false;
             self.query = "";
@@ -321,5 +334,16 @@ export global FilesState {
         }
         if Theme.touch && self.place != "all" { self.go-up(); return true; }
         false
+    }
+
+    // The mouse buttons for back and forward. Back closes what is open, then goes through the
+    // folders and searches opened since the page was; false when there is nothing before them.
+    public function step-back() -> bool {
+        if self.close-dialog() || self.unpick() { return true; }
+        if self.can-back { self.history(-1); return true; }
+        false
+    }
+    public function step-forward() {
+        if !self.has-dialog() && self.can-forward { self.history(1); }
     }
 }

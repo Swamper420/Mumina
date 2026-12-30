@@ -16,7 +16,7 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
-use crate::app::MainPresenter;
+use crate::app::{MainPresenter, UiContext};
 use crate::{ChannelDialogState, ConnectState, EditHistoryState, SettingsState, ShareDialogState};
 
 #[derive(Default)]
@@ -111,17 +111,33 @@ fn install_native_events(app: &Rc<MainPresenter>) {
                 }
                 let _ = size;
             }
-            // Leaves a Music / Files page (wherever the pointer is: list rows
-            // would swallow it as a Slint pointer event).
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Back,
-                ..
-            } => crate::pages::mouse_back(&app),
-            _ => {}
+            // Back and forward through the Music and Files pages (wherever the pointer is: list
+            // rows would swallow them as Slint pointer events).
+            event => {
+                if let Some(side) = side_button(event) {
+                    crate::pages::side_button(&app, side);
+                }
+            }
         }
         EventResult::Propagate
     });
+}
+
+/// The mouse button for back or forward, when `event` presses it.
+#[cfg(not(target_os = "android"))]
+fn side_button(event: &WindowEvent) -> Option<crate::pages::Side> {
+    match event {
+        WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } => match button {
+            MouseButton::Back => Some(crate::pages::Side::Back),
+            MouseButton::Forward => Some(crate::pages::Side::Forward),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Files dropped on the main window: uploads on the Files page, else a chat attachment (the
@@ -213,29 +229,35 @@ pub fn toggle_maximize<C: ComponentHandle + 'static>(ui: &C) -> bool {
 }
 
 /// Wire standard winit window events (focus, maximize sync on resize, optional file drop,
-/// and close request) for a window beside the main one (detached views, the games).
-pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop>(
+/// close request and the mouse buttons for back and forward) for a window beside the main one (detached views, the games).
+pub fn wire_detached_window<W, FFocus, FMax, FClose, FDrop, FSide>(
     win: &W,
     mut on_focus: FFocus,
     mut on_maximize: FMax,
     mut on_close: FClose,
     mut on_drop: FDrop,
+    mut on_side: FSide,
 ) where
     W: ComponentHandle + 'static,
     FFocus: FnMut(bool) + 'static,
     FMax: FnMut(bool) + 'static,
     FClose: FnMut() + 'static,
     FDrop: FnMut(std::path::PathBuf) + 'static,
+    FSide: FnMut(crate::pages::Side) + 'static,
 {
     #[cfg(target_os = "android")]
-    let _ = (&mut on_focus, &mut on_maximize, &mut on_drop);
+    let _ = (&mut on_focus, &mut on_maximize, &mut on_drop, &mut on_side);
     #[cfg(not(target_os = "android"))]
     win.window().on_winit_window_event(move |window, event| {
         match event {
             WindowEvent::Focused(focused) => on_focus(*focused),
             WindowEvent::Resized(_) => on_maximize(window.is_maximized()),
             WindowEvent::DroppedFile(path) => on_drop(path.clone()),
-            _ => {}
+            event => {
+                if let Some(side) = side_button(event) {
+                    on_side(side);
+                }
+            }
         }
         EventResult::Propagate
     });
@@ -518,12 +540,9 @@ pub(crate) fn release_ptt(app: &Rc<MainPresenter>) {
     }
 }
 
-pub(crate) fn matches_hotkey(app: &MainPresenter, name: &str) -> bool {
-    let st = app.model.st.borrow();
-    let Some(snap) = st.snap.as_ref() else {
-        return false;
-    };
-    normalize_keybind(&snap.settings.ptt_hotkey).as_deref() == Some(name)
+pub(crate) fn matches_hotkey(app: &UiContext, name: &str) -> bool {
+    app.current()
+        .is_some_and(|snap| normalize_keybind(&snap.settings.ptt_hotkey).as_deref() == Some(name))
 }
 
 // An explicit press on the touch dock also works while a dialog is open.

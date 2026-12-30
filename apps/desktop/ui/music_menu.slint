@@ -148,7 +148,7 @@ component CardItems inherits VerticalLayout {
         clicked => { MusicState.artist-new-releases(MusicState.menu-card.title); }
     }
     if MusicState.menu-card.kind == 3: Item {
-        text: "Import more albums…";
+        text: "Import more releases…";
         icon: @image-url("icons/plus.svg");
         clicked => { MusicState.artist-open-dialog(MusicState.menu-card.title); }
     }
@@ -162,6 +162,21 @@ component CardItems inherits VerticalLayout {
         icon: MusicState.menu-card.kind == 0 ? @image-url("icons/album.svg") : @image-url("icons/list.svg");
         clicked => { MusicState.playlist-action(MusicState.menu-card.id, 5); }
     }
+    if MusicState.menu-card.kind == 1 && MusicState.menu-card.release != 0: Item {
+        text: "File as an album";
+        icon: @image-url("icons/album.svg");
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 7); }
+    }
+    if MusicState.menu-card.kind == 1 && MusicState.menu-card.release != 1: Item {
+        text: "File as an EP";
+        icon: @image-url("icons/album.svg");
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 8); }
+    }
+    if MusicState.menu-card.kind == 1 && MusicState.menu-card.release != 2: Item {
+        text: "File as a single";
+        icon: @image-url("icons/album.svg");
+        clicked => { MusicState.playlist-action(MusicState.menu-card.id, 9); }
+    }
     if MusicState.menu-card.kind != 3: Line { }
     if MusicState.menu-card.kind != 3: Item {
         text: "Delete…";
@@ -169,6 +184,22 @@ component CardItems inherits VerticalLayout {
         danger: true;
         clicked => { MusicState.playlist-action(MusicState.menu-card.id, 6); }
     }
+}
+
+/// An album, EP or single found on YouTube Music.
+component OnlineItems inherits VerticalLayout {
+    spacing: 1px;
+    function act(action: int) { MusicState.online-action(MusicState.menu-card.id, action); }
+    PlayItems { play(how) => { root.act(how); } }
+    Line { }
+    Item { text: "Save to your albums"; icon: @image-url("icons/plus.svg"); clicked => { root.act(4); } }
+    if MusicState.menu-artist != "": Item {
+        text: "More by " + MusicState.menu-artist;
+        icon: @image-url("icons/album.svg");
+        clicked => { root.act(7); }
+    }
+    Item { text: "Open in browser"; icon: @image-url("icons/popout.svg"); clicked => { root.act(5); } }
+    Item { text: "Copy link"; icon: @image-url("icons/link.svg"); clicked => { root.act(6); } }
 }
 
 component ClearItems inherits VerticalLayout {
@@ -206,13 +237,14 @@ component PlayingItems inherits VerticalLayout {
 component MenuItems inherits VerticalLayout {
     if MusicState.menu == MusicMenu.song: SongItems { }
     if MusicState.menu == MusicMenu.playlist || MusicState.menu == MusicMenu.artist: CardItems { }
+    if MusicState.menu == MusicMenu.online: OnlineItems { }
     if MusicState.menu == MusicMenu.clear: ClearItems { }
     if MusicState.menu == MusicMenu.playing: PlayingItems { }
 }
 
 component MenuTitle inherits HorizontalLayout {
     property <bool> song: MusicState.menu == MusicMenu.song;
-    property <bool> card: MusicState.menu == MusicMenu.playlist || MusicState.menu == MusicMenu.artist;
+    property <bool> card: MusicState.menu == MusicMenu.playlist || MusicState.menu == MusicMenu.artist || MusicState.menu == MusicMenu.online;
     height: Theme.touch ? 62px : 40px;
     padding-left: Theme.touch ? 14px : 6px;
     padding-right: 8px;

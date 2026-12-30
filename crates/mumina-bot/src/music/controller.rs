@@ -16,10 +16,12 @@ use crate::music::ytdlp::MediaResolver;
 use crate::{Bot, BotEvent, ChannelId};
 
 mod additions;
+mod artists;
 mod commands;
 mod panel;
 mod panel_publish;
 mod panel_queries;
+mod panel_search;
 mod playback;
 use playback::{entry_from_cached, is_slow};
 mod queue_store;
@@ -179,6 +181,7 @@ impl MusicBotCore {
         ));
         queue_store::spawn_saver(Arc::clone(self), Arc::downgrade(&panel));
         tool_check::spawn_watch(Arc::clone(self), Arc::downgrade(&panel));
+        artists::spawn_watch(Arc::clone(self), Arc::downgrade(&panel));
         MusicBotEngine {
             core: Arc::clone(self),
             bot,

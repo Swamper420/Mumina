@@ -2,8 +2,8 @@
 //! renaming and removing library files, and the change feed pushed to open Files streams.
 //!
 //! A file is listed while it is in the library (`attachments.library = 1`) or a live chat
-//! message carries it, and its channel still exists. Chat attachments are never deleted here:
-//! bots reuse uploaded `media_id`s across messages.
+//! message carries it, and its channel still exists. Chat attachments are never deleted here
+//! (see `posted_files` for that): bots reuse uploaded `media_id`s across messages.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -166,7 +166,7 @@ pub(super) fn notify_file(inner: &ServerStoreInner, conn: &Connection, media_id:
     notify_file_for_sha(inner, conn, media_id, sha256.as_deref());
 }
 
-fn notify_file_for_sha(
+pub(super) fn notify_file_for_sha(
     inner: &ServerStoreInner,
     conn: &Connection,
     media_id: &str,

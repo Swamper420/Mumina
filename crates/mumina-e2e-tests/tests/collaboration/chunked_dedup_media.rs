@@ -157,7 +157,7 @@ async fn chunked_upload_download_and_sha256_deduplication_end_to_end() {
     );
 
     // Removing the first library file must KEEP the shared blob alive for the second file.
-    ctrl.remove_shared_file(out1.meta.media_id.clone())
+    ctrl.remove_shared_file(out1.meta.media_id.clone(), false)
         .await
         .expect("remove first");
     assert_eq!(enc_count(), 1, "shared blob kept while second ref lives");
@@ -169,7 +169,7 @@ async fn chunked_upload_download_and_sha256_deduplication_end_to_end() {
     assert_eq!(std::fs::read(&saved_after.path).expect("read"), payload);
 
     // Removing the last referencing file frees the physical `.enc` blob from disk.
-    ctrl.remove_shared_file(out2.meta.media_id.clone())
+    ctrl.remove_shared_file(out2.meta.media_id.clone(), false)
         .await
         .expect("remove second");
     assert_eq!(enc_count(), 0, "blob removed once last ref is gone");

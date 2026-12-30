@@ -45,7 +45,7 @@ pub struct SharedFileView {
     pub uploader_is_bot: bool,
     /// We uploaded it.
     pub own: bool,
-    /// We may rename it, move it or take it out of the library (uploader or admin).
+    /// We may rename it, move it or delete it (uploader or admin).
     pub can_manage: bool,
     pub created_at_unix_ms: i64,
     pub in_library: bool,
@@ -188,12 +188,17 @@ impl ClientController {
             .await
     }
 
-    /// Take a file out of the library (deleted unless a chat message still carries it).
-    pub async fn remove_shared_file(&self, media_id: String) -> Result<(), ClientError> {
+    /// Take a file out of the library (deleted unless a chat message still carries it). With
+    /// `from_chat` it is deleted everywhere, also when it is only posted in chat.
+    pub async fn remove_shared_file(
+        &self,
+        media_id: String,
+        from_chat: bool,
+    ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         self.shared_files_handle(&session)
             .await?
-            .remove(media_id)
+            .remove(media_id, from_chat)
             .await
     }
 

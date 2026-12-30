@@ -22,6 +22,8 @@ pub(super) enum Prompt {
 pub(super) struct Removal {
     folders: Vec<Place>,
     files: Vec<SharedFileView>,
+    /// The folders hold files that may be deleted: the box in the dialog is about those.
+    holds_files: bool,
 }
 
 fn place_of(place: FilesPlace) -> Place {
@@ -64,9 +66,22 @@ fn removal_text(
             )),
         }
     }
-    match files.iter().filter(|f| f.message_id.is_some()).count() {
+    // Library files leave the library, and posts are deleted where they were posted.
+    let (kept_in_chat, posts): (Vec<_>, Vec<_>) = files
+        .iter()
+        .filter(|f| f.message_id.is_some())
+        .partition(|f| f.in_library);
+    match posts.len() {
         0 => {}
-        1 if files.len() == 1 => text.push_str(" It stays in the chat it was posted in."),
+        _ if files.len() == 1 => text.push_str(" It disappears from the chat too."),
+        1 => text.push_str(" 1 of the files is posted in chat and disappears there too."),
+        n => text.push_str(&format!(
+            " {n} of the files are posted in chat and disappear there too."
+        )),
+    }
+    match kept_in_chat.len() {
+        0 => {}
+        _ if files.len() == 1 => text.push_str(" It stays in the chat it was posted in."),
         1 => text.push_str(" 1 of the files stays in the chat it was posted in."),
         n => text.push_str(&format!(
             " {n} of the files stay in the chats they were posted in."
@@ -184,7 +199,7 @@ impl FilesUi {
     }
 
     pub(super) fn remove_ask(&self, ids: &[String]) {
-        let (removal, kept, text, holds_files) = self.with_tree(|tree, l| {
+        let (removal, kept, text) = self.with_tree(|tree, l| {
             let mut folders = Vec::new();
             let mut names = Vec::new();
             for place in ids.iter().filter_map(|id| Place::parse(id)) {
@@ -196,10 +211,7 @@ impl FilesUi {
             let empty = Vec::new();
             let all = l.view.as_ref().map_or(&empty, |v| &v.files);
             let files = all.iter().filter(|f| ids.contains(&f.media_id));
-            let files: Vec<_> = files
-                .filter(|f| f.can_manage && f.in_library)
-                .cloned()
-                .collect();
+            let files: Vec<_> = files.filter(|f| f.can_manage).cloned().collect();
             let (mut inner, mut held, mut bytes) = (0, 0, 0);
             for place in &folders {
                 let totals = tree.totals(*place);
@@ -220,7 +232,13 @@ impl FilesUi {
             let kept = ids.len() - folders.len() - files.len();
             let text = removal_text(&names, &files, &inside, foreign, kept);
             // Folders with only other people's files offer nothing to delete.
-            (Removal { folders, files }, kept, text, held > foreign)
+            let holds_files = held > foreign;
+            let removal = Removal {
+                folders,
+                files,
+                holds_files,
+            };
+            (removal, kept, text)
         });
         if removal.folders.len() + removal.files.len() == 0 {
             if kept > 0 {
@@ -237,23 +255,36 @@ impl FilesUi {
             (0, 1) => "Delete file",
             _ => "Delete selected",
         };
+        let stays = |f: &SharedFileView| f.in_library && f.message_id.is_some();
+        let option = if removal.holds_files {
+            "Also delete the files in it"
+        } else if removal.files.iter().any(stays) {
+            "Also delete from the chat"
+        } else {
+            ""
+        };
         self.local.borrow_mut().remove = removal;
         fs.set_confirm_title(title.into());
         fs.set_confirm_text(text.into());
         fs.set_confirm_button("Delete".into());
-        fs.set_confirm_asks_files(holds_files);
+        fs.set_confirm_option(option.into());
         fs.set_confirm_files(false);
         fs.set_confirm_open(true);
     }
 
     pub(super) fn remove_accept(self: &Rc<Self>, app: &Rc<FilesPresenter>) {
         let fs = self.state();
-        let with_files = fs.get_confirm_asks_files() && fs.get_confirm_files();
+        let ticked = !fs.get_confirm_option().is_empty() && fs.get_confirm_files();
         fs.set_confirm_open(false);
-        let Removal { folders, files } = std::mem::take(&mut self.local.borrow_mut().remove);
+        let Removal {
+            folders,
+            files,
+            holds_files,
+        } = std::mem::take(&mut self.local.borrow_mut().remove);
+        let (with_files, from_chat) = (ticked && holds_files, ticked && !holds_files);
         let same = |f: &SharedFileView| {
             self.file(&f.media_id).is_some_and(|now| {
-                now.message_id == f.message_id && now.can_manage && now.in_library
+                now.message_id == f.message_id && now.can_manage && now.in_library == f.in_library
             })
         };
         if !files.iter().all(same) {
@@ -271,7 +302,8 @@ impl FilesUi {
         app.spawn(
             async move {
                 for file in files {
-                    ctrl.remove_shared_file(file.media_id).await?;
+                    let everywhere = from_chat || !file.in_library;
+                    ctrl.remove_shared_file(file.media_id, everywhere).await?;
                 }
                 for place in folders {
                     if let Place::Folder(id) = place {
@@ -318,6 +350,19 @@ mod tests {
             removal_text(&folder, &files, "", 0, 2),
             "Delete 1 folder and 2 files for everyone? 1 of the files stays in the chat it was \
              posted in. 2 selected items are not yours to delete and stay."
+        );
+        // Posted, and not in the library.
+        let mut post = file("c.txt", 1, None);
+        post.message_id = Some(2);
+        post.in_library = false;
+        assert_eq!(
+            removal_text(&[], &[post.clone()], "", 0, 0),
+            "Delete “c.txt” for everyone? It disappears from the chat too."
+        );
+        assert_eq!(
+            removal_text(&[], &[post, files[1].clone()], "", 0, 0),
+            "Delete 2 files for everyone? 1 of the files is posted in chat and disappears there \
+             too. 1 of the files stays in the chat it was posted in."
         );
         let folders = ["A".to_string(), "B".to_string()];
         assert_eq!(

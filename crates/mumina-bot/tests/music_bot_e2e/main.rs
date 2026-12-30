@@ -41,8 +41,8 @@ use mumina_client_core::{
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::{
     BotPanel, BotPanelRequest, BotPanelResponse, MusicClear, MusicDuplicates, MusicLibrarySort,
-    MusicPanel, MusicPlacement, MusicPlaylistKind, MusicRepeat, MusicRequest, MusicResponse,
-    MusicSource, MusicStatus,
+    MusicPanel, MusicPlacement, MusicPlaylistKind, MusicReleaseInfo, MusicReleaseKind, MusicRepeat,
+    MusicRequest, MusicResponse, MusicSource, MusicStatus,
 };
 use mumina_server::{MuminaServer, ServerConfig, ServerStore};
 use tokio::sync::watch;

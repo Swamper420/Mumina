@@ -55,8 +55,23 @@ impl MusicBotEngine {
         Ok(entry_from_resolved(resolved, Some(clean), requester))
     }
 
+    /// The best song for `keywords` on YouTube Music.
+    pub(super) async fn resolve_song_search(
+        &self,
+        keywords: &str,
+        requester: String,
+    ) -> Result<TrackEntry, String> {
+        let found = self.core.resolver.search_songs(keywords, 1).await;
+        let song = found
+            .map_err(|err| format!("YouTube Music search failed: {err}"))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("No song found for '{keywords}'."))?;
+        Ok(self.entry_for_match(song, requester).await)
+    }
+
     /// The best YouTube match for `keywords`.
-    pub(super) async fn resolve_search(
+    pub(super) async fn resolve_video_search(
         &self,
         keywords: &str,
         requester: String,
@@ -67,6 +82,10 @@ impl MusicBotEngine {
             .search_youtube(keywords)
             .await
             .map_err(|err| format!("YouTube search failed: {err}"))?;
+        Ok(self.entry_for_match(resolved, requester).await)
+    }
+
+    async fn entry_for_match(&self, resolved: ResolvedTrack, requester: String) -> TrackEntry {
         if let Ok(Some(cached)) = self
             .core
             .cache
@@ -74,9 +93,9 @@ impl MusicBotEngine {
             .await
         {
             debug!(key = %cached.canonical_key, "local cache hit for a search");
-            return Ok(entry_from_cached(&cached, requester));
+            return entry_from_cached(&cached, requester);
         }
-        Ok(entry_from_resolved(resolved, None, requester))
+        entry_from_resolved(resolved, None, requester)
     }
 
     /// Every song of a playlist link (from 1-based `offset`), using saved copies where possible.
@@ -471,7 +490,10 @@ pub(super) struct ResolvedLinkPlaylist {
 pub(super) fn is_slow(cmd: &MusicCommand) -> bool {
     matches!(
         cmd,
-        MusicCommand::AddUrl(_) | MusicCommand::AddPlaylist { .. } | MusicCommand::YoutubePlay(_)
+        MusicCommand::AddUrl(_)
+            | MusicCommand::AddPlaylist { .. }
+            | MusicCommand::PlaySong(_)
+            | MusicCommand::YoutubePlay(_)
     )
 }
 

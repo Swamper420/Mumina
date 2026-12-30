@@ -1,5 +1,5 @@
 //! Music and Files open as a page over the main window by default. Back, Esc or the mouse back
-//! button leave the page; Detach moves the view into its own window, and the dock button in that
+//! button leave the page, and the mouse forward button undoes that; Detach moves the view into its own window, and the dock button in that
 //! window's title bar brings it back.
 //!
 //! Every Slint window holds its own copy of a global, so a view's Rust side talks to whichever
@@ -14,11 +14,9 @@ use slint::ComponentHandle;
 
 use crate::AppWindow;
 #[cfg(not(target_os = "android"))]
-use crate::SettingsState;
-#[cfg(not(target_os = "android"))]
 use crate::app::MainPresenter;
 use crate::app::UiContext;
-use crate::{FilesState, MusicState};
+use crate::{FilesState, MusicState, SettingsState};
 
 include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 
@@ -128,24 +126,58 @@ fn leave(app: &UiContext, page: PageId) {
     }
 }
 
-/// The mouse back button on the main window: close the page's top-most dialog, else leave it.
-/// Ignored while it is the push-to-talk button or a hotkey is being recorded.
+/// Remember that `page` was left with Back, so that Forward opens it again.
+pub fn left(app: &UiContext, page: PageId) {
+    if app.store().get_page() == page {
+        app.store().set_last_page(page);
+    }
+}
+
+/// The two extra mouse buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub enum Side {
+    Back,
+    Forward,
+}
+
+/// The button is push-to-talk, or is being recorded as that: it does nothing else then.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub fn is_ptt(app: &UiContext, side: Side) -> bool {
+    let name = match side {
+        Side::Back => "Mouse4",
+        Side::Forward => "Mouse5",
+    };
+    app.ui.global::<SettingsState>().get_capturing_hotkey()
+        || crate::window::matches_hotkey(app, name)
+}
+
+/// The mouse back and forward buttons on the main window. Back closes the page's top-most dialog,
+/// takes one step back in it, or leaves it. Forward undoes that, up to opening the page again.
 #[cfg(not(target_os = "android"))]
-pub fn mouse_back(app: &Rc<MainPresenter>) {
-    let page = app.store().get_page();
-    if page == PageId::None
-        || app.ui.global::<SettingsState>().get_capturing_hotkey()
-        || crate::window::matches_hotkey(app, "Mouse4")
-    {
+pub fn side_button(app: &Rc<MainPresenter>, side: Side) {
+    if is_ptt(app, side) {
         return;
     }
-    let closed_something = match page {
-        PageId::Music => app.ui.global::<MusicState>().invoke_escape(),
-        PageId::Files => app.ui.global::<FilesState>().invoke_escape(),
-        PageId::None => false,
-    };
-    if !closed_something {
-        leave(app, page);
+    let page = app.store().get_page();
+    let music = app.ui.global::<MusicState>();
+    let files = app.ui.global::<FilesState>();
+    match (side, page) {
+        (Side::Back, PageId::Music) if music.invoke_escape() => {}
+        (Side::Back, PageId::Files) if files.invoke_step_back() => {}
+        (Side::Back, PageId::None) => {}
+        (Side::Back, page) => leave(app, page),
+        (Side::Forward, _) if app.ui.invoke_overlay_open() => {}
+        (Side::Forward, PageId::Music) => music.invoke_go_forward(),
+        (Side::Forward, PageId::Files) => files.invoke_step_forward(),
+        (Side::Forward, PageId::None) if app.store().get_connected() => {
+            match app.store().get_last_page() {
+                PageId::Music => crate::music::open(&app.model.music),
+                PageId::Files => crate::files::open(&app.model.files),
+                PageId::None => {}
+            }
+        }
+        (Side::Forward, PageId::None) => {}
     }
 }
 

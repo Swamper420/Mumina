@@ -37,7 +37,7 @@ impl MusicWin {
             LIST_HISTORY => &self.history,
             LIST_LIBRARY => &self.library,
             LIST_ITEMS => &self.items,
-            LIST_YOUTUBE => &self.youtube,
+            LIST_ONLINE => &self.online_songs,
             LIST_FOUND => &self.found_songs,
             _ => &self.queue,
         }
@@ -151,7 +151,7 @@ impl MusicWin {
         if ms.get_search_open() {
             return match ms.get_search_group() {
                 4 => Some(LIST_FOUND),
-                5 => Some(LIST_YOUTUBE),
+                online::MUSIC | online::VIDEOS => Some(LIST_ONLINE),
                 _ => None,
             };
         }

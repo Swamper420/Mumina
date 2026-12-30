@@ -7,7 +7,7 @@ import { Theme } from "theme.slint";
 export enum MusicTab { queue, playlists, artists, songs, history }
 
 /// The open context menu (a bottom sheet on touch screens).
-export enum MusicMenu { none, song, playlist, artist, clear, playing }
+export enum MusicMenu { none, song, playlist, artist, online, clear, playing }
 
 /// Asked for in the name prompt.
 export enum MusicPrompt { none, new-playlist, save-queue, rename, album-artist }
@@ -41,12 +41,14 @@ export struct MusicRow {
 
 /// A playlist, album or artist in a cover grid.
 export struct MusicCard {
-    // Playlist id (-1 for artists, which go by `title`).
+    // Playlist id (-1 for artists, which go by `title`), or place among what was found online.
     id: int,
     title: string,
     detail: string,
-    // 0 playlist, 1 album, 2 discography, 3 artist.
+    // 0 playlist, 1 album, 2 discography, 3 artist; found online: 4 album, 5 artist.
     kind: int,
+    // Of an album: 0 album, 1 EP, 2 single.
+    release: int,
     // Covers drawn: 0 (a coloured tile with `initial`), 1, or 4 as a mosaic.
     covers: int,
     initial: string,
@@ -65,12 +67,21 @@ export struct MusicCard {
     has-d: bool,
 }
 
-/// One YouTube artist channel in the "Import artist" dialog.
+/// Cards of one kind in a grid, under a heading of their own.
+export struct MusicSection {
+    title: string,
+    count: int,
+}
+
+/// One artist on YouTube Music in the "Import artist" dialog.
 export struct MusicChannelRow {
     index: int,
     name: string,
     detail: string,
     url: string,
+    thumb: image,
+    has-thumb: bool,
+    art: bool,
 }
 
 /// One release (album, EP, or single) in the "Import artist" dialog.
@@ -186,16 +197,21 @@ export global MusicState {
     in property <[MusicCard]> playlist-cards;
     in property <[MusicCard]> artist-cards;
     in property <[MusicCard]> album-cards;
+    // Albums, EPs, singles and discographies among them (empty: all are albums).
+    in property <[MusicSection]> album-sections;
     // Every handmade playlist, for the side bar and the "Add to playlist" picker.
     in property <[MusicCard]> rail-playlists;
     in-out property <string> playlist-query;
     in-out property <string> artist-filter;
     // 0 name, 1 recently changed.
     in-out property <int> playlist-sort;
+    // Every album: 0 name, 1 newest first.
+    in-out property <int> album-sort;
     in-out property <length> playlists-scroll;
     in-out property <length> artists-scroll;
     in-out property <length> albums-scroll;
     in property <MusicCard> artist-card;
+    in property <string> artist-facts;
     in property <MusicCard> detail-card;
     in property <string> detail-facts;
     in property <string> detail-artist;
@@ -219,7 +235,8 @@ export global MusicState {
     in-out property <string> add-text;
     in property <bool> add-is-link;
     in-out property <bool> search-open;
-    // 0 the best of every kind, 1 every artist found, 2 albums, 3 playlists, 4 songs, 5 YouTube.
+    // 0 the best of every kind, 1 every artist found, 2 albums, 3 playlists, 4 songs; online, only
+    // when asked for: 5 YouTube Music, 6 YouTube.
     in-out property <int> search-group;
     in property <[MusicCard]> found-artists;
     in property <[MusicCard]> found-albums;
@@ -233,10 +250,13 @@ export global MusicState {
     // Pages opened from the results go back to them, and to the section shown before.
     in-out property <bool> search-return;
     in-out property <MusicTab> search-from;
-    // YouTube, searched only when asked to.
+    // What was last looked for online: songs or videos, and on YouTube Music artists and albums.
     in property <bool> search-loading;
     in property <string> search-query;
+    in property <bool> search-music;
     in property <[MusicRow]> search-results;
+    in property <[MusicCard]> online-artists;
+    in property <[MusicCard]> online-albums;
     in property <bool> busy;
     in-out property <string> error;
     // Short-lived result of the last action, and whether Undo takes it back.
@@ -283,9 +303,9 @@ export global MusicState {
     in property <[MusicChannelRow]> artist-channels;
     in property <string> artist-channel-name;
     in property <[MusicReleaseRow]> artist-releases;
-    // Singles and EPs among them, listed only when asked for.
-    in property <int> artist-short-count;
-    in-out property <bool> artist-show-short;
+    // Kinds of release there are ("EPs (3)", ..., "All (40)"), and the one listed.
+    in property <[string]> artist-kinds;
+    in-out property <int> artist-kind;
     in-out property <string> artist-release-query;
     in property <int> artist-selected-count;
     in-out property <bool> artist-combine;
@@ -313,12 +333,16 @@ export global MusicState {
     callback add(int);
     callback add-edited();
     callback close-search();
-    callback search-youtube();
+    // Look for the words in the box on YouTube Music, or (false) for videos on YouTube.
+    callback search-online(bool);
+    // An album found online (its place). Actions: 0 queue, 1 play now, 2 play next, 3 shuffle,
+    // 4 save to the library, 5 open in the browser, 6 copy its link, 7 more by its artist.
+    callback online-action(int, int);
     callback show-group(int);
     // "In the queue" results: show them all in the queue.
     callback show-found-queue();
     callback tab-changed();
-    // Lists: 0 queue, 1 history, 2 songs, 3 playlist items, 4 YouTube results, 5 found songs.
+    // Lists: 0 queue, 1 history, 2 songs, 3 playlist items, 4 found online, 5 found songs.
     // Row actions: 0 play now, 1 to the end of the queue, 2 play next, 3 remove, 6 add to
     // playlist, 7 download. On a picked row they apply to every picked row.
     callback row-action(int, int, int);
@@ -348,7 +372,7 @@ export global MusicState {
     callback open-playlist(int);
     callback open-artist(string);
     // Actions: 0 queue, 1 play now, 2 play next, 3 shuffle, 4 rename, 5 file as an album or a
-    // playlist, 6 delete.
+    // playlist, 6 delete, 7 file as an album, 8 as an EP, 9 as a single.
     callback playlist-action(int, int);
     callback artist-action(string, int);
     callback cards-changed();
@@ -368,10 +392,12 @@ export global MusicState {
     callback artist-toggle-release(int);
     callback artist-select-all(bool);
     callback artist-release-filter-changed();
-    callback artist-toggle-short();
     callback artist-import();
     callback artist-cancel-import();
     callback refresh();
+    // Around every step back (true before, false after), and the way ahead again.
+    callback going-back(bool);
+    callback go-forward();
     // A page of the main window (`back`, `detach`) or its own window (`attach`).
     callback back();
     callback detach();
@@ -434,6 +460,12 @@ export global MusicState {
     /// From an album to its artist, from there to the grid or the search results; false at the
     /// top level.
     public function step-back() -> bool {
+        self.going-back(true);
+        let stepped = self.leave-detail();
+        self.going-back(false);
+        return stepped;
+    }
+    function leave-detail() -> bool {
         if self.playlist-id >= 0 {
             if self.search-return && self.artist-name == "" {
                 self.return-to-results();
@@ -460,6 +492,12 @@ export global MusicState {
 
     // Esc / mouse back / Android Back: undo the last step; false when nothing was open.
     public function escape() -> bool {
+        self.going-back(true);
+        let closed = self.close-top();
+        self.going-back(false);
+        return closed;
+    }
+    function close-top() -> bool {
         if self.drag-active {
             self.drag-active = false;
             return true;
@@ -509,6 +547,6 @@ export global MusicState {
             self.queue-query-changed();
             return true;
         }
-        self.step-back()
+        self.leave-detail()
     }
 }

@@ -25,6 +25,7 @@ mod interactions;
 mod library;
 mod media_io;
 mod messages;
+mod posted_files;
 mod social;
 #[cfg(test)]
 mod tests;

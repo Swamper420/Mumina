@@ -187,7 +187,7 @@ component Way inherits HorizontalLayout {
     changed focus-request => { search.focus-input(); }
     if !root.narrow: FlatIconButton {
         icon: @image-url("icons/arrow-left.svg");
-        tip: "Back (Alt+Left)";
+        tip: "Back (Alt+Left or the mouse back button)";
         width: 26px;
         height: 24px;
         enabled: FilesState.can-back;
@@ -195,7 +195,7 @@ component Way inherits HorizontalLayout {
     }
     if !root.narrow: FlatIconButton {
         icon: @image-url("icons/arrow-right.svg");
-        tip: "Forward (Alt+Right)";
+        tip: "Forward (Alt+Right or the mouse forward button)";
         width: 26px;
         height: 24px;
         enabled: FilesState.can-forward;

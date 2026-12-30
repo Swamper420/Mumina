@@ -79,7 +79,7 @@ export component ArtistsPane inherits VerticalLayout {
     if MusicState.artist-name != "": ArtistHero { short: root.space < 400px && (!Theme.touch || root.width > 480px); }
     if MusicState.artist-name == "": PaneHeader {
         title: Theme.touch ? "" : root.tight ? "" : "Artists & albums";
-        facts: Theme.touch || root.tight ? "" : (MusicState.artist-count == 1 ? "1 artist" : MusicState.artist-count + " artists") + "  ·  " + (MusicState.album-count == 1 ? "1 album" : MusicState.album-count + " albums");
+        facts: Theme.touch || root.tight ? "" : (MusicState.artist-count == 1 ? "1 artist" : MusicState.artist-count + " artists") + "  ·  " + (MusicState.album-count == 1 ? "1 release" : MusicState.album-count + " releases");
         VerticalLayout {
             alignment: center;
             SegmentedButtons {
@@ -94,11 +94,18 @@ export component ArtistsPane inherits VerticalLayout {
             text <=> MusicState.artist-filter;
             edited => { MusicState.cards-changed(); }
         }
+        // An upright phone has no room for it.
+        if MusicState.artist-mode == 1 && (!Theme.touch || root.width > 480px): HeaderCombo {
+            combo-width: root.tight ? 100px : 128px;
+            model: ["By name", "Newest first"];
+            current-index <=> MusicState.album-sort;
+            selected => { MusicState.cards-changed(); }
+        }
         HeaderButton {
             text: Theme.touch ? "" : "Import artist…";
             icon: @image-url("icons/plus.svg");
             primary: true;
-            tip: "Find an artist on YouTube and save their albums";
+            tip: "Find an artist on YouTube Music and save their albums, EPs and singles";
             clicked => { MusicState.artist-open-dialog(""); }
         }
     }
@@ -118,7 +125,8 @@ export component ArtistsPane inherits VerticalLayout {
         if MusicState.artist-name != "" || MusicState.artist-mode == 1: CoverGrid {
             grid: 2;
             cards: MusicState.album-cards;
-            query: MusicState.artist-filter;
+            sections: MusicState.album-sections;
+            query: MusicState.artist-filter + MusicState.album-sort;
             saved <=> MusicState.albums-scroll;
         }
     }

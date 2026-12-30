@@ -260,6 +260,7 @@ fn open(app: &Rc<ArcadeMenu>) -> Result<Rc<Game>, slint::PlatformError> {
             }
         },
         |_| {},
+        |_| {},
     );
     frame::install(&game);
     wire(app, &game);

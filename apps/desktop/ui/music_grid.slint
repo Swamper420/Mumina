@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { ScrollArea, TipArea, UiSound } from "widgets.slint";
-import { MusicCard, MusicState } from "music_state.slint";
+import { MusicCard, MusicSection, MusicState } from "music_state.slint";
 import { CardArt } from "music_art.slint";
 
 component Card inherits Rectangle {
@@ -107,10 +107,12 @@ component Card inherits Rectangle {
 
 export component CoverGrid inherits Rectangle {
     in property <[MusicCard]> cards;
-    // As in `MusicState.card-viewport`.
+    // Kinds the cards are of, in their order: each starts a row of its own (none: no headings).
+    in property <[MusicSection]> sections;
     // What the cards are filtered by: other matches are shown from the first one on.
     in property <string> query;
     changed query => { area.content-y = 0px; }
+    // As in `MusicState.card-viewport`.
     in property <int> grid;
     // Where the grid was scrolled to when it was last left.
     in-out property <length> saved;
@@ -123,17 +125,47 @@ export component CoverGrid inherits Rectangle {
     property <length> card-width: (root.usable - (root.cols - 1) * root.gap) / root.cols;
     property <length> card-height: root.card-width + (Theme.touch ? 44px : 38px);
     property <length> row-step: root.card-height + root.gap;
-    property <length> total: ceil(root.count / root.cols) * root.row-step + 2 * root.pad;
-    property <int> first: clamp(floor((-area.content-y - root.pad) / root.row-step), 0, max(0, ceil(root.count / root.cols) - 1)) * root.cols;
-    property <int> shown: min(root.count - root.first, (ceil(area.visible-height / root.row-step) + 1) * root.cols);
+    property <length> heading: root.sections.length > 0 ? (Theme.touch ? 34px : 28px) : 0px;
+
+    // Part `i` of at most four: its cards, where they start among all, and where it is drawn.
+    pure function size(i: int) -> int {
+        root.sections.length == 0 ? (i == 0 ? root.count : 0) : i < root.sections.length ? root.sections[i].count : 0
+    }
+    pure function rows(i: int) -> int { ceil(root.size(i) / root.cols) }
+    pure function tall(i: int) -> length { root.size(i) == 0 ? 0px : root.heading + root.rows(i) * root.row-step }
+    pure function start(i: int) -> int {
+        (i > 0 ? root.size(0) : 0) + (i > 1 ? root.size(1) : 0) + (i > 2 ? root.size(2) : 0)
+    }
+    pure function top(i: int) -> length {
+        root.pad + (i > 0 ? root.tall(0) : 0px) + (i > 1 ? root.tall(1) : 0px) + (i > 2 ? root.tall(2) : 0px)
+    }
+    property <length> total: root.top(3) + root.tall(3) + root.pad;
+
+    // The cards of part `i` on screen: the first one, and how many.
+    pure function first-of(i: int) -> int {
+        clamp(floor((-area.content-y - root.top(i) - root.heading) / root.row-step), 0, max(0, root.rows(i) - 1)) * root.cols
+    }
+    pure function shown-of(i: int) -> int {
+        root.size(i) == 0 || root.top(i) > -area.content-y + area.visible-height || root.top(i) + root.tall(i) < -area.content-y
+            ? 0 : min(root.size(i) - root.first-of(i), (ceil(area.visible-height / root.row-step) + 1) * root.cols)
+    }
+    // All of them, from the first part on screen to the last.
+    property <int> first: root.shown-of(0) > 0 ? root.first-of(0)
+        : root.shown-of(1) > 0 ? root.start(1) + root.first-of(1)
+        : root.shown-of(2) > 0 ? root.start(2) + root.first-of(2)
+        : root.start(3) + root.first-of(3);
+    property <int> last: root.shown-of(3) > 0 ? root.start(3) + root.first-of(3) + root.shown-of(3)
+        : root.shown-of(2) > 0 ? root.start(2) + root.first-of(2) + root.shown-of(2)
+        : root.shown-of(1) > 0 ? root.start(1) + root.first-of(1) + root.shown-of(1)
+        : root.first-of(0) + root.shown-of(0);
 
     function report() {
         if root.count > 0 && area.visible-height > 0px {
-            MusicState.card-viewport(root.grid, root.first, root.first + root.shown);
+            MusicState.card-viewport(root.grid, root.first, root.last);
         }
     }
     changed first => { root.report(); }
-    changed shown => { root.report(); }
+    changed last => { root.report(); }
 
     property <bool> placed;
     property <length> view-height: area.visible-height;
@@ -157,13 +189,45 @@ export component CoverGrid inherits Rectangle {
         width: parent.width;
         height: parent.height;
         content-height: max(1px, root.total);
-        for n in max(0, root.shown): Card {
-            property <int> index: root.first + n;
-            x: root.pad + Math.mod(self.index, root.cols) * (root.card-width + root.gap);
-            y: root.pad + floor(self.index / root.cols) * root.row-step;
-            width: root.card-width;
-            height: root.card-height;
-            data: root.cards[self.index];
+        for section[i] in root.sections: HorizontalLayout {
+            x: root.pad + 6px;
+            y: root.top(i);
+            width: max(0px, root.usable - 12px);
+            height: root.heading;
+            spacing: 8px;
+            Text {
+                text: section.title;
+                color: Theme.text-bright;
+                font-size: Theme.font-size;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: section.count;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+            }
+        }
+        for part in 4: Rectangle {
+            // Only a place for its cards.
+            width: 0px;
+            height: 0px;
+            x: 0px;
+            y: root.top(part) + root.heading;
+            for n in max(0, root.shown-of(part)): Card {
+                property <int> index: root.first-of(part) + n;
+                x: root.pad + Math.mod(self.index, root.cols) * (root.card-width + root.gap);
+                y: floor(self.index / root.cols) * root.row-step;
+                width: root.card-width;
+                height: root.card-height;
+                data: root.cards[root.start(part) + self.index];
+            }
         }
     }
 }

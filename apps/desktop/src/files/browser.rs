@@ -112,6 +112,12 @@ impl FilesUi {
         }
     }
 
+    /// The page is left: when it opens again, Back leaves it at once. Forward still leads on.
+    pub(super) fn forget_past(&self) {
+        self.local.borrow_mut().history.past.clear();
+        self.state().set_can_back(false);
+    }
+
     fn enter(&self, spot: Spot) {
         let fs = self.state();
         let moved = self.place() != spot.place;

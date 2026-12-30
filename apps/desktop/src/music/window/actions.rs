@@ -36,8 +36,8 @@ impl MusicWin {
                         playlist_id,
                         item_id: row,
                     },
-                    LIST_YOUTUBE => MusicSource::Link {
-                        url: l.youtube.get(usize::try_from(id).ok()?)?.url.clone()?,
+                    LIST_ONLINE => MusicSource::Link {
+                        url: l.online.songs.get(usize::try_from(id).ok()?)?.url.clone()?,
                     },
                     _ => return None,
                 })

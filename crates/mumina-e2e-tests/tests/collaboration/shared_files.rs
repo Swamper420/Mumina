@@ -6,10 +6,13 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{connect, support::open_store};
+use super::{
+    connect,
+    support::{admin_request, open_store},
+};
 use mumina_client_core::{
-    ClientController, FilesPlace, SharedFileView, SharedFilesStatus, SharedFilesView,
-    SharedFolderView, TransferObserver,
+    ClientController, ClientError, ConnectRequest, ControllerEvent, FilesPlace, SharedFileView,
+    SharedFilesStatus, SharedFilesView, SharedFolderView, TransferObserver,
 };
 use mumina_crypto::format_cert_fingerprint;
 use mumina_net::generate_self_signed_cert;
@@ -136,7 +139,11 @@ async fn shared_files_library_end_to_end() {
             .await
             .is_err()
     );
-    assert!(bob.remove_shared_file(file.media_id.clone()).await.is_err());
+    assert!(
+        bob.remove_shared_file(file.media_id.clone(), false)
+            .await
+            .is_err()
+    );
 
     // Alice renames it.
     alice
@@ -187,7 +194,7 @@ async fn shared_files_library_end_to_end() {
 
     // Alice takes her song out of the library: it stays listed because the chat post carries it.
     alice
-        .remove_shared_file(file.media_id.clone())
+        .remove_shared_file(file.media_id.clone(), false)
         .await
         .expect("remove");
     wait_for(&bob, "the song left the library", |v| {
@@ -196,7 +203,7 @@ async fn shared_files_library_end_to_end() {
     .await;
 
     // Bob takes the image out of the library and deletes his message: it is gone for everyone.
-    bob.remove_shared_file(meta.media_id.clone())
+    bob.remove_shared_file(meta.media_id.clone(), false)
         .await
         .expect("remove image");
     bob.delete_chat_message(cat_message).await.expect("delete");
@@ -221,6 +228,87 @@ async fn shared_files_library_end_to_end() {
     for d in [&srv_dir, &dir_a, &dir_b] {
         let _ = std::fs::remove_dir_all(d);
     }
+}
+
+/// What is only posted in chat can be deleted from Files: by who shared it and by admins.
+#[tokio::test]
+async fn posted_files_are_deleted_for_everyone() {
+    let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
+    let cert_fp = format_cert_fingerprint(&cert.fingerprint_sha256);
+    let tmp = temp_dir("posted");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut cfg = ServerConfig::default_with_data_dir(tmp.join("server"));
+    cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    let store = open_store(&cfg);
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
+    let addr = server.local_addr().expect("local_addr");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
+    let open = |name: &str| ClientController::open_in_dir(&tmp.join(name)).expect("open");
+    let (admin, bob, carol) = (open("admin"), open("bob"), open("carol"));
+    let request = ConnectRequest {
+        expected_fingerprint: Some(cert_fp.clone()),
+        ..admin_request(&store, addr, "Admin").await
+    };
+    admin.connect(request).await.expect("connect");
+    connect(&bob, &store, addr.port(), "Bob", &cert_fp).await;
+    connect(&carol, &store, addr.port(), "Carol", &cert_fp).await;
+
+    let mut posted = Vec::new();
+    for (n, body) in ["", "my holiday"].into_iter().enumerate() {
+        let name = format!("photo{n}.png");
+        let data = vec![n as u8 + 1; 2048];
+        let meta = bob
+            .upload_media_bytes(1, name, "image/png".into(), data)
+            .await
+            .expect("upload");
+        bob.send_chat_message(1, body.into(), Some(meta.media_id.clone()))
+            .await
+            .expect("post");
+        posted.push(meta.media_id);
+    }
+    let both = |v: &SharedFilesView| v.files.len() == 2;
+    let view = wait_for(&admin, "admin sees both", both).await;
+    assert!(view.files.iter().all(|f| f.can_manage && !f.in_library));
+    let view = wait_for(&carol, "carol sees both", both).await;
+    assert!(view.files.iter().all(|f| !f.can_manage));
+
+    // Not theirs, and nothing changes for a removal from the library alone.
+    async fn remove(who: &ClientController, id: &str, chat: bool) -> Result<(), ClientError> {
+        who.remove_shared_file(id.to_owned(), chat).await
+    }
+    assert!(remove(&carol, &posted[0], true).await.is_err());
+    assert!(remove(&admin, &posted[0], false).await.is_err());
+
+    // A picture on its own takes its message along; text stays.
+    let mut events = carol.subscribe_events();
+    remove(&admin, &posted[0], true).await.expect("admin");
+    remove(&bob, &posted[1], true).await.expect("uploader");
+    let (mut deleted, mut updated) = (false, false);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !(deleted && updated) {
+            match events.recv().await.expect("event") {
+                ControllerEvent::ChatMessageDeleted(_) => deleted = true,
+                ControllerEvent::ChatMessageUpdated(m) => {
+                    assert_eq!(m.body, "my holiday");
+                    assert!(m.attachments.is_empty());
+                    updated = true;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("carol's chat follows");
+    wait_for(&carol, "both are gone", |v| v.files.is_empty()).await;
+    for id in &posted {
+        assert!(carol.download_media_bytes(id).await.is_err());
+    }
+
+    let _ = shutdown_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(5), server_handle).await;
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 fn folder<'a>(view: &'a SharedFilesView, name: &str) -> Option<&'a SharedFolderView> {

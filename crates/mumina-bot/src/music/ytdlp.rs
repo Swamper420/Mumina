@@ -10,17 +10,14 @@ use std::pin::Pin;
 use std::process::Stdio;
 use std::time::Duration;
 
-use mumina_protocol::{MAX_ARTIST_RELEASES, clip_chars};
+use mumina_protocol::clip_chars;
 use serde_json::Value;
 use tokio::process::Command;
 
 use crate::music::cache::make_canonical_key;
 use crate::music::thumb::find_downloaded_thumbnail;
-use crate::music::youtube_topic::{fetch_release_tab, fetch_topic_releases};
-use crate::music::ytdlp_channels::{
-    ResolvedChannel, ResolvedChannelReleases, parse_channel_releases_json,
-    parse_channel_search_json, youtube_channel_playlists_url, youtube_channel_releases_url,
-    youtube_channel_search_url,
+use crate::music::youtube_music::{
+    ResolvedChannel, ResolvedChannelReleases, ResolvedRelease, YouTubeMusic,
 };
 
 /// Result of downloading a track's audio (and optional thumbnail when `yt-dlp` provides one).
@@ -87,22 +84,40 @@ pub trait MediaResolver: Send + Sync {
         stem: &'a str,
     ) -> BoxFuture<'a, Result<DownloadedMedia, String>>;
 
-    /// Search YouTube channels by artist name.
+    /// Songs on YouTube Music, best match first.
+    fn search_songs<'a>(
+        &'a self,
+        _query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(async { Err("song search is not supported by this resolver".into()) })
+    }
+
+    /// Albums, EPs and singles on YouTube Music.
+    fn search_albums<'a>(
+        &'a self,
+        _query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedRelease>, String>> {
+        Box::pin(async { Err("album search is not supported by this resolver".into()) })
+    }
+
+    /// Artists on YouTube Music.
     fn search_channels<'a>(
         &'a self,
         _query: &'a str,
         _limit: usize,
     ) -> BoxFuture<'a, Result<Vec<ResolvedChannel>, String>> {
-        Box::pin(async { Err("channel search is not supported by this resolver".into()) })
+        Box::pin(async { Err("artist search is not supported by this resolver".into()) })
     }
 
-    /// List releases (albums, EPs, singles) on a YouTube artist channel's `/releases` tab.
+    /// The releases (albums, EPs, singles) of the artist with this channel.
     fn resolve_channel_releases<'a>(
         &'a self,
         _channel_url: &'a str,
         _max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
-        Box::pin(async { Err("channel releases are not supported by this resolver".into()) })
+        Box::pin(async { Err("artist releases are not supported by this resolver".into()) })
     }
 
     /// Best-effort standalone thumbnail fetch (used to backfill thumbnails for tracks cached
@@ -171,8 +186,7 @@ impl Default for YtDlpConfig {
 #[derive(Debug, Clone)]
 pub struct YtDlpResolver {
     config: YtDlpConfig,
-    /// Reads Topic channel home pages, whose album shelves `yt-dlp` cannot extract.
-    http: reqwest::Client,
+    music: YouTubeMusic,
 }
 
 impl YtDlpResolver {
@@ -180,7 +194,10 @@ impl YtDlpResolver {
     pub fn new(config: YtDlpConfig) -> Self {
         mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::builder().build().unwrap_or_default();
-        Self { config, http }
+        Self {
+            config,
+            music: YouTubeMusic::new(http),
+        }
     }
 
     /// Verify `yt-dlp` is runnable and return its version string.
@@ -234,34 +251,6 @@ impl YtDlpResolver {
             return Err(format!("yt-dlp failed: {msg}"));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    }
-}
-
-/// Where [`YtDlpResolver::resolve_channel_releases`] looks for a channel's albums.
-enum ReleaseSource {
-    ReleasesPage,
-    YtDlpTab(String),
-    TopicHomePage,
-}
-
-impl YtDlpResolver {
-    async fn ytdlp_channel_tab(
-        &self,
-        tab_url: String,
-        count: usize,
-    ) -> Result<ResolvedChannelReleases, String> {
-        let mut args = self.base_args();
-        args.extend([
-            "--flat-playlist".to_string(),
-            "--dump-single-json".to_string(),
-            "--skip-download".to_string(),
-            "--playlist-end".to_string(),
-            count.to_string(),
-            "--".to_string(),
-            tab_url,
-        ]);
-        let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
-        parse_channel_releases_json(&stdout)
     }
 }
 
@@ -334,31 +323,28 @@ impl MediaResolver for YtDlpResolver {
         })
     }
 
+    fn search_songs<'a>(
+        &'a self,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedTrack>, String>> {
+        Box::pin(self.music.search_songs(query, limit))
+    }
+
+    fn search_albums<'a>(
+        &'a self,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<ResolvedRelease>, String>> {
+        Box::pin(self.music.search_albums(query, limit))
+    }
+
     fn search_channels<'a>(
         &'a self,
         query: &'a str,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<ResolvedChannel>, String>> {
-        Box::pin(async move {
-            let trimmed = query.trim();
-            if trimmed.is_empty() {
-                return Err("artist name cannot be empty".into());
-            }
-            let count = limit.clamp(1, 10);
-            let url = youtube_channel_search_url(trimmed);
-            let mut args = self.base_args();
-            args.extend([
-                "--flat-playlist".to_string(),
-                "--dump-single-json".to_string(),
-                "--skip-download".to_string(),
-                "--playlist-end".to_string(),
-                count.to_string(),
-                "--".to_string(),
-                url,
-            ]);
-            let stdout = self.run_ytdlp(&args, self.config.probe_timeout).await?;
-            parse_channel_search_json(&stdout)
-        })
+        Box::pin(self.music.search_artists(query, limit))
     }
 
     fn resolve_channel_releases<'a>(
@@ -366,48 +352,7 @@ impl MediaResolver for YtDlpResolver {
         channel_url: &'a str,
         max_releases: usize,
     ) -> BoxFuture<'a, Result<ResolvedChannelReleases, String>> {
-        Box::pin(async move {
-            let count = max_releases.clamp(1, MAX_ARTIST_RELEASES);
-            let mut empty_ok: Option<ResolvedChannelReleases> = None;
-            let mut last_err: Option<String> = None;
-            // Artist channels list albums on `/releases`; the page itself has the covers, which
-            // `yt-dlp` leaves out. "Artist - Topic" channels have neither
-            // `/releases` nor `/playlists`; their albums sit in a home page shelf that `yt-dlp`
-            // returns as empty, so that step reads the page directly. `/playlists` comes last
-            // because on ordinary channels it holds curated playlists rather than releases.
-            for step in [
-                ReleaseSource::ReleasesPage,
-                ReleaseSource::YtDlpTab(youtube_channel_releases_url(channel_url)?),
-                ReleaseSource::TopicHomePage,
-                ReleaseSource::YtDlpTab(youtube_channel_playlists_url(channel_url)?),
-            ] {
-                let result = match step {
-                    ReleaseSource::ReleasesPage => {
-                        fetch_release_tab(&self.http, channel_url, count).await
-                    }
-                    ReleaseSource::YtDlpTab(tab_url) => {
-                        self.ytdlp_channel_tab(tab_url, count).await
-                    }
-                    ReleaseSource::TopicHomePage => {
-                        fetch_topic_releases(&self.http, channel_url, count).await
-                    }
-                };
-                match result {
-                    Ok(parsed) if !parsed.releases.is_empty() => return Ok(parsed),
-                    Ok(parsed) => {
-                        if empty_ok.is_none() {
-                            empty_ok = Some(parsed);
-                        }
-                    }
-                    Err(e) => last_err = Some(e),
-                }
-            }
-            if let Some(empty) = empty_ok {
-                Ok(empty)
-            } else {
-                Err(last_err.unwrap_or_else(|| "no releases found on this channel".into()))
-            }
-        })
+        Box::pin(self.music.artist(channel_url, max_releases))
     }
 
     fn resolve_playlist<'a>(

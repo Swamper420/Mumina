@@ -55,6 +55,17 @@ impl MusicWin {
                 self.artist_releases.set_row_data(i, row);
             }
         }
+        for i in (0..self.artist_channels.row_count()).rev() {
+            if let Some(mut row) = self.artist_channels.row_data(i)
+                && row.art
+                && !row.has_thumb
+                && let Some(image) = cover(&row.url, ROW_PX)
+            {
+                row.thumb = image;
+                row.has_thumb = true;
+                self.artist_channels.set_row_data(i, row);
+            }
+        }
         if ms.get_search_open() {
             match ms.get_search_group() {
                 0 => {
@@ -68,7 +79,13 @@ impl MusicWin {
                     fill_cards(&self.found_cards[group as usize - 1], cards[3], CARD_PX);
                 }
                 4 => fill_rows(&self.found_songs, rows[LIST_FOUND as usize]),
-                _ => fill_rows(&self.youtube, rows[LIST_YOUTUBE as usize]),
+                online::MUSIC => {
+                    fill_rows(&self.online_songs, (0, usize::MAX));
+                    for model in self.online_cards.iter().rev() {
+                        fill_cards(model, (0, usize::MAX), ROW_PX);
+                    }
+                }
+                _ => fill_rows(&self.online_songs, rows[LIST_ONLINE as usize]),
             }
         } else {
             match ms.get_tab() {

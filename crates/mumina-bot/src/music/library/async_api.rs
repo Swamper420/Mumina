@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use mumina_protocol::{MusicLibrarySort, MusicPlaylistKind};
+use mumina_protocol::{MusicLibrarySort, MusicPlaylistKind, MusicReleaseInfo};
 
 use super::{
     HistoryRow, LibraryPage, PlaylistItemRow, PlaylistRow, QueuedSong, SavedReleases, SavedSong,
@@ -11,6 +11,7 @@ use super::{
 use crate::BotError;
 use crate::music::cache::MusicCache;
 use crate::music::downloader::AsyncMusicCache;
+use crate::music::youtube_music::ResolvedRelease;
 
 impl AsyncMusicCache {
     pub async fn record_history(
@@ -123,6 +124,48 @@ impl AsyncMusicCache {
 
     pub async fn saved_releases(&self, artist: String) -> Result<SavedReleases, BotError> {
         self.run(move |c| c.saved_releases(&artist)).await
+    }
+
+    pub async fn set_release_info(&self, id: i64, info: MusicReleaseInfo) -> Result<(), BotError> {
+        self.run(move |c| c.set_release_info(id, info)).await
+    }
+
+    pub async fn learn_releases(
+        &self,
+        artist: String,
+        releases: Vec<ResolvedRelease>,
+    ) -> Result<usize, BotError> {
+        self.run(move |c| c.learn_releases(&artist, &releases))
+            .await
+    }
+
+    pub async fn set_artist_picture(&self, artist: String, url: String) -> Result<(), BotError> {
+        self.run(move |c| c.set_artist_picture(&artist, &url)).await
+    }
+
+    pub async fn artist_picture(&self, artist: String) -> Result<Option<String>, BotError> {
+        self.run(move |c| c.artist_picture(&artist)).await
+    }
+
+    pub async fn set_album_cover(&self, id: i64, url: String) -> Result<(), BotError> {
+        self.run(move |c| c.set_album_cover(id, &url)).await
+    }
+
+    /// Where the cover of album `id` is, and a song whose picture does without it.
+    pub async fn album_cover(&self, id: i64) -> Result<(Option<String>, Option<String>), BotError> {
+        self.run(move |c| {
+            let songs = c.playlist_covers(id, MusicPlaylistKind::Album)?;
+            Ok((c.album_cover(id)?, songs.into_iter().next()))
+        })
+        .await
+    }
+
+    pub async fn check_artist_in(&self, artist: String, secs: i64) -> Result<(), BotError> {
+        self.run(move |c| c.check_artist_in(&artist, secs)).await
+    }
+
+    pub async fn artist_to_check(&self) -> Result<Option<String>, BotError> {
+        self.run(MusicCache::artist_to_check).await
     }
 
     pub async fn playlist_item(

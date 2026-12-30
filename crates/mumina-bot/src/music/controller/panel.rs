@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use mumina_protocol::{
-    BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MusicClear, MusicPlaylistKind, MusicRequest,
-    MusicResponse, MusicSource,
+    BotPanelRequest, BotPanelResponse, MAX_PANEL_PAGE, MusicClear, MusicPlaylistKind,
+    MusicReleaseInfo, MusicReleaseKind, MusicRequest, MusicResponse, MusicSource,
 };
 use mumina_session::IncomingPanelRequest;
 use tracing::debug;
@@ -20,6 +20,7 @@ pub(super) use super::panel_publish::{PanelPublisher, failed};
 use super::panel_publish::{
     done, entry_from_saved, index, is_playlist_link, is_quick, plural, repeat_mode, track_view,
 };
+use super::panel_queries::Filing;
 
 impl MusicBotEngine {
     /// Answer one request sent to the player panel.
@@ -140,8 +141,12 @@ impl MusicBotEngine {
                 kind,
                 artist,
             } => {
-                self.create_playlist(name, from_queue, (kind, artist), nick)
-                    .await
+                let filing = Filing {
+                    kind,
+                    artist,
+                    release: MusicReleaseInfo::default(),
+                };
+                self.create_playlist(name, from_queue, filing, nick).await
             }
             MusicRequest::RenamePlaylist { playlist_id, name } => {
                 match self.core.cache.rename_playlist(playlist_id, name).await {
@@ -153,17 +158,21 @@ impl MusicBotEngine {
                 playlist_id,
                 kind,
                 artist,
+                release,
             } => {
-                match self
-                    .core
-                    .cache
-                    .set_playlist_kind(playlist_id, kind, artist)
-                    .await
-                {
-                    Ok(name) if kind == MusicPlaylistKind::Playlist => {
-                        done(format!("Moved \"{name}\" to playlists."))
-                    }
-                    Ok(name) => done(format!("Moved \"{name}\" to albums.")),
+                let filing = Filing {
+                    kind,
+                    artist,
+                    release,
+                };
+                let place = match (kind, release.kind) {
+                    (MusicPlaylistKind::Playlist, _) => "playlists",
+                    (_, Some(MusicReleaseKind::Ep)) => "EPs",
+                    (_, Some(MusicReleaseKind::Single)) => "singles",
+                    _ => "albums",
+                };
+                match self.file_playlist(playlist_id, filing).await {
+                    Ok(name) => done(format!("Moved \"{name}\" to {place}.")),
                     Err(err) => failed(err),
                 }
             }
@@ -212,7 +221,17 @@ impl MusicBotEngine {
                 offset,
                 max_len,
             } => self.song_file(key, offset, max_len).await,
-            MusicRequest::Search { query, limit } => self.search_youtube(query, limit).await,
+            MusicRequest::Search {
+                query,
+                limit,
+                music,
+            } => {
+                if music {
+                    self.search_music(query, limit).await
+                } else {
+                    self.search_youtube(query, limit).await
+                }
+            }
             MusicRequest::SearchChannels { query, limit } => {
                 self.search_channels(query, limit).await
             }
@@ -225,8 +244,14 @@ impl MusicBotEngine {
                 url,
                 kind,
                 artist,
+                release,
             } => {
-                self.create_playlist_from_link(name, url, (kind, artist), nick)
+                let filing = Filing {
+                    kind,
+                    artist,
+                    release,
+                };
+                self.create_playlist_from_link(name, url, filing, nick)
                     .await
             }
         }
@@ -357,7 +382,7 @@ impl MusicBotEngine {
                     return Err(BotError::Rejected("type something to search for".into()));
                 }
                 vec![
-                    self.resolve_search(&query, nick)
+                    self.resolve_video_search(&query, nick)
                         .await
                         .map_err(BotError::Rejected)?,
                 ]

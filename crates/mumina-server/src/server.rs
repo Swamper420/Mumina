@@ -762,7 +762,7 @@ pub(crate) async fn broadcast_control(
     }
 }
 
-mod chat;
+pub(crate) mod chat;
 use chat::handle_chat_stream;
 
 mod control;

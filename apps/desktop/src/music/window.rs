@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use mumina_client_core::BotPanelsStatus;
 use mumina_protocol::{
     BotPanelResponse, MAX_PANEL_PAGE, MusicClear, MusicDuplicates, MusicLibrarySort, MusicPanel,
-    MusicPlacement, MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary, MusicRepeat,
-    MusicRequest, MusicResponse, MusicSource, MusicStatus, MusicTrack,
+    MusicPlacement, MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary, MusicReleaseInfo,
+    MusicReleaseKind, MusicRepeat, MusicRequest, MusicResponse, MusicSource, MusicStatus,
+    MusicTrack,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -21,8 +22,8 @@ use super::{ART_PX, CARD_PX, ROW_PX, download, rows, thumb};
 use crate::app::MusicPresenter;
 use crate::pages::{self, Host};
 use crate::{
-    MusicCard, MusicChannelRow, MusicMenu, MusicPrompt, MusicReleaseRow, MusicRow, MusicState,
-    MusicTab, MusicWindow,
+    MusicCard, MusicChannelRow, MusicMenu, MusicPrompt, MusicReleaseRow, MusicRow, MusicSection,
+    MusicState, MusicTab, MusicWindow,
 };
 
 mod actions;
@@ -34,11 +35,13 @@ mod import;
 mod lists;
 mod loaders;
 mod menus;
+mod online;
 mod prompts;
 mod render;
 mod reorder;
 mod requests;
 mod search;
+pub(super) mod way;
 mod wiring;
 
 /// Songs per history, library or search page.
@@ -58,14 +61,14 @@ const LIST_QUEUE: i32 = 0;
 const LIST_HISTORY: i32 = 1;
 const LIST_LIBRARY: i32 = 2;
 const LIST_ITEMS: i32 = 3;
-const LIST_YOUTUBE: i32 = 4;
+const LIST_ONLINE: i32 = 4;
 const LIST_FOUND: i32 = 5;
 const LISTS: [i32; 6] = [
     LIST_QUEUE,
     LIST_HISTORY,
     LIST_LIBRARY,
     LIST_ITEMS,
-    LIST_YOUTUBE,
+    LIST_ONLINE,
     LIST_FOUND,
 ];
 
@@ -83,17 +86,21 @@ pub struct MusicWin {
     history: Rc<VecModel<MusicRow>>,
     library: Rc<VecModel<MusicRow>>,
     items: Rc<VecModel<MusicRow>>,
-    youtube: Rc<VecModel<MusicRow>>,
+    /// Songs or videos found online.
+    online_songs: Rc<VecModel<MusicRow>>,
     found_songs: Rc<VecModel<MusicRow>>,
     /// The first queued songs that match the search.
     found_queue: Rc<VecModel<MusicRow>>,
     playlist_cards: Rc<VecModel<MusicCard>>,
     artist_cards: Rc<VecModel<MusicCard>>,
     album_cards: Rc<VecModel<MusicCard>>,
+    album_sections: Rc<VecModel<MusicSection>>,
     /// Every handmade playlist, small.
     rail: Rc<VecModel<MusicCard>>,
     /// Artists, albums and playlists that match the search.
     found_cards: [Rc<VecModel<MusicCard>>; 3],
+    /// Artists and albums found on YouTube Music.
+    online_cards: [Rc<VecModel<MusicCard>>; 2],
     artist_channels: Rc<VecModel<MusicChannelRow>>,
     artist_releases: Rc<VecModel<MusicReleaseRow>>,
     search_timer: slint::Timer,
@@ -121,7 +128,7 @@ struct WinLocal {
     items: Vec<MusicPlaylistItem>,
     /// What `items` was read for: playlist, songs, last change.
     items_of: Option<(i64, u32, i64)>,
-    youtube: Vec<MusicTrack>,
+    online: online::Online,
     import: artist::ArtistImportState,
     playlists_asked: bool,
     /// Bumped per list so answers for an older request are dropped.
@@ -157,7 +164,7 @@ const GEN_HISTORY: usize = 0;
 const GEN_LIBRARY: usize = 1;
 const GEN_PLAYLISTS: usize = 2;
 const GEN_ITEMS: usize = 3;
-const GEN_YOUTUBE: usize = 4;
+const GEN_ONLINE: usize = 4;
 const GEN_ARTIST: usize = 5;
 const GEN_FOUND: usize = 6;
 
@@ -438,14 +445,16 @@ impl MusicWin {
             history: Rc::default(),
             library: Rc::default(),
             items: Rc::default(),
-            youtube: Rc::default(),
+            online_songs: Rc::default(),
             found_songs: Rc::default(),
             found_queue: Rc::default(),
             playlist_cards: Rc::default(),
             artist_cards: Rc::default(),
             album_cards: Rc::default(),
+            album_sections: Rc::default(),
             rail: Rc::default(),
             found_cards: Default::default(),
+            online_cards: Default::default(),
             artist_channels: Rc::default(),
             artist_releases: Rc::default(),
             search_timer: slint::Timer::default(),
@@ -458,17 +467,21 @@ impl MusicWin {
         ms.set_history(ModelRc::from(Rc::clone(&ui.history)));
         ms.set_library(ModelRc::from(Rc::clone(&ui.library)));
         ms.set_playlist_items(ModelRc::from(Rc::clone(&ui.items)));
-        ms.set_search_results(ModelRc::from(Rc::clone(&ui.youtube)));
+        ms.set_search_results(ModelRc::from(Rc::clone(&ui.online_songs)));
         ms.set_found_songs(ModelRc::from(Rc::clone(&ui.found_songs)));
         ms.set_found_queue(ModelRc::from(Rc::clone(&ui.found_queue)));
         ms.set_playlist_cards(ModelRc::from(Rc::clone(&ui.playlist_cards)));
         ms.set_artist_cards(ModelRc::from(Rc::clone(&ui.artist_cards)));
         ms.set_album_cards(ModelRc::from(Rc::clone(&ui.album_cards)));
+        ms.set_album_sections(ModelRc::from(Rc::clone(&ui.album_sections)));
         ms.set_rail_playlists(ModelRc::from(Rc::clone(&ui.rail)));
         let [artists, albums, playlists] = &ui.found_cards;
         ms.set_found_artists(ModelRc::from(Rc::clone(artists)));
         ms.set_found_albums(ModelRc::from(Rc::clone(albums)));
         ms.set_found_playlists(ModelRc::from(Rc::clone(playlists)));
+        let [artists, albums] = &ui.online_cards;
+        ms.set_online_artists(ModelRc::from(Rc::clone(artists)));
+        ms.set_online_albums(ModelRc::from(Rc::clone(albums)));
         ms.set_artist_channels(ModelRc::from(Rc::clone(&ui.artist_channels)));
         ms.set_artist_releases(ModelRc::from(Rc::clone(&ui.artist_releases)));
         let sorts: Vec<SharedString> = SORTS.iter().map(|(s, _)| (*s).into()).collect();
@@ -504,9 +517,11 @@ impl MusicWin {
         ]
         .into_iter()
         .chain(&self.found_cards)
+        .chain(&self.online_cards)
         {
             model.set_vec(Vec::new());
         }
+        self.album_sections.set_vec(Vec::new());
         self.artist_channels.set_vec(Vec::new());
         self.artist_releases.set_vec(Vec::new());
         self.volume_timer.stop();

@@ -379,7 +379,7 @@ impl FilesUi {
                 can_move: any_folder || files.iter().any(|f| f.can_manage),
                 can_rename: only
                     && (any_folder || files.iter().any(|f| f.can_manage && f.in_library)),
-                can_delete: any_folder || files.iter().any(|f| f.can_manage && f.in_library),
+                can_delete: any_folder || files.iter().any(|f| f.can_manage),
                 can_post: only && !files.is_empty(),
                 can_fill: only && places.iter().any(|p| tree.target(*p).is_some()),
                 channel: file

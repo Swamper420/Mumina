@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use mumina_client_core::{BotPanelView, BotPanelsStatus, ClientController};
 use mumina_protocol::{
-    BotPanel, BotPanelResponse, MusicDuplicates, MusicHistoryEntry, MusicLibraryEntry, MusicPanel,
-    MusicPlacement, MusicPlaylistItem, MusicPlaylistKind, MusicPlaylistSummary, MusicRelease,
-    MusicRequest, MusicResponse, MusicStatus, MusicTrack,
+    BotPanel, BotPanelResponse, MusicChannel, MusicDuplicates, MusicHistoryEntry,
+    MusicLibraryEntry, MusicPanel, MusicPlacement, MusicPlaylistItem, MusicPlaylistKind,
+    MusicPlaylistSummary, MusicRelease, MusicReleaseInfo, MusicReleaseKind, MusicRequest,
+    MusicResponse, MusicStatus, MusicTrack,
 };
 
 use super::window;
@@ -95,6 +96,36 @@ pub fn song(n: usize) -> MusicTrack {
     }
 }
 
+/// Artists as YouTube Music has them.
+fn artists_online() -> Vec<MusicChannel> {
+    let artist = |(n, name): (usize, &&str)| MusicChannel {
+        id: format!("UC{n}"),
+        name: (*name).into(),
+        url: format!("https://example.com/channel/UC{n}"),
+        subscribers: None,
+        description: (n != 3).then(|| format!("{}.4M monthly audience", 9 - n)),
+        has_thumbnail: n != 2,
+    };
+    ARTISTS.iter().enumerate().map(artist).collect()
+}
+
+fn albums_online() -> Vec<MusicRelease> {
+    use MusicReleaseKind::{Album, Ep, Single};
+    (0..10)
+        .map(|n| MusicRelease {
+            title: song(n * 3).title,
+            url: format!("https://example.com/album/{n}"),
+            track_count: None,
+            has_thumbnail: true,
+            release: MusicReleaseInfo {
+                kind: Some([Album, Album, Ep, Single][n % 4]),
+                year: Some(2020 - n as u16),
+            },
+            artist: Some(ARTISTS[n % 2].into()),
+        })
+        .collect()
+}
+
 impl Player {
     /// A bot with `queued` songs, playing the one at `current`; its player is not open yet.
     pub fn new(queued: usize, current: usize) -> Self {
@@ -173,7 +204,8 @@ impl Player {
                     &title,
                     MusicPlaylistKind::Album,
                     Some(artist),
-                    11,
+                    // Now and then an EP or a single.
+                    [11, 11, 5, 11, 2, 1][(a + album) % 6],
                     a * 40 + album,
                 );
             }
@@ -201,6 +233,14 @@ impl Player {
             kind,
             artist: artist.map(Into::into),
             cover_keys: songs.iter().take(4).map(|t| t.key.clone()).collect(),
+            release: MusicReleaseInfo {
+                kind: None,
+                year: artist.map(|_| 1990 + (seed * 7 % 35) as u16),
+            },
+            // One artist has no picture.
+            artist_key: artist
+                .filter(|a| *a != ARTISTS[2])
+                .map(|a| format!("artist:{a}")),
         };
         self.lists.push((summary, songs));
         id
@@ -385,9 +425,19 @@ impl Player {
                     })
                     .collect(),
             },
-            MusicRequest::Search { query, .. } => MusicResponse::SearchResults {
+            MusicRequest::Search { query, music, .. } => MusicResponse::SearchResults {
                 query: query.clone(),
                 tracks: (300..310).map(song).collect(),
+                artists: if *music { artists_online() } else { Vec::new() },
+                albums: if *music { albums_online() } else { Vec::new() },
+            },
+            MusicRequest::SearchChannels { query, .. } => MusicResponse::Channels {
+                query: query.clone(),
+                channels: artists_online(),
+            },
+            MusicRequest::ChannelReleases { .. } => MusicResponse::ChannelReleases {
+                channel_name: ARTISTS[0].into(),
+                releases: albums_online(),
             },
             MusicRequest::NewReleases { artist } => MusicResponse::ChannelReleases {
                 channel_name: format!("{artist} - Topic"),

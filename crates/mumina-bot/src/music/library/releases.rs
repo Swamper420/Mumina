@@ -25,11 +25,31 @@ pub(super) fn create_tables(conn: &Connection) -> Result<(), BotError> {
 }
 
 /// Identity of a release link: its YouTube list id, else the link itself.
-fn release_id(url: &str) -> &str {
+pub(super) fn release_id(url: &str) -> &str {
     url.split(['?', '&', '#'])
         .find_map(|part| part.strip_prefix("list="))
         .filter(|id| !id.is_empty())
         .unwrap_or(url.trim())
+}
+
+/// What two titles of the same release have in common: letters and digits, without the guests that
+/// only some sites name ("Get Lucky (feat. Pharrell Williams)").
+pub(super) fn title_key(title: &str) -> String {
+    let title = title.to_lowercase();
+    for (open, close) in [
+        ("(feat", ')'),
+        ("[feat", ']'),
+        ("(ft.", ')'),
+        ("(with ", ')'),
+    ] {
+        if let Some(from) = title.find(open) {
+            // A name that was cut short has no end to it.
+            let after = title[from..].find(close).map(|len| from + len + 1);
+            let rest = after.map_or("", |at| &title[at..]);
+            return fold(&format!("{}{rest}", &title[..from]));
+        }
+    }
+    fold(&title)
 }
 
 /// What the bot has of one artist.
@@ -37,7 +57,7 @@ fn release_id(url: &str) -> &str {
 pub struct SavedReleases {
     artist: String,
     links: HashSet<String>,
-    /// Album names, folded.
+    /// Album names, as `title_key` has them.
     names: HashSet<String>,
 }
 
@@ -49,8 +69,8 @@ impl SavedReleases {
         let title = title.trim();
         let full = clip_chars(&format!("{} - {title}", self.artist), MAX_PLAYLIST_NAME);
         self.links.contains(release_id(url))
-            || self.names.contains(&fold(title))
-            || self.names.contains(&fold(&full))
+            || self.names.contains(&title_key(title))
+            || self.names.contains(&title_key(&full))
     }
 }
 
@@ -71,6 +91,18 @@ impl MusicCache {
             )
             .map_err(sqlite_err)?;
         Ok(())
+    }
+
+    /// Identities of the releases a playlist holds.
+    pub(super) fn playlist_sources(&self, playlist_id: i64) -> Result<HashSet<String>, BotError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT release FROM playlist_sources WHERE playlist_id = ?1")
+            .map_err(sqlite_err)?;
+        stmt.query_map(params![playlist_id], |r| r.get(0))
+            .map_err(sqlite_err)?
+            .collect::<Result<_, _>>()
+            .map_err(sqlite_err)
     }
 
     /// Remember which channel an artist's releases came from.
@@ -115,16 +147,9 @@ impl MusicCache {
                 continue;
             }
             if list.kind == MusicPlaylistKind::Album {
-                saved.names.insert(fold(&list.name));
+                saved.names.insert(title_key(&list.name));
             }
-            let mut stmt = self
-                .conn
-                .prepare_cached("SELECT release FROM playlist_sources WHERE playlist_id = ?1")
-                .map_err(sqlite_err)?;
-            let links = stmt
-                .query_map(params![list.id], |r| r.get::<_, String>(0))
-                .map_err(sqlite_err)?;
-            saved.links.extend(links.filter_map(Result::ok));
+            saved.links.extend(self.playlist_sources(list.id)?);
         }
         Ok(saved)
     }
@@ -170,6 +195,13 @@ mod tests {
         assert!(saved.has("Alive 2007", &link("OLA2")));
         assert!(saved.has("Discovery", &link("other")));
         assert!(saved.has("HOMEWORK", &link("other")));
+        file(
+            "Daft Punk - Get Lucky",
+            MusicPlaylistKind::Album,
+            "Daft Punk",
+        );
+        let saved_later = cache.saved_releases("Daft Punk").expect("read");
+        assert!(saved_later.has("Get Lucky (feat. Pharrell Williams)", &link("other")));
         for missing in ["Cross", "Tron", "Daft Punk", "Random Access Memories"] {
             assert!(!saved.has(missing, &link("other")), "{missing}");
         }

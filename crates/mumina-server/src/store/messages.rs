@@ -6,12 +6,54 @@ use mumina_protocol::{
     ChannelId, ChatMessageDto, ChatPost, MAX_CHAT_BODY_BYTES, MAX_MESSAGE_ATTACHMENTS, Mention,
     PublicKeyBytes,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::config::ServerError;
 
 use super::media_io::{is_valid_media_id, load_attachment_meta_in_tx};
-use super::{ServerStore, interactions, library, social, unix_now_ms};
+use super::{ServerStore, ServerStoreInner, interactions, library, social, unix_now_ms};
+
+/// Empty `message`, which keeps its place in the chat as deleted.
+pub(super) fn clear_message(
+    inner: &ServerStoreInner,
+    tx: &Transaction<'_>,
+    message: &ChatMessageDto,
+    now: i64,
+) -> Result<(), ServerError> {
+    let at = (message.channel_id, message.id);
+    clear(inner, tx, at, &message.sender_pubkey, now)
+}
+
+fn clear(
+    inner: &ServerStoreInner,
+    tx: &Transaction<'_>,
+    (channel_id, message_id): (ChannelId, i64),
+    sender: &PublicKeyBytes,
+    now: i64,
+) -> Result<(), ServerError> {
+    let (nonce, ciphertext) = inner
+        .storage_key
+        .encrypt_message(channel_id, message_id, sender, b"")?;
+    tx.execute(
+        "UPDATE messages
+         SET body_nonce = ?1, body_ciphertext = ?2, deleted_at_ms = ?3, attachment_id = NULL
+         WHERE id = ?4",
+        params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
+    )?;
+    for table in [
+        "message_attachments",
+        "pins",
+        "mentions",
+        "reactions",
+        "message_edits",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE message_id=?1"),
+            [message_id],
+        )?;
+    }
+    Ok(())
+}
 
 impl ServerStore {
     pub async fn insert_message(
@@ -421,18 +463,6 @@ impl ServerStore {
                 return Err(ServerError::Store("message already deleted".into()));
             }
 
-            let (nonce, ciphertext) =
-                inner
-                    .storage_key
-                    .encrypt_message(channel_id, message_id, &sender_pubkey, b"")?;
-
-            tx.execute(
-                "UPDATE messages
-                 SET body_nonce = ?1, body_ciphertext = ?2, deleted_at_ms = ?3, attachment_id = NULL
-                 WHERE id = ?4",
-                params![nonce.as_slice(), ciphertext.as_slice(), now, message_id],
-            )?;
-
             let att_ids: Vec<String> = {
                 let mut stmt = tx.prepare(
                     "SELECT attachment_id FROM message_attachments WHERE message_id = ?1",
@@ -440,17 +470,7 @@ impl ServerStore {
                 stmt.query_map([message_id], |r| r.get(0))?
                     .collect::<Result<Vec<_>, _>>()?
             };
-            tx.execute(
-                "DELETE FROM message_attachments WHERE message_id=?1",
-                [message_id],
-            )?;
-            tx.execute("DELETE FROM pins WHERE message_id=?1", [message_id])?;
-            tx.execute("DELETE FROM mentions WHERE message_id=?1", [message_id])?;
-            tx.execute("DELETE FROM reactions WHERE message_id=?1", [message_id])?;
-            tx.execute(
-                "DELETE FROM message_edits WHERE message_id=?1",
-                [message_id],
-            )?;
+            clear(&inner, &tx, (channel_id, message_id), &sender_pubkey, now)?;
             tx.commit()?;
             for aid in &att_ids {
                 library::notify_file(&inner, &conn, aid);

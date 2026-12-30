@@ -53,6 +53,8 @@ struct Local {
     /// Why the last read failed (not connected, ...).
     load_error: Option<String>,
     connected: bool,
+    /// Our role: what we may do with files follows from it.
+    admin: bool,
     session: Option<u16>,
     channels: Vec<(u16, String)>,
     default_channel: Option<u16>,
@@ -138,7 +140,9 @@ pub fn back(app: &Rc<FilesPresenter>) {
     if let Some(ui) = ui {
         player::close_all(app, &ui);
         ui.viewport(app, 0, 0);
+        ui.forget_past();
     }
+    pages::left(app, crate::PageId::Files);
     pages::hide(app, crate::PageId::Files);
 }
 
@@ -283,7 +287,7 @@ impl FilesUi {
 
     fn apply_snapshot(self: &Rc<Self>, app: &Rc<FilesPresenter>, snap: &ClientSnapshot) {
         let connected = crate::view::is_connected(snap);
-        let (changed, folders_changed) = {
+        let (changed, folders_changed, role_changed) = {
             let mut l = self.local.borrow_mut();
             let channels: Vec<_> = snap
                 .channels
@@ -302,6 +306,8 @@ impl FilesUi {
             let changed =
                 l.connected != connected || l.session != snap.session_id || l.server != server;
             l.server = server;
+            let role_changed = l.admin != snap.is_admin();
+            l.admin = snap.is_admin();
             l.connected = connected;
             l.session = snap.session_id;
             if changed {
@@ -321,7 +327,7 @@ impl FilesUi {
                 l.view = None;
                 l.load_error = None;
             }
-            (changed, folders_changed)
+            (changed, folders_changed, role_changed)
         };
         let fs = self.state();
         fs.set_subtitle(snap.server_name.clone().unwrap_or_default().into());
@@ -356,8 +362,11 @@ impl FilesUi {
             fs.set_category(0);
             self.render();
             self.reload(app);
-        } else if folders_changed {
+        } else if folders_changed || role_changed {
             self.render();
+            if role_changed {
+                self.reload(app);
+            }
         } else {
             self.show_upload_target();
         }

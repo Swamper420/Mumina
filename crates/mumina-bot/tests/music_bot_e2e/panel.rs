@@ -220,26 +220,41 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     );
 
     // YouTube search returns multiple results and marks cached tracks.
-    let found = match ask(
-        &panels,
-        bot_id,
-        MusicRequest::Search {
+    let search = async |music| {
+        let request = MusicRequest::Search {
             query: "synthwave".into(),
             limit: 5,
-        },
-    )
-    .await
-    {
-        BotPanelResponse::Music(MusicResponse::SearchResults { query, tracks }) => {
-            assert_eq!(query, "synthwave");
-            tracks
+            music,
+        };
+        match ask(&panels, bot_id, request).await {
+            BotPanelResponse::Music(MusicResponse::SearchResults {
+                query,
+                tracks,
+                artists,
+                albums,
+            }) => {
+                assert_eq!(query, "synthwave");
+                (tracks, artists, albums)
+            }
+            other => panic!("expected search results, got {other:?}"),
         }
-        other => panic!("expected search results, got {other:?}"),
     };
+    let (found, artists, albums) = search(false).await;
+    assert!(artists.is_empty() && albums.is_empty(), "videos only");
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].title, "Synthwave Chill");
     assert_eq!(found[1].title, "Alpha Track");
     assert!(found[1].cached);
+
+    // YouTube Music has songs, artists and albums.
+    let (songs, artists, albums) = search(true).await;
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].title, "Alpha Track");
+    assert_eq!(artists[0].name, "Mock Artist");
+    assert_eq!(albums[0].title, "Roadtrip Mix");
+    assert_eq!(albums[0].artist.as_deref(), Some("Mock Artist"));
+    assert_eq!(albums[0].release.kind, Some(MusicReleaseKind::Ep));
+    assert!(albums[0].has_thumbnail);
 
     // Save the queue as a playlist.
     let reply = done_text(
@@ -326,6 +341,7 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
                 url: releases[0].url.clone(),
                 kind: MusicPlaylistKind::Album,
                 artist: Some(ch_name.clone()),
+                release: releases[0].release,
             },
         )
         .await,
@@ -341,8 +357,14 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
     assert_eq!(album.kind, MusicPlaylistKind::Album);
     assert_eq!(album.artist.as_deref(), Some("Mock Artist"));
     assert_eq!(album.title(), "Roadtrip Mix");
+    assert_eq!(album.release.kind, Some(MusicReleaseKind::Ep));
+    assert_eq!(album.release.year, Some(1999));
+    assert_eq!(album.artist_key.as_deref(), Some("artist:mockartist"));
+    assert_eq!(lists[0].artist_key, None);
     assert_eq!(lists[0].kind, MusicPlaylistKind::Playlist);
-    assert!(!lists[0].cover_keys.is_empty() && !album.cover_keys.is_empty());
+    assert!(!lists[0].cover_keys.is_empty());
+    let cover = format!("album:{}:roadtripcove", album.id);
+    assert_eq!(album.cover_keys, [cover], "the album's own cover");
 
     // The album is there now, so a check finds nothing; without it, it is new again.
     let missing = async || match ask(
@@ -379,6 +401,7 @@ async fn music_player_panel_controls_queue_playlists_and_history_e2e() {
                 playlist_id: album_id,
                 kind: MusicPlaylistKind::Playlist,
                 artist: None,
+                release: MusicReleaseInfo::default(),
             },
         )
         .await,

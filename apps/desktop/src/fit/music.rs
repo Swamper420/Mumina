@@ -3,8 +3,8 @@
 use super::*;
 use crate::music::testing::{Player, song};
 use mumina_protocol::{
-    MusicDuplicates, MusicPlacement, MusicPlaylistKind, MusicRelease, MusicRequest, MusicSource,
-    MusicStatus,
+    MusicDuplicates, MusicPlacement, MusicPlaylistKind, MusicRelease, MusicReleaseInfo,
+    MusicReleaseKind, MusicRequest, MusicSource, MusicStatus,
 };
 use slint::Model;
 use slint::platform::Key;
@@ -180,6 +180,11 @@ fn releases(n: usize) -> Vec<MusicRelease> {
             url: format!("https://example.com/list/{n}"),
             track_count: Some(if n % 4 == 1 { 2 } else { 9 + n as u32 }),
             has_thumbnail: true,
+            release: MusicReleaseInfo {
+                kind: None,
+                year: Some(2024 - n as u16),
+            },
+            artist: None,
         })
         .collect()
 }
@@ -243,7 +248,19 @@ fn tour(stage: &mut Stage, prefix: &str) {
     shot(stage, "results-artist");
     search(stage, "zebra crossing");
     shot(stage, "results-none");
-    stage.state().invoke_search_youtube();
+    stage.state().invoke_search_online(true);
+    shot(stage, "youtube-music");
+    let album = stage.state().get_online_albums().row_data(2).unwrap();
+    stage.state().invoke_open_card_menu(album, 200., 200.);
+    shot(stage, "online-menu");
+    stage.state().set_menu(MusicMenu::None);
+    let artist = stage.state().get_online_artists().row_data(0).unwrap();
+    stage.state().invoke_open_card_menu(artist, 0., 0.);
+    shot(stage, "online-artist");
+    stage.state().invoke_artist_back();
+    shot(stage, "online-artists");
+    stage.state().invoke_artist_close();
+    stage.state().invoke_search_online(false);
     shot(stage, "youtube");
     stage.state().invoke_go(MusicTab::Queue);
     stage.player.duplicates = Some((12, 14));
@@ -260,8 +277,6 @@ fn tour(stage: &mut Stage, prefix: &str) {
     stage.player.releases = releases(2).split_off(1);
     stage.state().invoke_artist_new_releases("Marlowe".into());
     shot(stage, "no-new-releases");
-    stage.state().invoke_artist_toggle_short();
-    shot(stage, "new-singles");
     stage.state().invoke_artist_close();
     stage.player.panel.warning = Some(OLD_TOOL.into());
     stage.player.publish();

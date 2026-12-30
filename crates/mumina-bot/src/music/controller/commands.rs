@@ -3,7 +3,7 @@
 use crate::commands::format_timestamp;
 use crate::music::MAX_SONGS;
 use crate::music::commands::{MUSIC_HELP_TEXT, MusicCommand, RepeatMode};
-use crate::music::playlist::{ClearScope, PlaybackStatus};
+use crate::music::playlist::{ClearScope, PlaybackStatus, TrackEntry};
 
 const QUEUE_PAGE_SIZE: usize = 15;
 
@@ -46,8 +46,13 @@ impl MusicBotEngine {
             MusicCommand::AddPlaylist { url, offset } => {
                 self.handle_add_playlist(to, url, offset, requester).await;
             }
+            MusicCommand::PlaySong(keywords) => {
+                let found = self.resolve_song_search(&keywords, requester).await;
+                self.enqueue_found(to, found).await;
+            }
             MusicCommand::YoutubePlay(keywords) => {
-                self.handle_yplay(to, keywords, requester).await;
+                let found = self.resolve_video_search(&keywords, requester).await;
+                self.enqueue_found(to, found).await;
             }
         }
     }
@@ -421,14 +426,12 @@ impl MusicBotEngine {
     }
 
     async fn handle_add_url(&self, to: &Origin, url: String, requester: String) {
-        match self.resolve_link(&url, requester).await {
-            Ok(entry) => self.enqueue_one(to, entry).await,
-            Err(msg) => self.respond(to, msg).await,
-        }
+        let found = self.resolve_link(&url, requester).await;
+        self.enqueue_found(to, found).await;
     }
 
-    async fn handle_yplay(&self, to: &Origin, keywords: String, requester: String) {
-        match self.resolve_search(&keywords, requester).await {
+    async fn enqueue_found(&self, to: &Origin, found: Result<TrackEntry, String>) {
+        match found {
             Ok(entry) => self.enqueue_one(to, entry).await,
             Err(msg) => self.respond(to, msg).await,
         }

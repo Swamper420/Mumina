@@ -296,6 +296,7 @@ fn wire_window(app: &Rc<ArcadeMenu>, ui: &Rc<DrawUi>) {
             }
         },
         |_| {},
+        |_| {},
     );
 }
 

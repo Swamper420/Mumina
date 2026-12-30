@@ -40,7 +40,12 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         let _ = &app;
         ui.close_search();
     });
-    on!(on_search_youtube, |ui, app| ui.search_youtube(&app));
+    on!(on_going_back, |ui, app, begins| ui.going_back(&app, begins));
+    on!(on_go_forward, |ui, app| ui.go_forward(&app));
+    on!(on_search_online, |ui, app, music| ui
+        .search_online(&app, music));
+    on!(on_online_action, |ui, app, index, action| ui
+        .online_action(&app, index, action));
     on!(on_show_group, |ui, app, group| ui.show_group(&app, group));
     on!(on_show_found_queue, |ui, app| ui.show_found_queue(&app));
     on!(on_tab_changed, |ui, app| {
@@ -94,8 +99,12 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         ui.open_song_menu(list, id, x, y);
     });
     on!(on_open_card_menu, |ui, app, card, x, y| {
-        let _ = &app;
-        ui.open_card_menu(card, x, y);
+        if card.kind == cards::ONLINE_ARTIST {
+            // There is one thing to do with them.
+            ui.open_online_artist(&app, card.id);
+        } else {
+            ui.open_card_menu(card, x, y);
+        }
     });
     on!(on_current_to_playlist, |ui, app| ui
         .current_to_playlist(&app));
@@ -147,8 +156,6 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         let _ = &app;
         ui.artist_back();
     });
-    on!(on_artist_toggle_short, |ui, app| ui
-        .artist_toggle_short(&app));
     on!(on_artist_toggle_release, |ui, app, index| {
         let _ = &app;
         ui.artist_toggle_release(index);
@@ -215,7 +222,9 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
 pub(super) fn wire_window(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, own: &MusicWindow) {
     let w1 = Rc::downgrade(ui);
     let w2 = Rc::downgrade(ui);
+    let w3 = Rc::downgrade(ui);
     let a = Rc::downgrade(app);
+    let a2 = Rc::downgrade(app);
     crate::window::wire_detached_window(
         own,
         move |focused| {
@@ -235,5 +244,18 @@ pub(super) fn wire_window(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, own: &Mus
             }
         },
         |_| {},
+        move |side| {
+            if let (Some(ui), Some(app)) = (w3.upgrade(), a2.upgrade())
+                && !pages::is_ptt(&app, side)
+            {
+                let ms = ui.state();
+                match side {
+                    pages::Side::Back => {
+                        ms.invoke_escape();
+                    }
+                    pages::Side::Forward => ms.invoke_go_forward(),
+                }
+            }
+        },
     );
 }

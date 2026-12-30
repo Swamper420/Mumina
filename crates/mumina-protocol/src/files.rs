@@ -101,8 +101,16 @@ pub enum FilesFrame {
         filename: String,
     },
     /// Client -> server: take a file out of the library (uploader or admin only). The file is
-    /// deleted unless a chat message still carries it.
-    Remove { request_id: u64, media_id: String },
+    /// deleted unless a chat message still carries it. With `from_chat` it is deleted from those
+    /// messages too, and from chat when it was never in the library; messages with nothing else
+    /// in them go with it.
+    Remove {
+        request_id: u64,
+        media_id: String,
+        /// Servers up to v10.0.0 ignore this.
+        #[serde(default)]
+        from_chat: bool,
+    },
     /// Client -> server: make a folder. Names are unique within a place, ignoring case.
     CreateFolder {
         request_id: u64,
@@ -259,6 +267,7 @@ mod tests {
             FilesFrame::Remove {
                 request_id: 4,
                 media_id: "cd".repeat(16),
+                from_chat: true,
             },
             FilesFrame::CreateFolder {
                 request_id: 5,

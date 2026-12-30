@@ -284,6 +284,7 @@ mod tests {
             panel_request_timeout(&BotPanelRequest::Music(MusicRequest::Search {
                 query: "lofi".into(),
                 limit: 5,
+                music: true,
             })),
             PANEL_SLOW_REQUEST_TIMEOUT
         );
@@ -307,6 +308,7 @@ mod tests {
                     url: "https://www.youtube.com/playlist?list=PL1".into(),
                     kind: mumina_protocol::MusicPlaylistKind::Album,
                     artist: Some("Daft Punk".into()),
+                    release: Default::default(),
                 }
             )),
             PANEL_SLOW_REQUEST_TIMEOUT

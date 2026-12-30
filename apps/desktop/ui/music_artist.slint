@@ -1,9 +1,9 @@
-// "Import artist" dialog: search for an artist's YouTube channel, check which of its albums to
+// "Import artist" dialog: search for an artist on YouTube Music, check which of their albums to
 // import, and save them (one album each, or combined into one discography). "New releases" opens
 // it at the second step with only what is missing.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, FlatIconButton, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollArea, ScrollView } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, DialogFrame, FlatIconButton, Icon, LinkButton, ModalBackdrop, Muted, ProgressBar, ScrollArea, ScrollView, SegmentedButtons } from "widgets.slint";
 import { MusicReleaseRow, MusicState } from "music_state.slint";
 import { CoverArt } from "music_art.slint";
 
@@ -68,7 +68,7 @@ component ReleaseList inherits Rectangle {
     changed first => { root.report(); }
     changed shown => { root.report(); }
     init => { root.report(); }
-    property <string> query: MusicState.artist-release-query;
+    property <string> query: MusicState.artist-release-query + MusicState.artist-kind;
     changed query => { area.content-y = 0px; }
     clip: true;
     area := ScrollArea {
@@ -94,7 +94,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
         }
     }
     DialogFrame {
-        title: MusicState.artist-new ? "New releases by " + MusicState.artist-channel-name : MusicState.artist-step == 0 ? "Import an artist" : "Albums by " + MusicState.artist-channel-name;
+        title: MusicState.artist-new ? "New releases by " + MusicState.artist-channel-name : MusicState.artist-step == 0 ? "Import an artist" : "Releases by " + MusicState.artist-channel-name;
         icon: @image-url("icons/album.svg");
         width: min(parent.width - (Theme.touch ? 12px : 40px), 540px);
         height: min(parent.height - (Theme.touch ? 12px : 40px), root.up-to-date ? 260px : 490px);
@@ -124,7 +124,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         alignment: center;
                         AeroLineEdit {
                             height: Theme.touch ? 40px : 24px;
-                            placeholder: "Artist name or YouTube channel URL…";
+                            placeholder: "Artist name, or a link to their channel…";
                             text <=> MusicState.artist-query;
                             enabled: !MusicState.artist-loading;
                             accepted => {
@@ -149,14 +149,14 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     border-width: 1px;
                     border-color: Theme.border-inset;
                     if MusicState.artist-loading: Muted {
-                        text: "Searching YouTube channels…";
+                        text: "Searching YouTube Music…";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                     if !MusicState.artist-loading && MusicState.artist-channels.length == 0: Muted {
                         x: 20px;
                         width: parent.width - 40px;
-                        text: MusicState.artist-searched ? "No matching YouTube channels found. Try another name or paste the channel URL directly." : "Enter an artist name to find their official YouTube channel, or paste a channel URL.";
+                        text: MusicState.artist-searched ? "No matching artist found. Try another name, or paste a link to their channel." : "Enter a name to find the artist on YouTube Music, or paste a link to their channel.";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;
@@ -182,10 +182,14 @@ export component ArtistImportDialog inherits ModalBackdrop {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     spacing: 8px;
-                                    Icon {
-                                        source: @image-url("icons/music.svg");
-                                        size: 14px;
-                                        tone: Theme.text-accent;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        CoverArt {
+                                            width: 36px;
+                                            height: 36px;
+                                            source: ch.thumb;
+                                            has-art: ch.has-thumb;
+                                        }
                                     }
                                     VerticalLayout {
                                         horizontal-stretch: 1;
@@ -197,8 +201,8 @@ export component ArtistImportDialog inherits ModalBackdrop {
                                             font-weight: 600;
                                             overflow: elide;
                                         }
-                                        Text {
-                                            text: ch.detail != "" ? ch.detail : ch.url;
+                                        if ch.detail != "": Text {
+                                            text: ch.detail;
                                             color: Theme.text-muted;
                                             font-size: Theme.font-size-small;
                                             overflow: elide;
@@ -213,7 +217,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                 HorizontalLayout {
                     spacing: 6px;
                     Muted {
-                        text: "Pick a channel to list its albums.";
+                        text: "Pick an artist to list their releases.";
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
@@ -241,16 +245,10 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         }
                     }
                     Muted {
-                        text: MusicState.artist-loading ? (MusicState.artist-new ? "Checking YouTube…" : "Loading albums…") : MusicState.artist-releases.length == 0 && MusicState.artist-release-query == "" ? (!MusicState.artist-new ? "No albums" : MusicState.artist-short-count > 0 ? "No new albums" : "Up to date") : MusicState.artist-selected-count + " selected";
+                        text: MusicState.artist-loading ? (MusicState.artist-new ? "Checking YouTube Music…" : "Loading releases…") : MusicState.artist-releases.length == 0 && MusicState.artist-release-query == "" ? (MusicState.artist-new ? "Up to date" : "No releases") : MusicState.artist-selected-count + " selected";
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
-                    }
-                    if !MusicState.artist-loading && MusicState.artist-short-count > 0 && !MusicState.artist-importing: LinkButton {
-                        text: MusicState.artist-show-short ? "Albums only" : "Singles and EPs (" + MusicState.artist-short-count + ")";
-                        clicked => {
-                            MusicState.artist-toggle-short();
-                        }
                     }
                     if !MusicState.artist-loading && MusicState.artist-releases.length > 0 && !MusicState.artist-importing: LinkButton {
                         text: "Select all";
@@ -266,6 +264,14 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     }
                 }
 
+                // Something of only one kind needs no choice.
+                if !MusicState.artist-loading && MusicState.artist-kinds.length > 2: SegmentedButtons {
+                    options: MusicState.artist-kinds;
+                    current-index <=> MusicState.artist-kind;
+                    enabled: !MusicState.artist-importing;
+                    selected => { MusicState.artist-release-filter-changed(); }
+                }
+
                 if !MusicState.artist-loading && (MusicState.artist-releases.length > 0 || MusicState.artist-release-query != ""): HorizontalLayout {
                     spacing: 6px;
                     Icon {
@@ -276,7 +282,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     AeroLineEdit {
                         height: Theme.touch ? 40px : 24px;
                         horizontal-stretch: 1;
-                        placeholder: "Filter albums";
+                        placeholder: "Filter releases";
                         text <=> MusicState.artist-release-query;
                         enabled: !MusicState.artist-importing;
                         edited => {
@@ -288,7 +294,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         icon-size: 10px;
                         width: 22px;
                         height: 22px;
-                        tip: "Clear album filter";
+                        tip: "Clear the filter";
                         clicked => {
                             MusicState.artist-release-query = "";
                             MusicState.artist-release-filter-changed();
@@ -302,17 +308,16 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     border-width: 1px;
                     border-color: Theme.border-inset;
                     if MusicState.artist-loading: Muted {
-                        text: MusicState.artist-new ? "Comparing with " + MusicState.artist-channel-name + "’s channel…" : "Loading albums from " + MusicState.artist-channel-name + "…";
+                        text: MusicState.artist-new ? "Comparing with " + MusicState.artist-channel-name + "’s channel…" : "Loading releases from " + MusicState.artist-channel-name + "…";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
                     if !MusicState.artist-loading && MusicState.artist-releases.length == 0: Muted {
                         x: 20px;
                         width: parent.width - 40px;
-                        text: MusicState.artist-release-query != "" ? "No matching albums."
+                        text: MusicState.artist-release-query != "" ? "No release matches."
                             : MusicState.artist-error != "" ? ""
-                            : (MusicState.artist-new ? "Nothing is missing: every album on their channel is already here." : "No albums found on this channel.")
-                                + (MusicState.artist-short-count == 0 ? "" : MusicState.artist-short-count == 1 ? "\n\nThere is 1 single or EP you don’t have." : "\n\nThere are " + MusicState.artist-short-count + " singles and EPs you don’t have.");
+                            : MusicState.artist-new ? "Nothing is missing: every release on their channel is already here." : "No releases found on this channel.";
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;
@@ -326,7 +331,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         text: "Combine into one discography";
                         checked <=> MusicState.artist-combine;
                         enabled: !MusicState.artist-importing;
-                        tip: "Off: every album is saved on its own, with its cover. On: all of them become one long list.";
+                        tip: "Off: every release is saved on its own, with its cover. On: all of them become one long list.";
                     }
                     if MusicState.artist-combine: VerticalLayout {
                         width: 220px;
@@ -382,7 +387,7 @@ export component ArtistImportDialog inherits ModalBackdrop {
                         }
                     }
                     if !root.up-to-date: AeroButton {
-                        text: "Import " + MusicState.artist-selected-count + (MusicState.artist-show-short ? " release" : " album") + (MusicState.artist-selected-count == 1 ? "" : "s");
+                        text: "Import " + MusicState.artist-selected-count + " release" + (MusicState.artist-selected-count == 1 ? "" : "s");
                         icon: @image-url("icons/album.svg");
                         primary: true;
                         enabled: !MusicState.artist-loading && MusicState.artist-selected-count > 0 && (!MusicState.artist-combine || MusicState.artist-combine-name != "");

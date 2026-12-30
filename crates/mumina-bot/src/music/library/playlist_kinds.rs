@@ -155,9 +155,9 @@ pub(super) fn fold(text: &str) -> String {
 }
 
 impl MusicCache {
-    /// Keys of the songs whose covers stand for playlist `id`: one for an album, else the first
-    /// songs by different uploaders (songs of one album share their cover).
-    pub(super) fn playlist_covers(
+    /// Keys of the songs whose covers stand for playlist `id`: one for an album without a
+    /// cover of its own, else the first songs by different uploaders (songs of one album share their cover).
+    pub fn playlist_covers(
         &self,
         id: i64,
         kind: MusicPlaylistKind,

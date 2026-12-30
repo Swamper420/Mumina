@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 
-use mumina_protocol::{MAX_PLAYLIST_NAME, MusicPlaylistKind};
+use mumina_protocol::{MAX_PLAYLIST_NAME, MusicPlaylistKind, MusicReleaseInfo};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::artist_info::{cover_key, picture_key, release_kind_from_code};
 use super::playlist_kinds::{clean_artist, kind_code, kind_from_code};
 use super::{MAX_PLAYLISTS, PlaylistItemRow, PlaylistRow, SavedSong, now_ms, to_u32};
 use crate::BotError;
@@ -48,7 +49,8 @@ impl MusicCache {
             .conn
             .prepare(&format!(
                 "SELECT p.id, p.name, p.created_by, p.updated_at_unix_ms,
-                        COUNT(i.id), COALESCE(SUM(i.duration_ms), 0), p.kind, p.artist
+                        COUNT(i.id), COALESCE(SUM(i.duration_ms), 0), p.kind, p.artist,
+                        p.release_kind, p.release_year, p.cover_url
                  FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
                  WHERE {filter}
                  GROUP BY p.id ORDER BY p.name COLLATE NOCASE"
@@ -56,8 +58,9 @@ impl MusicCache {
             .map_err(sqlite_err)?;
         let mut rows: Vec<PlaylistRow> = stmt
             .query_map(args, |r| {
+                let id = r.get(0)?;
                 Ok(PlaylistRow {
-                    id: r.get(0)?,
+                    id,
                     name: r.get(1)?,
                     created_by: r.get(2)?,
                     updated_at_unix_ms: r.get(3)?,
@@ -65,14 +68,34 @@ impl MusicCache {
                     total_duration_ms: u64::try_from(r.get::<_, i64>(5)?).unwrap_or(0),
                     kind: kind_from_code(r.get(6)?),
                     artist: r.get(7)?,
-                    cover_keys: Vec::new(),
+                    cover_keys: r
+                        .get::<_, Option<String>>(10)?
+                        .map(|url| cover_key(id, &url))
+                        .into_iter()
+                        .collect(),
+                    release: MusicReleaseInfo {
+                        kind: r.get::<_, Option<i64>>(8)?.and_then(release_kind_from_code),
+                        year: r.get(9)?,
+                    },
+                    artist_key: None,
                 })
             })
             .map_err(sqlite_err)?
             .filter_map(Result::ok)
             .collect();
+        let pictures = self.picture_keys()?;
         for row in &mut rows {
-            row.cover_keys = self.playlist_covers(row.id, row.kind)?;
+            if row.kind != MusicPlaylistKind::Album || row.cover_keys.is_empty() {
+                row.cover_keys = self.playlist_covers(row.id, row.kind)?;
+            }
+            if row.kind != MusicPlaylistKind::Album {
+                row.release = MusicReleaseInfo::default();
+            }
+            row.artist_key = row
+                .artist
+                .as_deref()
+                .map(picture_key)
+                .filter(|key| pictures.contains(key));
         }
         Ok(rows)
     }
@@ -458,6 +481,36 @@ mod tests {
         assert!(cache.playlist(id).expect("lookup").is_none());
         assert!(cache.playlist_items(id).expect("items").is_empty());
         assert_eq!(cache.list_playlists().expect("list")[0].name, "Chill Beats");
+    }
+
+    #[test]
+    fn a_full_library_is_listed_in_one_frame() {
+        use mumina_protocol::{BotPanelFrame, BotPanelResponse, MusicPlaylistSummary};
+        let lists = (0..MAX_PLAYLISTS)
+            .map(|id| MusicPlaylistSummary {
+                id: i64::from(u32::MAX) + id,
+                name: "n".repeat(MAX_PLAYLIST_NAME),
+                created_by: "c".repeat(32),
+                track_count: u32::MAX,
+                total_duration_ms: u64::MAX,
+                updated_at_unix_ms: i64::MAX,
+                kind: MusicPlaylistKind::Album,
+                artist: Some("a".repeat(40)),
+                cover_keys: vec!["youtube:dQw4w9WgXcQ".into()],
+                release: MusicReleaseInfo {
+                    kind: Some(mumina_protocol::MusicReleaseKind::Single),
+                    year: Some(2026),
+                },
+                artist_key: Some("a".repeat(47)),
+            })
+            .collect();
+        let frame = BotPanelFrame::Reply {
+            bot_session_id: 1,
+            request_id: 1,
+            response: BotPanelResponse::Music(mumina_protocol::MusicResponse::Playlists(lists)),
+        };
+        let encoded = mumina_protocol::encode_cbor_frame(&frame).expect("fits");
+        println!("{} KiB", encoded.len() / 1024);
     }
 
     #[test]

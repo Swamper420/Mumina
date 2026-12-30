@@ -210,7 +210,8 @@ song it was at; `!play` starts that song again from the beginning.
 |---|---|
 | `!url <url>` | Add a YouTube, SoundCloud, Bandcamp, etc. song (replays from local cache if already saved). |
 | `!playlist <url> [offset]` | Add items from a YouTube or SoundCloud playlist starting from the `{offset}`-th item (1-based, default `1`). |
-| `!yplay <keywords>` | Add the first YouTube search result for `{keywords}` to the playlist. |
+| `!play <keywords>` / `!p <keywords>` | Add the best match for `{keywords}` on YouTube Music. |
+| `!yplay <keywords>` | Add the first video YouTube finds for `{keywords}`. |
 | `!play [num]` / `!p [num]` | Resume from pause, start playing, or jump to song `#{num}` in the playlist. |
 | `!pause` | Pause playback at the current position. |
 | `!stop` | Stop playback (keeps the playlist intact). |
@@ -252,13 +253,17 @@ channel, else the one in the chat channel you read, else any music bot. Click th
 - **Player:** cover, seek bar, previous / play-pause / next, shuffle, repeat and the bot's volume,
   always at the bottom. On a phone, tap the small player to open the full one.
 - **Search box:** type to search your artists, albums, playlists, songs and the queue at once.
-  YouTube is only searched when you press its button or `Ctrl+Enter`. Paste a link to add it.
+  Press *Search YouTube Music* (or `Ctrl+Enter`) for new songs, artists and albums. Click an album to
+  play it or save it to your albums, and an artist to see all their releases. For what YouTube Music
+  does not have, *Search videos on YouTube* is a plain video search. Paste a link to add it.
 - **Queue:** opens at the current song. After scrolling away, *Jump to now playing* (`Ctrl+J`)
   brings you back. Drag songs to reorder them; near the top or bottom edge the list scrolls by
   itself. *Undo* brings back songs you removed or cleared.
 - **Playlists:** the ones people made by hand.
 - **Artists & albums:** imported albums and discographies, grouped by artist. *Import artist* adds an
-  artist's albums from YouTube, and *New releases* on an artist's page lists what is missing here.
+  artist's albums, EPs and singles from YouTube Music, and *New releases* on an artist's page lists what is
+  missing here. Artists show their picture, albums their own cover, and releases are
+  listed by kind with the newest first. If a release is filed as the wrong kind, change it from its menu.
   Use a playlist's "…" menu if it ended up in the wrong place.
 - **Songs:** everything saved on the bot's disk.
 - **History:** every song the bot played, newest first, with who queued it.

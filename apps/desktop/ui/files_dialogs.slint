@@ -199,8 +199,8 @@ export component FilesDialogs inherits Rectangle {
         confirm-text: FilesState.confirm-button;
         confirm => { FilesState.confirm-accept(); }
         cancel => { FilesState.confirm-open = false; }
-        if FilesState.confirm-asks-files: AeroCheckBox {
-            text: "Also delete the files in it";
+        if FilesState.confirm-option != "": AeroCheckBox {
+            text: FilesState.confirm-option;
             checked <=> FilesState.confirm-files;
         }
     }

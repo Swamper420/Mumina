@@ -1,5 +1,13 @@
 //! Finding things and the way back, and what the player asks before it adds songs.
 use super::*;
+use crate::pages::{Side, side_button};
+
+/// A press of a side button of the mouse.
+fn press(stage: &mut Stage, side: Side) {
+    side_button(&stage.player.main, side);
+    stage.wait(300);
+    stage.look();
+}
 
 fn embedded(player: impl FnOnce() -> Player) -> Stage {
     Stage::desktop(player, EMBEDDED)
@@ -37,10 +45,62 @@ fn grids_open_pages_and_back_returns() {
 }
 
 #[test]
-fn searching_stays_with_what_we_have_until_youtube_is_asked_for() {
-    let youtube = |stage: &mut Stage| {
+fn the_side_buttons_go_back_and_forward() {
+    let mut stage = embedded(|| player(200, 3));
+    // Search results, an artist, an album.
+    stage.ctrl("l");
+    stage.type_text("aurora");
+    stage.wait(350);
+    stage.look();
+    stage.click(320., 195.);
+    stage.click(270., 300.);
+    let album = stage.state().get_playlist_id();
+    assert!(album >= 0);
+
+    // The arrow on the page and the button do the same.
+    stage.click(191., 122.);
+    assert_eq!(stage.state().get_playlist_id(), -1);
+    press(&mut stage, Side::Back);
+    assert!(stage.state().get_search_open());
+    press(&mut stage, Side::Back);
+    assert!(!stage.state().get_search_open());
+    assert_eq!(stage.state().get_add_text(), "");
+    press(&mut stage, Side::Back);
+    assert_eq!(stage.player.main.store().get_page(), crate::PageId::None);
+
+    press(&mut stage, Side::Forward);
+    assert_eq!(stage.player.main.store().get_page(), crate::PageId::Music);
+    press(&mut stage, Side::Forward);
+    assert!(stage.state().get_search_open());
+    assert_eq!(stage.state().get_add_text(), "aurora");
+    assert_eq!(stage.state().get_found_songs_total(), 36);
+    press(&mut stage, Side::Forward);
+    assert!(!stage.state().get_search_open());
+    assert_eq!(stage.state().get_artist_name(), "Aurora Lane");
+    // Not behind a dialog.
+    stage.state().set_picker_open(true);
+    press(&mut stage, Side::Forward);
+    assert_eq!(stage.state().get_playlist_id(), -1);
+    stage.state().set_picker_open(false);
+    press(&mut stage, Side::Forward);
+    assert_eq!(stage.state().get_playlist_id(), album);
+    assert!(stage.state().get_playlist_items().row_count() > 0);
+
+    // Still the way back to the results; opening something else ends the way ahead.
+    press(&mut stage, Side::Back);
+    press(&mut stage, Side::Back);
+    assert!(stage.state().get_search_open());
+    stage.state().invoke_go(MusicTab::Songs);
+    press(&mut stage, Side::Forward);
+    assert_eq!(stage.state().get_tab(), MusicTab::Songs);
+    assert_eq!(stage.state().get_artist_name(), "");
+}
+
+#[test]
+fn searching_stays_with_what_we_have_until_asked_to_look_online() {
+    let asked = |stage: &mut Stage| {
         stage.player.sent().into_iter().find_map(|r| match r {
-            MusicRequest::Search { query, .. } => Some(query),
+            MusicRequest::Search { query, music, .. } => Some((query, music)),
             _ => None,
         })
     };
@@ -60,7 +120,7 @@ fn searching_stays_with_what_we_have_until_youtube_is_asked_for() {
     // Enter only searches here.
     stage.key(Key::Return);
     stage.wait(50);
-    assert_eq!(youtube(&mut stage), None);
+    assert_eq!(asked(&mut stage), None);
 
     // To the artist, an album, and back to the results.
     stage.click(320., 195.);
@@ -78,27 +138,37 @@ fn searching_stays_with_what_we_have_until_youtube_is_asked_for() {
     assert!(!stage.state().get_search_open());
     assert_eq!(stage.state().get_tab(), MusicTab::Queue);
 
-    // Ctrl+Enter, and the button where nothing matched, go to YouTube.
+    // Ctrl+Enter, and the button where nothing matched, go to YouTube Music.
     stage.ctrl("l");
     stage.type_text("zebra");
     stage.wait(350);
-    assert_eq!(youtube(&mut stage), None);
+    assert_eq!(asked(&mut stage), None);
     stage.ctrl(Key::Return);
     stage.look();
-    assert_eq!(youtube(&mut stage).as_deref(), Some("zebra"));
+    assert_eq!(asked(&mut stage), Some(("zebra".into(), true)));
     stage.key(Key::Escape);
     stage.look();
     assert_eq!(stage.state().get_search_group(), 0);
     stage.click(460., 331.);
-    assert_eq!(youtube(&mut stage).as_deref(), Some("zebra"));
+    assert_eq!(asked(&mut stage), Some(("zebra".into(), true)));
 
     // The button is also at the end of results there are.
     search(&mut stage, "harbor");
     stage.look();
     stage.screen.scroll_down(460., 300.);
     stage.shot("page-results-end");
-    stage.click(460., 392.);
-    assert_eq!(youtube(&mut stage).as_deref(), Some("harbor"));
+    stage.click(460., 371.);
+    assert_eq!(asked(&mut stage), Some(("harbor".into(), true)));
+
+    // Below it is the other search, for videos only.
+    stage.key(Key::Escape);
+    stage.look();
+    stage.screen.scroll_down(460., 300.);
+    stage.look();
+    stage.click(460., 406.);
+    assert_eq!(asked(&mut stage), Some(("harbor".into(), false)));
+    assert_eq!(stage.state().get_online_albums().row_count(), 0);
+    assert!(stage.state().get_search_results().row_count() > 0);
 
     // A link is queued, not searched.
     stage.state().invoke_go(MusicTab::Queue);
@@ -114,6 +184,74 @@ fn searching_stays_with_what_we_have_until_youtube_is_asked_for() {
         matches!(&sent[..], [MusicRequest::Enqueue { sources, placement: MusicPlacement::End, ask_duplicates: true, .. }]
             if matches!(&sources[..], [MusicSource::Link { url }] if url == "https://youtu.be/abc")),
         "{sent:?}"
+    );
+}
+
+#[test]
+fn what_youtube_music_has_can_be_played_and_saved() {
+    let mut stage = embedded(|| player(20, 3));
+    search(&mut stage, "aurora");
+    stage.look();
+    stage.ctrl(Key::Return);
+    stage.look();
+    let ms = stage.state();
+    assert!(ms.get_search_music());
+    assert_eq!(ms.get_online_artists().row_count(), 6);
+    assert_eq!(ms.get_online_albums().row_count(), 10);
+    assert!(ms.get_online_albums().row_data(0).unwrap().has_a, "a cover");
+    stage.player.sent();
+
+    // An album is no page here: a click offers what can be done with it.
+    stage.click(320., 290.);
+    let ms = stage.state();
+    assert_eq!(ms.get_menu(), MusicMenu::Online);
+    assert_eq!(ms.get_menu_card().title, "Midnight Harbor");
+    assert_eq!(ms.get_menu_artist(), "Aurora Lane");
+    let link = "https://example.com/album/0";
+    ms.invoke_online_action(0, 2);
+    let sent = stage.player.sent();
+    assert!(
+        matches!(&sent[..], [MusicRequest::Enqueue { sources, placement: MusicPlacement::Next, .. }]
+            if matches!(&sources[..], [MusicSource::Link { url }] if url == link)),
+        "{sent:?}"
+    );
+    stage.state().invoke_online_action(0, 4);
+    let sent = stage.player.sent();
+    assert!(
+        matches!(&sent[..], [MusicRequest::CreatePlaylistFromLink { name, url, kind: MusicPlaylistKind::Album, artist: Some(artist), release }]
+            if name == "Aurora Lane - Midnight Harbor" && url == link && artist == "Aurora Lane"
+                && release.kind == Some(MusicReleaseKind::Album) && release.year == Some(2020)),
+        "{sent:?}"
+    );
+    stage.key(Key::Escape);
+    assert_eq!(stage.state().get_menu(), MusicMenu::None);
+
+    // An artist opens on their releases, with the others one step back.
+    stage.click(320., 200.);
+    let sent = stage.player.sent();
+    assert!(
+        matches!(&sent[..], [MusicRequest::ChannelReleases { channel_url }] if channel_url.ends_with("UC0")),
+        "{sent:?}"
+    );
+    let ms = stage.state();
+    assert!(ms.get_artist_open());
+    assert_eq!(ms.get_artist_step(), 1);
+    ms.invoke_artist_back();
+    assert_eq!(ms.get_artist_channels().row_count(), 6);
+    ms.invoke_artist_close();
+
+    // Back to what we have, and forward without asking again.
+    press(&mut stage, Side::Back);
+    assert_eq!(stage.state().get_search_group(), 0);
+    press(&mut stage, Side::Forward);
+    assert_eq!(stage.state().get_search_group(), 5);
+    assert_eq!(stage.state().get_online_albums().row_count(), 10);
+    let again = stage.player.sent();
+    assert!(
+        !again
+            .iter()
+            .any(|r| matches!(r, MusicRequest::Search { .. })),
+        "{again:?}"
     );
 }
 
@@ -204,10 +342,15 @@ fn new_releases_are_saved_under_the_artist() {
     stage.look();
     assert!(stage.state().get_artist_open());
     assert_eq!(stage.state().get_artist_releases().row_count(), 4);
-    assert_eq!(stage.state().get_artist_short_count(), 2);
-    // Singles and EPs are listed on request, not picked, and unpicked when they are hidden again.
-    stage.state().invoke_artist_toggle_short();
-    stage.look();
+    let kinds: Vec<_> = stage.state().get_artist_kinds().iter().collect();
+    assert_eq!(kinds, ["Albums (4)", "Singles (2)", "All (6)"]);
+    // Albums are listed and picked first; the others are a click away.
+    let show = |stage: &mut Stage, kind| {
+        stage.state().set_artist_kind(kind);
+        stage.state().invoke_artist_release_filter_changed();
+        stage.look();
+    };
+    show(&mut stage, 2);
     let rows = stage.state().get_artist_releases();
     let short: Vec<_> = rows
         .iter()
@@ -217,10 +360,11 @@ fn new_releases_are_saved_under_the_artist() {
     assert_eq!((rows.row_count(), &short[..]), (6, &[1, 5][..]));
     stage.state().invoke_artist_toggle_release(1);
     assert_eq!(stage.state().get_artist_selected_count(), 5);
-    stage.state().invoke_artist_toggle_short();
-    stage.look();
-    assert_eq!(stage.state().get_artist_selected_count(), 4);
+    // What was picked stays picked while another kind is listed.
+    show(&mut stage, 0);
+    assert_eq!(stage.state().get_artist_selected_count(), 5);
     assert_eq!(stage.state().get_artist_releases().row_count(), 4);
+    stage.state().invoke_artist_toggle_release(1);
     stage.state().invoke_artist_toggle_release(2);
     // The button in the corner of the dialog.
     stage.click(580., 456.);
@@ -228,7 +372,11 @@ fn new_releases_are_saved_under_the_artist() {
     assert_eq!(all.len(), 3, "{all:?}");
     for request in all {
         let MusicRequest::CreatePlaylistFromLink {
-            name, kind, artist, ..
+            name,
+            kind,
+            artist,
+            release,
+            ..
         } = request
         else {
             panic!("{request:?}");
@@ -236,6 +384,7 @@ fn new_releases_are_saved_under_the_artist() {
         assert!(name.starts_with("marLOWE - "), "{name}");
         assert_eq!(kind, MusicPlaylistKind::Album);
         assert_eq!(artist.as_deref(), Some("marLOWE"));
+        assert!(release.year.is_some(), "{release:?}");
     }
 }
 
@@ -311,6 +460,76 @@ fn removed_songs_come_back() {
     assert_eq!(sent, Some(MusicRequest::UndoQueue));
     stage.ctrl("z");
     assert_eq!(stage.player.sent(), [MusicRequest::UndoQueue]);
+}
+
+#[test]
+fn an_artists_releases_are_shelved_and_can_be_refiled() {
+    let mut stage = embedded(|| {
+        let mut player = Player::new(5, 0);
+        // More albums than fit, then EPs and singles.
+        for (n, songs) in [12; 14].into_iter().chain([5; 3]).chain([1; 7]).enumerate() {
+            let name = format!("Marlowe - Number {n}");
+            player.add_list(&name, MusicPlaylistKind::Album, Some("Marlowe"), songs, n);
+        }
+        player
+    });
+    stage.state().invoke_go(MusicTab::Artists);
+    stage.state().invoke_open_artist("Marlowe".into());
+    stage.look();
+    let ms = stage.state();
+    assert_eq!(ms.get_artist_card().covers, 1);
+    assert!(ms.get_artist_card().has_a);
+    assert_eq!(
+        ms.get_artist_facts(),
+        "14 albums · 3 EPs · 7 singles · 190 songs"
+    );
+    let years: Vec<u16> = ms
+        .get_album_cards()
+        .iter()
+        .take(14)
+        .map(|c| c.detail[..4].parse().unwrap())
+        .collect();
+    assert!(years.is_sorted_by(|a, b| a >= b), "{years:?}");
+    stage.shot("page-shelves");
+    let covers = |stage: &Stage| -> Vec<bool> {
+        stage
+            .state()
+            .get_album_cards()
+            .iter()
+            .map(|c| c.has_a)
+            .collect()
+    };
+    assert!(!covers(&stage)[23], "not on screen");
+    // Every shelf gets its covers on the way down.
+    for _ in 0..40 {
+        stage.wheel(460., 300., -100.);
+        stage.look();
+    }
+    stage.shot("page-shelves-end");
+    assert_eq!(covers(&stage), [true; 24]);
+
+    // The last card is where it is drawn: a click opens it.
+    let last = stage.state().get_album_cards().row_data(23).unwrap();
+    let mut opened = -1;
+    for x in (200..740).step_by(40) {
+        stage.click(x as f32, 360.);
+        if stage.state().get_playlist_id() >= 0 {
+            opened = stage.state().get_playlist_id();
+            stage.key(Key::Escape);
+            stage.look();
+        }
+    }
+    assert_eq!(opened, last.id);
+
+    stage.player.sent();
+    stage.state().invoke_playlist_action(last.id, 8);
+    let sent = stage.player.sent();
+    assert!(
+        matches!(&sent[..], [MusicRequest::SetPlaylistKind { kind: MusicPlaylistKind::Album, artist: Some(a), release, .. }]
+            if a == "Marlowe" && release.kind == Some(MusicReleaseKind::Ep)),
+        "{sent:?}"
+    );
+    assert_eq!(stage.state().get_artist_name(), "Marlowe", "the page stays");
 }
 
 #[test]
@@ -494,6 +713,8 @@ fn hundreds_of_releases_scroll_and_ask_only_for_covers_on_screen() {
             url: format!("https://example.com/list/{n}"),
             track_count: Some(12),
             has_thumbnail: true,
+            release: MusicReleaseInfo::default(),
+            artist: None,
         })
         .collect();
     stage.state().invoke_artist_new_releases("Marlowe".into());
