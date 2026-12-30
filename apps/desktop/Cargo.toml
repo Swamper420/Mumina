@@ -49,7 +49,7 @@ mumina-games-client = { workspace = true, optional = true }
 mumina-games-ui = { path = "games-ui", optional = true }
 mumina-protocol.workspace = true
 mumina-racing = { workspace = true, optional = true }
-mumina-update = { path = "../../crates/mumina-update" }
+mumina-update = { workspace = true, features = ["client"] }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

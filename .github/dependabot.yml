@@ -15,6 +15,11 @@ updates:
       semver-major-days: 14
       semver-minor-days: 7
       semver-patch-days: 5
+    ignore:
+      # Has to be the zstd that packs the AppImage: change both by hand
+      # (apps/desktop/packaging/linux/build-mksquashfs.sh).
+      - dependency-name: "zstd-sys"
+      - dependency-name: "zstd"
     groups:
       # `i-slint-core` is pinned to the exact `slint` version in apps/desktop/Cargo.toml.
       slint:

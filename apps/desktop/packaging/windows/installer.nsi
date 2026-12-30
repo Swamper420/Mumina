@@ -108,6 +108,9 @@ Section "Install"
 
   ; Leftovers of the Tauri-based builds and of the previous version's bundled libraries.
   Delete "$INSTDIR\mumina-desktop.exe"
+  ; Leftovers of an in-app update that swapped the program (apps/desktop/src/updater/install.rs).
+  Delete "$INSTDIR\${EXE}.old"
+  Delete "$INSTDIR\${EXE}.new"
   Delete "$INSTDIR\onnxruntime.dll"
   RMDir /r "$INSTDIR\ffmpeg"
   RMDir /r "$INSTDIR\models"
@@ -146,6 +149,8 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\ffmpeg"
   RMDir /r "$INSTDIR\models"
   Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\${EXE}.old"
+  Delete "$INSTDIR\${EXE}.new"
   Delete "$INSTDIR\onnxruntime.dll"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

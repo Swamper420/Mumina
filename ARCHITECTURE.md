@@ -63,6 +63,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-bot/                # Bot SDK + `mumina-bot` CLI: hear/speak voice, chat, host watch parties, JSON-lines `mumina-bot-bridge` for other languages (see docs/BOTS.md)
 │   ├── mumina-e2e-tests/          # Loopback tests of client-core against a real mumina-server (test targets only)
 │   ├── mumina-update/             # Linux `mumina-update`: signed self-updater for the server & bot release bundles (systemd timer; NO protocol/net crates)
+│   ├── mumina-delta/              # Binary patches between client releases + the CI tool that makes them (NO net/tokio)
 │   └── mumina-web-core/           # Pure-Rust WASM core (protocol codecs, Ed25519 identity, voice jitter/VAD/mixer) for the self-hosted Web/iOS PWA (ADR 0017)
 ├── apps/
 │   ├── web/                       # Zero-Node Dark Aero Web / iOS PWA assets (ES modules in `js/`: app, channels, chat, delivery, panels, voice, transport; CSS, AudioWorklet, Service Worker; tests in `tests/`); built via `scripts/build-web.sh`
@@ -74,7 +75,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   │   ├── icons/                 # App icons (window, Windows exe resource, AppImage)
 │   │   └── packaging/             # AppImage (linux/) and NSIS installer (windows/) scripts used by release CI
 │   └── android/                   # `mumina-android` cdylib (`android_main` -> mumina_desktop::run_android), Java NativeActivity, manifest, Gradle-free APK + FFmpeg build scripts
-├── deploy/                        # systemd units (server, bots, mumina-update service + timer), example mumina-server.toml, optional Dockerfile
+├── deploy/                        # systemd units (server, bots, mumina-update service + timer + path), example mumina-server.toml, optional Dockerfile
 ├── models/                        # DPDFNet model manifest & SHA-256 checksums (binary weights gitignored)
 ├── docs/
 │   └── adr/                       # Architecture Decision Records for non-trivial changes
@@ -196,6 +197,7 @@ Protocol v10 requires matching clients, bots and servers. Keep the ServerHello f
   - Video streams run at QUIC priority -1, below chat and voice.
 - `0x13` **`ShareAudio`** (unidirectional, priority 0): the sound of a share as `VideoFrame`s with `VideoCodec::Opus` (48 kHz stereo, 40 ms packets), on the clock and generation of the pictures. Large keyframes and resets of `VideoTrack` do not hold it up. `ScreenShareInfo.has_audio` / `StartScreenShare { has_audio }` announce it. Each watcher has a queue of 12 packets that drops the oldest.
 - `VideoProbe` (bidirectional): the upload test. The client sends generated records, and the server reports every 250 ms what arrived and how late. Limits: 40 MiB, 10 s, one per account, two per server, 3 s between two tests.
+- `0x15` **`ServerAdmin`** (bidirectional, CBOR; see `docs/adr/0025-superuser.md`): one `AdminRequest` and one `AdminReply` per stream, for SuperUsers only. Covers the overview and problems, settings, statistics, restarts, backups, unlisted uploads, the change log and updates. Offered when `ServerCapabilities.server_admin` is set. An announced restart reaches everyone as `ServerCapabilities.notice`.
 
 ### 4.4 Bots & Watch Parties (see `docs/adr/0004-bots-and-watch-parties.md`)
 - **Bots:**
@@ -278,6 +280,7 @@ The desktop **Race** window has a tabbed lobby (**Lobby**, **Garage**, **Rooms**
   - Kicking disconnects one session, with an optional reason. Banning is `SetDisabled`. `SignOutAccount` removes every device of an account and the invites it made; a recovery invite lets its owner back in.
   - Admins can also move and rename people, stop a screen share and delete messages of others.
   - `ServerCapabilities.open_channels` says that everyone may manage channels because there is no admin.
+- **SuperUsers** (`docs/adr/0025-superuser.md`). A SuperUser is an admin whose account has the `superuser` flag (`PeerInfo.is_superuser`, `AccountInfo.superuser`). Only they run the server itself: settings, backups, updates, restarts and the music bot's settings. Admins cannot change a SuperUser's account, and the last SuperUser cannot be demoted. The first admin of a new server is one; on an older server, `mumina-server account set-superuser <username>` makes one.
 - **Upgrade from v8.** On the first start, everyone in `known_peers`, and every key that owns stored data, becomes an account whose ID is the old public key, with that key as its first device. Nothing is re-encrypted. After a rollback to v8, a repeat import skips existing account IDs and all known device keys, including revoked devices and keys of disabled accounts. This applies to both peer records and stored data owners. `admin_pubkeys` is read once to assign admins; `server_password_hash` is ignored. If no admin results, everyone may manage channels until there is one.
 
 ---
@@ -418,8 +421,16 @@ The server stores persistent state under a single data directory (`data_dir`, e.
 ├── server.key.pem       # TLS private key (0600)
 ├── storage.key          # 256-bit random master key for at-rest AEAD (0600), OR derived via env passphrase
 ├── mumina.db            # SQLite database (WAL mode)
-└── media/               # Encrypted media blobs (<uuid>.enc)
+├── media/               # Encrypted media blobs (<uuid>.enc)
+├── backups/             # Database, keys and config, one folder per backup (0700)
+└── update/request       # What the server asks of mumina-update (§9)
 ```
+
+- **Settings from the app** (`owner/settings.rs`) are written to `mumina-server.toml` with `toml_edit`, which keeps comments. Settings that need a restart are reported as pending until then.
+- **RAM caches** (`store/caches.rs`): decrypted messages, files, previews and SQLite's page cache share `[memory] total_mb` (default 128 MB), or have limits of their own. They hold copies only and can be resized while the server runs.
+- **Backups** (`owner/backup.rs`) copy the database with `VACUUM INTO` while the server runs, plus the keys and the config. `media/` is not included. `[backups]` sets how often and how many are kept.
+- **`server_usage`** has one row per hour (bytes in and out, voice seconds, most people at once) and is kept for 400 days. **`server_changes`** is the change log: who changed what, the newest 5,000 entries. Neither says anything about a person's voice time.
+- **Unlisted uploads** (`store/cleanup.rs`) are attachments older than a day that no live message and no library entry shows. Uploads of bots are left out. A SuperUser can list and delete them.
 
 On startup SQLite creates the `replies` and `pins` tables for message IDs. Reply previews are derived from decrypted messages on demand. The `avatars` table stores a public key, random nonce and XChaCha20-Poly1305 ciphertext. Its associated data combines the domain `mumina/avatar/1` with the owner's Ed25519 public key. The `media_thumbnails` table stores generated video preview JPEGs the same way (nonce + XChaCha20-Poly1305 ciphertext, AAD `mumina-thumb-v1` + `media_id`), with `ON DELETE CASCADE` from `attachments`.
 
@@ -500,6 +511,7 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Desktop notifications and local sound cues. `sound_cues` enables playback. Dial-Up supplies the bundled clips. Schema 9 ignores the retired `classic_sounds` preference and keeps custom packs and individual overrides. **Settings → Sounds** (ADR 0015) lists every cue with on/off, volume, preview, record, import and reset. `sounds` maps a cue to its `SoundPref` and `sound_pack` names the active pack. A cue plays your own file from the config directory’s `sounds/` folder, else the active pack’s, else the bundled one.
   - Watch party volume (`watch_party_volume_pct`, 0–100, default 20): set from the party panel's slider and remembered across parties and restarts
   - Prominent **"Advanced Mode"** checkbox in settings footer/header
+- **Server** (SuperUsers only, desktop and Android; `src/server/`, `ui/server*.slint`): Overview with problems, Settings, Memory, Storage, Statistics, Backups, Updates, Music Bot and Changes. Edits are a draft until they are saved. A draft survives a reconnect, and is refused if someone else saved in between.
 - **Advanced Mode (Unlocked):**
   - **Audio I/O:** Sample rate preference, buffer size (ms), exclusive vs. shared mode (WASAPI), loopback self-test with live RMS/peak meter (pre- and post-DPDFNet), soft limiter toggle, voice normalization target (`voice_normalization_target_dbfs`, −30…−12 dBFS, default −20) and max boost (`voice_normalization_max_boost_db`, 0…30 dB, default 18).
   - **Noise Suppression (DPDFNet):** Backend (`fast-dpdfnet` / ONNX / Bypass), model selection (`dpdfnet2_48khz_hr`, `dpdfnet8_48khz_hr`, `16khz`), attenuation limit (dB), wet/dry mix, live inference ms readout.
@@ -521,10 +533,11 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Storage: `mumina-server storage --config <file>` reports quota, stored, reserved, staged and unlisted bytes plus free disk space. It is read-only, safe beside a running server, and never deletes anything.
   - Ships with a hardened `deploy/mumina-server.service` systemd unit and a minimal `deploy/Dockerfile`.
 - **Server & bot auto-updates (`mumina-update`, see `docs/adr/0008-server-and-bot-auto-updates.md`):**
-  - Both Linux bundles carry `mumina-update`, a `VERSION` file and `deploy/mumina-update.{service,timer}`. The timer runs it as root every 15 minutes; it is enabled by the documented install, and `systemctl disable --now mumina-update.timer` turns it off.
+  - Both Linux bundles carry `mumina-update`, a `VERSION` file and `deploy/mumina-update.{service,timer,path}`. The timer runs it as root every 15 minutes; it is enabled by the documented install, and `systemctl disable --now mumina-update.timer` turns it off.
   - It reads the latest non-pre-release version from the release's `latest.json`, downloads `mumina-{server,bot}-linux-<arch>.tar.gz` + `.sig`, and verifies the Minisign signature (trusted comment must name the asset) against the release key compiled in (`RELEASE_PUBKEY`, overridable at build time with `MUMINA_UPDATE_PUBKEY`; the desktop updater uses the same key). CI signs the tarballs with `tauri signer sign`, used only as a Minisign tool.
   - Install layout: `/opt/mumina-{server,bot}` is a symlink into `/opt/mumina-{server,bot}-releases/<version>/`. The bundle's `VERSION` must equal the requested version (no replay of older signed bundles); only regular files and directories under the bundle's top directory are unpacked. A manually unpacked directory is migrated into the releases directory on the first update.
-  - Installs immediately: running units (`mumina-server.service`; `mumina-bot.service`, `mumina-music-bot.service`) are `try-restart`ed and must stay active with `NRestarts = 0` for 10 s, else the symlink flips back, the units restart on the old release and the version is recorded as bad in `/var/lib/mumina-update/state.json`. The current and previous releases are kept.
+  - **When:** a running server decides (`[updates] mode`): once nobody has been in voice for two minutes, or only when a SuperUser asks. It writes a number and `none`, `check` or `install` to `<data_dir>/update/request`, and reads the outcome from `/var/lib/mumina-update/status.json`. `mumina-update.path` starts the updater when the request changes. Without such a server, updates install as soon as the timer finds them.
+  - Installs: running units (`mumina-server.service`; `mumina-bot.service`, `mumina-music-bot.service`) are `try-restart`ed and must stay active with `NRestarts = 0` for 10 s, else the symlink flips back, the units restart on the old release and the version is recorded as bad in `/var/lib/mumina-update/state.json`. The current and previous releases are kept.
   - **Protocol-bump coordination:** `ServerHello` keeps its shape across protocol versions, so a client always learns the server's version. Clients return `ClientError::ProtocolMismatch`; bots exit with status 75 (`EXIT_SERVER_NEWER`) when the server is newer, and their units' `ExecStopPost=+…` starts `mumina-update.service` right away. The desktop sets `ClientSnapshot.server_requires_update` and runs an update check.
   - Firewall requirement: **Open 1 port: `7474/udp`.**
 - **Client (`apps/desktop`):**
@@ -532,7 +545,8 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Windows: NSIS `.exe` only (per-user install, no admin rights, `installer.nsi`).
   - Linux: `.AppImage` only (the single supported Linux client package, `build-appimage.sh`). Bundled resources live in `usr/lib/Mumina`, and `libopus` is shipped beside the binary.
   - **What’s New** uses the running version, the last version launched and a compact plain-text summary cached from `latest.json` after verification. Release builds also embed the matching Markdown from `docs/release-notes` for offline upgrades through other install paths. Fresh installations, failed installs and rollbacks do not trigger the dialog. Reopen it from General.
-  - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `android-aarch64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`. On Android it hands the verified APK to the system installer instead (the user confirms; Android checks the signing key).
+  - Self-update (`src/updater.rs`): reads the GitHub release's `latest.json` (platforms `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `android-aarch64`), downloads the asset, and verifies its Minisign `.sig` with `mumina_update::Verifier::release()`; the trusted comment must name the file, and the name the release's version. Only then does it disconnect cleanly and either swap the running AppImage (`$APPIMAGE`, atomic rename in the same folder) and restart it, or run the installer with `/S /UPDATE`. On Android it hands the verified APK to the system installer instead (the user confirms; Android checks the signing key).
+  - Delta updates (`mumina_update::client`, `mumina-delta`, see `docs/adr/0024-delta-updates.md`): each platform in `latest.json` may list `deltas` (`from`, `url`, `size`, `signature`), signed patches from the last 5 stable releases. With one for the installed version, only the patch is downloaded, checked and applied to the installed AppImage, APK or `Mumina.exe`; any failure falls back to the full download. A patched AppImage or APK is byte for byte the released file and passes the same signature check. On Windows the new `Mumina.exe` is swapped in without the installer; the old one is renamed to `Mumina.exe.old` and deleted at the next start. Release CI makes the patches with `scripts/make_deltas.py` and keeps them in the rolling `deltas` pre-release.
 - **Android client (`apps/android`, see `docs/adr/0013-android-client.md`):**
   - The same Slint client in a `NativeActivity` (arm64-v8a, Android 8+). `apps/android/build-apk.sh` builds the `.so` with the NDK (r30 or newer), a static Opus, the Java glue (`javac` + `d8`), resources (`aapt2`), 16 KiB-aligned uncompressed native libraries, and signs with `apksigner`. No Gradle.
   - Bundles ONNX Runtime (official `onnxruntime-android` AAR, SHA-256 pinned), the default DPDFNet weights as assets, and LGPL FFmpeg 9.1 built from the signed source tarball by `apps/android/build-ffmpeg.sh` (decoders/demuxers for media playback and software H.264 fallback). Live H.264 screen-share decoding and camera encoding use Android's hardware `MediaCodec` (NDK) with `HardwareBuffer` → GLES external textures.
