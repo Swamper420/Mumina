@@ -37,7 +37,7 @@ preview = ["mumina-desktop-ui/preview", "mumina-games-ui?/preview"]
 ab_glyph = { version = "0.2", optional = true }
 jiff = "1"
 directories.workspace = true
-fontique = "0.12"
+fontique = "0.13"
 # OpenGL calls for `video_gl`, with the version Slint's own renderer uses.
 glow = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
