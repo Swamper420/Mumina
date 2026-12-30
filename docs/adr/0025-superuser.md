@@ -1,6 +1,6 @@
 # 0025. SuperUsers run the server from the app
 
-Extends the accounts of [ADR 0016](0016-accounts-and-devices.md), the updates of [ADR 0008](0008-server-and-bot-auto-updates.md) and the bot panels of [ADR 0012](0012-bot-panels-and-music-player.md).
+Accepted for v10.3.0. Extends the accounts of [ADR 0016](0016-accounts-and-devices.md), the updates of [ADR 0008](0008-server-and-bot-auto-updates.md) and the bot panels of [ADR 0012](0012-bot-panels-and-music-player.md).
 
 ## Context
 
