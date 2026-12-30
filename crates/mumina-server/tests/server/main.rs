@@ -4,7 +4,10 @@ mod accounts;
 mod chat;
 mod games;
 mod moderation;
+#[cfg(unix)]
+mod program;
 mod shares;
+mod superuser;
 mod support;
 mod upload_test;
 #[cfg(feature = "web")]

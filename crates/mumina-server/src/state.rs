@@ -234,6 +234,10 @@ impl ServerState {
             .is_some_and(|s| s.peer.is_admin)
     }
 
+    pub(crate) fn set_max_users(&mut self, max_users: u16) {
+        self.max_users = max_users;
+    }
+
     /// `max_users` counts sessions, so somebody on two devices takes two places.
     #[must_use]
     pub fn is_full(&self) -> bool {
@@ -326,6 +330,7 @@ impl ServerState {
             is_admin: account.role == Role::Admin,
             screen_sharing: false,
             is_bot: account.role == Role::Bot,
+            is_superuser: account.superuser,
         };
 
         let existing_txs: Vec<_> = self

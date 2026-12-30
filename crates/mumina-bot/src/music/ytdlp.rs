@@ -8,6 +8,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use mumina_protocol::clip_chars;
@@ -53,6 +54,12 @@ pub trait MediaResolver: Send + Sync {
     fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
     }
+
+    /// Run this copy of the tool from now on.
+    fn use_tool(&self, _binary: PathBuf) {}
+
+    /// Give the tool these cookies from now on.
+    fn use_cookies(&self, _cookies: Option<PathBuf>) {}
 
     fn resolve_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ResolvedTrack, String>>;
 
@@ -183,9 +190,11 @@ impl Default for YtDlpConfig {
 }
 
 /// Real `yt-dlp` backend invoking the configured binary directly without a shell.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct YtDlpResolver {
     config: YtDlpConfig,
+    /// `binary` and `cookies_file` of `config`, which may change while the bot runs.
+    tool: RwLock<(PathBuf, Option<PathBuf>)>,
     music: YouTubeMusic,
 }
 
@@ -195,9 +204,15 @@ impl YtDlpResolver {
         mumina_session::install_tls_crypto_provider();
         let http = reqwest::Client::builder().build().unwrap_or_default();
         Self {
+            tool: RwLock::new((config.binary.clone(), config.cookies_file.clone())),
             config,
             music: YouTubeMusic::new(http),
         }
+    }
+
+    fn tool(&self) -> (PathBuf, Option<PathBuf>) {
+        let tool = self.tool.read();
+        tool.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Verify `yt-dlp` is runnable and return its version string.
@@ -218,7 +233,7 @@ impl YtDlpResolver {
             "--fragment-retries".to_string(),
             RETRIES.to_string(),
         ];
-        if let Some(cookies) = &self.config.cookies_file {
+        if let Some(cookies) = self.tool().1 {
             args.push("--cookies".to_string());
             args.push(cookies.to_string_lossy().into_owned());
         }
@@ -226,7 +241,8 @@ impl YtDlpResolver {
     }
 
     async fn run_ytdlp(&self, args: &[String], timeout: Duration) -> Result<String, String> {
-        let mut cmd = Command::new(&self.config.binary);
+        let (binary, _) = self.tool();
+        let mut cmd = Command::new(&binary);
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -236,7 +252,7 @@ impl YtDlpResolver {
         let child = cmd.spawn().map_err(|e| {
             format!(
                 "failed to launch '{}': {e} (is yt-dlp installed and in PATH?)",
-                self.config.binary.display()
+                binary.display()
             )
         })?;
 
@@ -257,6 +273,16 @@ impl YtDlpResolver {
 impl MediaResolver for YtDlpResolver {
     fn version(&self) -> BoxFuture<'_, Result<Option<String>, String>> {
         Box::pin(async { self.check_version().await.map(Some) })
+    }
+
+    fn use_tool(&self, binary: PathBuf) {
+        let mut tool = self.tool.write().unwrap_or_else(PoisonError::into_inner);
+        tool.0 = binary;
+    }
+
+    fn use_cookies(&self, cookies: Option<PathBuf>) {
+        let mut tool = self.tool.write().unwrap_or_else(PoisonError::into_inner);
+        tool.1 = cookies;
     }
 
     fn resolve_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<ResolvedTrack, String>> {

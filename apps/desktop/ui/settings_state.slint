@@ -34,7 +34,11 @@ export struct SettingsData {
     auto-check-updates: bool,
     desktop-notifications: bool,
     sound-cues: bool,
-    classic-sounds: bool,
+    minimize-to-tray: bool,
+    close-to-tray: bool,
+    mute-hotkey: string,
+    deafen-hotkey: string,
+    mute-bots-hotkey: string,
     sample-rate: int,
     audio-buffer-ms: float,
     wasapi-exclusive: bool,
@@ -110,6 +114,13 @@ export global SettingsState {
     in-out property <string> new-bm-host;
     in-out property <string> new-bm-port: "7474";
     in-out property <bool> capturing-hotkey;
+    in-out property <int> capture-action;
+    changed tab => { self.capturing-hotkey = false; }
+    in property <string> shortcut-status;
+    in property <bool> tray-ready;
+    in property <bool> launch-at-login;
+    in property <bool> startup-busy: true;
+    callback change-startup(bool);
 
     in property <bool> saving;
     callback edited();

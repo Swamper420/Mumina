@@ -92,6 +92,22 @@ pub struct ServerCapabilities {
     pub open_channels: bool,
     /// The most a screen share may send, in kbit/s, when the server sets a limit.
     pub max_screen_share_bitrate_kbps: Option<u32>,
+    /// The largest upload right now. `ServerHello` names the one at sign-in.
+    pub max_upload_bytes: Option<u64>,
+    /// SuperUsers can run the server from here (`StreamKind::ServerAdmin`,
+    /// [`AccountRequest::SetSuperUser`]).
+    pub server_admin: bool,
+    /// Something everyone should know now.
+    pub notice: Option<ServerNotice>,
+}
+
+/// E.g. that the server is about to restart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerNotice {
+    pub text: String,
+    /// Seconds left when this was sent, if it is known when it happens.
+    pub restart_in_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +137,9 @@ pub struct AccountInfo {
     /// When one of its devices last came or went. `0` when it has none.
     #[serde(default)]
     pub last_seen_ms: u64,
+    /// Runs the server itself. The role is `Admin` then.
+    #[serde(default)]
+    pub superuser: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +214,12 @@ pub enum AccountRequest {
     /// lets them back in.
     SignOutAccount {
         account_id: AccountId,
+    },
+    /// SuperUser only: let an account run the server, or not anymore. Only for servers with
+    /// `ServerCapabilities::server_admin`: others do not know this request.
+    SetSuperUser {
+        account_id: AccountId,
+        on: bool,
     },
 }
 

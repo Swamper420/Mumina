@@ -13,8 +13,10 @@ mod control;
 mod files;
 mod media;
 mod music_release;
+mod music_settings;
 mod probe;
 pub mod search;
+mod server_admin;
 mod video;
 mod voice;
 mod watch_party;
@@ -26,8 +28,8 @@ pub use account::{
     AccountEvent, AccountId, AccountInfo, AccountRequest, AuthCredential, AuthErrorCode,
     DeviceInfo, InviteInfo, InviteKind, MAX_DEVICE_LABEL_CHARS, MAX_DISPLAY_NAME_CHARS,
     MAX_USERNAME_CHARS, MIN_USERNAME_CHARS, PAIRING_ALPHABET, PAIRING_CODE_CHARS, PAIRING_TTL_SECS,
-    Role, ServerCapabilities, format_pairing_code, is_valid_username, normalize_pairing_code,
-    suggest_username,
+    Role, ServerCapabilities, ServerNotice, format_pairing_code, is_valid_username,
+    normalize_pairing_code, suggest_username,
 };
 pub use bot_panel::{
     BotPanel, BotPanelEntry, BotPanelFrame, BotPanelRequest, BotPanelResponse, MAX_ARTIST_RELEASES,
@@ -58,10 +60,20 @@ pub use media::{
     MediaThumbnailResponse, UPLOAD_CANCELLED, UploadOptions, normalize_transfer_chunk_bytes,
 };
 pub use music_release::{MusicReleaseInfo, MusicReleaseKind};
+pub use music_settings::{
+    MAX_BOT_NICKNAME, MAX_COMMAND_PREFIX, MAX_COOKIES_BYTES, MUSIC_BITRATE_KBPS, MusicBotSettings,
+    MusicSettingsReply, MusicSettingsRequest, YtDlpStatus,
+};
 pub use probe::{
     MAX_PROBE_BYTES, MAX_PROBE_DURATION_MS, MAX_PROBE_RECORD_BYTES, PROBE_RECORD_HEADER_LEN,
     PROBE_REPORT_INTERVAL_MS, PROBE_VERSION, ProbeRecordHeader, ProbeRecordKind, ProbeRefusal,
     ProbeReply, ProbeStart,
+};
+pub use server_admin::{
+    AdminReply, AdminRequest, BackupInfo, BackupSettings, CacheKind, CacheStats, ChangeEntry,
+    DayUsage, FixedSettings, MAX_CHANGES_PAGE, MAX_RESTART_DELAY_SECS, MAX_UNLISTED_PAGE,
+    MemorySettings, Problem, ServerOverview, ServerSettings, SettingsReply, Severity, Statistics,
+    StorageShare, UnlistedFile, UnlistedFiles, UpdateMode, UpdateStatus,
 };
 pub use video::{ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader};
 pub use voice::{
@@ -184,6 +196,8 @@ pub enum StreamKind {
     ShareAudio = 0x13,
     /// Bidirectional upload test before a screen share (see `ProbeStart`).
     VideoProbe = 0x14,
+    /// Bidirectional: one request of a SuperUser and its answer (see `AdminRequest`).
+    ServerAdmin = 0x15,
 }
 
 impl StreamKind {
@@ -214,6 +228,7 @@ impl TryFrom<u8> for StreamKind {
             0x12 => Ok(Self::VoiceBind),
             0x13 => Ok(Self::ShareAudio),
             0x14 => Ok(Self::VideoProbe),
+            0x15 => Ok(Self::ServerAdmin),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
     }

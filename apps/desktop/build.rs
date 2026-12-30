@@ -12,6 +12,16 @@ const WINDOW_ONLY: [&str; 2] = ["focused", "maximized"];
 
 fn main() {
     generate_state_copies();
+    // The same versioned source as latest.json, available offline even when
+    // another installer replaced the executable or the app skipped a release.
+    let notes = format!("../../docs/release-notes/v{}.md", env!("CARGO_PKG_VERSION"));
+    println!("cargo:rerun-if-changed={notes}");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(
+        out.join("release-notes.md"),
+        std::fs::read(notes).unwrap_or_default(),
+    )
+    .expect("bundle release notes");
 
     // Embed the app icon and version info into the Windows executable (Explorer, taskbar,
     // installer shortcuts). The window icon itself is set in `ui/app.slint`.

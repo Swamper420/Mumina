@@ -18,7 +18,6 @@ use crate::settings::ClientSettings;
 
 pub(crate) struct CueRouter {
     enabled: AtomicBool,
-    classic: AtomicBool,
     /// Loudness of each cue in percent, 0 when the user switched it off.
     levels: [AtomicU16; SoundCue::COUNT],
     output_volume_pct: AtomicU16,
@@ -43,7 +42,6 @@ impl CueRouter {
     pub(crate) fn new(settings: &ClientSettings, sound_dir: Option<PathBuf>) -> Self {
         let router = Self {
             enabled: AtomicBool::new(true),
-            classic: AtomicBool::new(false),
             levels: [const { AtomicU16::new(100) }; SoundCue::COUNT],
             output_volume_pct: AtomicU16::new(100),
             output_device: RwLock::new(None),
@@ -58,8 +56,6 @@ impl CueRouter {
     }
 
     pub(crate) fn sync_settings(&self, settings: &ClientSettings) {
-        self.classic
-            .store(settings.classic_sounds, Ordering::Relaxed);
         self.enabled.store(settings.sound_cues, Ordering::Relaxed);
         self.output_volume_pct
             .store(settings.output_volume_pct, Ordering::Relaxed);
@@ -125,7 +121,7 @@ impl CueRouter {
 
     /// The sound of `cue` at `gain`. May decode it.
     fn sound(&self, cue: SoundCue, gain: f32) -> CueSound {
-        let mut sound = self.bank.sound(cue, self.classic.load(Ordering::Relaxed));
+        let mut sound = self.bank.sound(cue);
         sound.gain *= gain;
         sound
     }
@@ -221,11 +217,9 @@ mod tests {
         router.play(SoundCue::UiClick);
 
         settings.sound_cues = true;
-        settings.classic_sounds = true;
         settings.output_volume_pct = 85;
         router.sync_settings(&settings);
         assert!(router.enabled());
-        assert!(router.classic.load(Ordering::Relaxed));
         assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
     }
 

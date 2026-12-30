@@ -107,6 +107,8 @@ fn stage(ui: &AppWindow) {
         },
         TreeRow {
             is_self: true,
+            is_admin: true,
+            is_superuser: true,
             speaking: true,
             ..person(2, "Alice")
         },

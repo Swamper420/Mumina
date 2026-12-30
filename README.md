@@ -43,7 +43,7 @@ The server is one Linux program (x86_64 or ARM64) that needs one open port, `747
 2. Open the admin invite that the setup prints, then make an invite link for each friend under **Settings → Members & Invites**.
 3. They install the client from the same release page (`.AppImage`, `.exe` or `.apk`) and paste the link.
 
-There are no passwords and no sign-up: an invite makes your account, and every device you link to it has its own key. You can be online on several devices at once. The server and the clients can update themselves with signed releases.
+There are no passwords and no sign-up: an invite makes your account, and every device you link to it has its own key. You can be online on several devices at once. As the owner you change settings, make backups and see statistics in the app, under **Settings → Server**. The server and the clients can update themselves with signed releases.
 
 ## Security
 

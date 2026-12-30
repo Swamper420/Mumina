@@ -23,10 +23,15 @@ async fn invite_token(store: &ServerStore, role: Role) -> String {
     token
 }
 
-/// What a person called `name` signs in with for the first time.
+/// What a member called `name` signs in with for the first time.
 pub async fn human(store: &ServerStore, name: &str) -> AuthCredential {
+    person(store, name, Role::Member).await
+}
+
+/// [`human`] with a role. The first admin of a server is its SuperUser.
+pub async fn person(store: &ServerStore, name: &str, role: Role) -> AuthCredential {
     AuthCredential::RedeemInvite {
-        token: invite_token(store, Role::Member).await,
+        token: invite_token(store, role).await,
         username: name.to_string(),
         display_name: name.to_string(),
         device_label: "Test".to_string(),

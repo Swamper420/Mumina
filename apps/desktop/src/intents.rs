@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::{ChannelDialogState, MenuState};
@@ -28,6 +28,11 @@ pub fn install(app: &Rc<MainPresenter>) {
     store.on_leave_voice(move || {
         let ctrl = a.ctrl();
         a.spawn_snapshot(async move { ctrl.join_channel(None).await });
+    });
+    let a = Rc::clone(app);
+    store.on_toggle_bots(move || {
+        let ctrl = a.ctrl();
+        a.spawn_snapshot(async move { ctrl.toggle_mute_bots().await });
     });
     let a = Rc::clone(app);
     store.on_toggle_mute(move || {
@@ -96,11 +101,15 @@ fn open_peer_menu(app: &Rc<MainPresenter>, sid: i32, x: f32, y: f32) {
     m.set_sharing(peer.screen_sharing);
     m.set_watching(snap.watching_session_ids.contains(&peer.session_id));
     m.set_username(peer.username.clone().into());
+    let (roles, states) = crate::view::badges(peer, snap.bots_muted);
+    m.set_role_badges(ModelRc::new(VecModel::from(roles)));
+    m.set_state_badges(ModelRc::new(VecModel::from(states)));
     m.set_own_account(
         snap.account
             .as_ref()
             .is_some_and(|a| a.account_id == peer.pubkey),
     );
+    m.set_out_of_reach(peer.is_superuser && !snap.is_superuser());
     m.set_channel_id(peer.channel_id.map_or(-1, i32::from));
     m.set_move_targets(crate::moderation::move_targets(&snap, peer));
     m.set_x(x);

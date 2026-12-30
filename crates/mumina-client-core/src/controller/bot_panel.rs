@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use mumina_audio::SoundCue;
 use mumina_protocol::{
-    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSource, MusicStatus,
-    PeerInfo, SessionId,
+    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSettingsRequest,
+    MusicSource, MusicStatus, PeerInfo, SessionId,
 };
 use tokio::task::JoinHandle;
 
@@ -74,7 +74,10 @@ pub fn panel_request_timeout(request: &BotPanelRequest) -> Duration {
             | MusicRequest::NewReleases { .. }
             | MusicRequest::CreatePlaylistFromLink { .. },
         ) => PANEL_SLOW_REQUEST_TIMEOUT,
-        BotPanelRequest::Music(_) => PANEL_REQUEST_TIMEOUT,
+        BotPanelRequest::Settings(
+            MusicSettingsRequest::CheckYtDlp | MusicSettingsRequest::UpdateYtDlp,
+        ) => PANEL_SLOW_REQUEST_TIMEOUT,
+        BotPanelRequest::Music(_) | BotPanelRequest::Settings(_) => PANEL_REQUEST_TIMEOUT,
     }
 }
 

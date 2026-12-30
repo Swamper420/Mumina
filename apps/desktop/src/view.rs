@@ -12,7 +12,8 @@ use slint::{ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::{
-    ChannelDialogState, EditHistoryState, MenuState, ModerationState, ShareDialogState, TreeRow,
+    BadgeKind, ChannelDialogState, EditHistoryState, MenuState, ModerationState, ShareDialogState,
+    TreeRow,
 };
 use slint::ComponentHandle;
 
@@ -90,6 +91,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
 
     store.set_self_muted(snap.self_muted);
     store.set_self_deafened(snap.self_deafened);
+    store.set_bots_muted(snap.bots_muted);
     store.set_echo_cancellation(snap.settings.echo_cancellation);
     store.set_loopback_active(snap.loopback_active);
     store.set_audio_error(snap.audio_error.clone().unwrap_or_default().into());
@@ -130,6 +132,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     crate::settings_ui::on_snapshot(&app.model.settings, &snap);
     crate::connect::on_snapshot(app, &snap);
     crate::account::on_snapshot(&app.model.account, &snap);
+    crate::server::on_snapshot(&app.model.server, &snap);
     crate::files::on_snapshot(&app.model.files, &snap);
     crate::music::on_snapshot(&app.model.music, &snap);
     #[cfg(feature = "games")]
@@ -324,6 +327,31 @@ pub fn peer_name(snap: &ClientSnapshot, p: &PeerView) -> String {
     }
 }
 
+/// What `p` is, and how they are right now, for the menu that a click on them opens. The member
+/// list has the same emblems without words.
+pub fn badges(p: &PeerView, bots_muted: bool) -> (Vec<BadgeKind>, Vec<BadgeKind>) {
+    let pick = |all: &[(bool, BadgeKind)]| {
+        all.iter()
+            .filter_map(|(on, kind)| on.then_some(*kind))
+            .collect()
+    };
+    let roles = pick(&[
+        (p.is_superuser, BadgeKind::Superuser),
+        (p.is_admin && !p.is_superuser, BadgeKind::Admin),
+        (p.is_bot, BadgeKind::Bot),
+        (
+            p.local_muted || (p.is_bot && bots_muted),
+            BadgeKind::Silenced,
+        ),
+    ]);
+    let states = pick(&[
+        (p.server_muted, BadgeKind::Muted),
+        (p.self_muted, BadgeKind::MicOff),
+        (p.self_deafened, BadgeKind::Deafened),
+    ]);
+    (roles, states)
+}
+
 fn peer_row(
     snap: &ClientSnapshot,
     p: &PeerView,
@@ -351,6 +379,7 @@ fn peer_row(
         self_deafened: p.self_deafened,
         server_muted: p.server_muted,
         is_admin: p.is_admin,
+        is_superuser: p.is_superuser,
         is_bot: p.is_bot,
         local_muted: p.local_muted,
         local_volume: i32::from(p.local_volume_pct),
@@ -410,6 +439,7 @@ mod tests {
             self_deafened: false,
             server_muted: false,
             is_admin: false,
+            is_superuser: false,
             speaking: false,
             local_volume_pct: 100,
             local_muted: false,

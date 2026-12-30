@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 mod account;
+mod badges;
 mod chat;
 mod clipboard;
 mod files;
@@ -18,6 +19,7 @@ mod games;
 mod moderation;
 mod music;
 mod readme;
+mod server;
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -47,6 +49,11 @@ fn set_clipboard(text: &str) {
 
 fn clipboard() -> String {
     CLIPBOARD.with_borrow(Clone::clone)
+}
+
+/// For tests of what is behind a window: nothing is drawn.
+pub fn headless() {
+    Screen::new();
 }
 
 /// The one window of a test. Create it before the component it shows.
@@ -370,4 +377,81 @@ pub(crate) fn save_game(name: &str, bytes: &[u8], w: u32, h: u32) {
         image::ColorType::Rgba8,
     )
     .unwrap();
+}
+
+#[test]
+fn release_notes_fit_and_dismiss_on_desktop_and_phone() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    let u = ui.global::<UpdateState>();
+    u.set_version("10.1.1".into());
+    u.set_notes("Voice shortcuts\n• Use a single key to mute your microphone and bots.\n\nUpdates\n• See release notes after installing an update.\n".repeat(6).into());
+    for (width, height) in [(760, 500), (360, 580)] {
+        ui.global::<Theme>().set_touch(width < 500);
+        u.set_notes_open(true);
+        screen.shot("whats-new", width, height);
+        let x = width as f32 / 2. + if width < 500 { 110. } else { 185. };
+        let y = height as f32 / 2. + if width < 500 { 148. } else { 155. };
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            screen.0.dispatch_event(event);
+        }
+        screen.settle();
+        assert!(
+            !u.get_notes_open(),
+            "Got it was unreachable at {width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn the_bot_shortcut_can_be_captured_and_cleared() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    let s = ui.global::<SettingsState>();
+    s.set_tab("general".into());
+    s.set_open(true);
+    let weak = ui.as_weak();
+    s.on_hotkey_captured(move |text| {
+        let ui = weak.unwrap();
+        let state = ui.global::<SettingsState>();
+        assert_eq!(state.get_capture_action(), 3);
+        let mut draft = state.get_draft();
+        draft.mute_bots_hotkey = crate::settings_ui::key_name(&text).unwrap().into();
+        state.set_draft(draft);
+    });
+    screen.shot("shortcut-start", 760, 500);
+    screen.scroll_down(450., 250.);
+    screen.shot("shortcuts", 760, 500);
+    let click = |x| {
+        let position = LogicalPosition::new(x, 320.);
+        let button = PointerEventButton::Left;
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            screen.0.dispatch_event(event);
+        }
+        screen.settle();
+    };
+    click(585.);
+    assert!(s.get_capturing_hotkey());
+    let text: SharedString = slint::platform::Key::F9.into();
+    screen
+        .0
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    screen.0.dispatch_event(WindowEvent::KeyReleased { text });
+    screen.settle();
+    assert_eq!(s.get_draft().mute_bots_hotkey, "F9");
+    assert!(!s.get_capturing_hotkey());
+    click(681.);
+    assert!(s.get_draft().mute_bots_hotkey.is_empty());
 }

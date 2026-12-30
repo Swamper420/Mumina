@@ -336,6 +336,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,6 +1353,15 @@ name = "crossbeam-epoch"
 version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -2617,7 +2635,7 @@ dependencies = [
  "imgref",
  "itertools",
  "lyon_path",
- "muda",
+ "muda 0.21.2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -3386,6 +3404,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ksni"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
+dependencies = [
+ "arc-swap",
+ "crossbeam-queue",
+ "futures-util",
+ "pastey",
+ "serde",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3761,6 +3794,25 @@ dependencies = [
 
 [[package]]
 name = "muda"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cca139e57da4383727f189e43e66e84fa372347027fc996f9f1a007ec0a37996"
+dependencies = [
+ "crossbeam-channel",
+ "dpi",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "once_cell",
+ "png",
+ "thiserror 2.0.27",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "muda"
 version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4340e89c178916e62879c5c36b7f699019369be413e496178a6983ce91b8bc03"
@@ -3779,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3787,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3808,7 +3860,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -3836,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3844,7 +3896,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "ashpd",
  "bytes",
@@ -3875,7 +3927,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3887,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-delta"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "flate2",
  "hex",
@@ -3903,7 +3955,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "ab_glyph",
  "bytes",
@@ -3915,6 +3967,7 @@ dependencies = [
  "image",
  "jiff",
  "jni 0.22.5",
+ "ksni",
  "libc",
  "mimalloc",
  "mumina-chicken",
@@ -3935,16 +3988,18 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "tray-icon",
  "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
  "windows",
+ "winreg",
  "winresource",
 ]
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3952,7 +4007,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -3964,7 +4019,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -3982,7 +4037,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -4001,7 +4056,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -4020,7 +4075,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -4030,7 +4085,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4045,7 +4100,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -4055,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -4063,7 +4118,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4095,6 +4150,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite 0.26.2",
  "toml",
+ "toml_edit",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -4103,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4121,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4143,7 +4199,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4162,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5006,6 +5062,12 @@ dependencies = [
  "parley_emoji",
  "skrifa 0.44.0",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -7267,6 +7329,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tray-icon"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2b9c52859a94554803ccd4a24b98f74148ebc73b90676d783f3490b1bff9d72"
+dependencies = [
+ "crossbeam-channel",
+ "muda 0.20.0",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "once_cell",
+ "png",
+ "thiserror 2.0.27",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8402,6 +8483,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winreg"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
+dependencies = [
+ "cfg-if",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

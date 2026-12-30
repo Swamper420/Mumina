@@ -5,11 +5,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mumina_crypto::StorageKey;
-use mumina_protocol::FilesFrame;
+use mumina_protocol::{CacheStats, FilesFrame, MemorySettings};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -18,7 +19,9 @@ use crate::config::ServerError;
 
 pub(crate) mod accounts;
 mod blobs;
+mod caches;
 mod channels;
+mod cleanup;
 mod folders;
 mod history;
 mod interactions;
@@ -30,6 +33,7 @@ mod social;
 #[cfg(test)]
 mod tests;
 pub(crate) mod thumbnails;
+pub(crate) mod usage;
 mod video_emoji;
 
 pub use blobs::OpenedMediaBlob;
@@ -55,11 +59,14 @@ struct ServerStoreInner {
     conn: Arc<Mutex<Connection>>,
     media_dir: PathBuf,
     storage_key: Arc<StorageKey>,
-    max_upload_bytes: u64,
-    max_media_storage_bytes: u64,
+    /// Limits a SuperUser can change while the server runs.
+    max_upload_bytes: AtomicU64,
+    max_media_storage_bytes: AtomicU64,
+    caches: caches::Caches,
     /// Shared Files change feed (see `store::library`).
     library_tx: broadcast::Sender<FilesFrame>,
-    thumbnails: thumbnails::ThumbnailCache,
+    /// One thumbnail is made at a time, because each one is a run of FFmpeg.
+    thumbnail_job: tokio::sync::Mutex<()>,
     uploads: blobs::UploadManager,
 }
 
@@ -106,7 +113,6 @@ impl ServerStore {
              PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -16000;
              PRAGMA mmap_size = 67108864;
 
              CREATE TABLE IF NOT EXISTS channels (
@@ -155,6 +161,7 @@ impl ServerStore {
         blobs::migrate_blobs(&mut conn, &media_dir)?;
         migrate_channel_positions(&conn)?;
         accounts::create_tables(&conn)?;
+        usage::create_tables(&conn)?;
         accounts::migrate_v8(&conn, v8_admins, unix_now_ms())?;
         let uploads = blobs::UploadManager::new(&media_dir)?;
 
@@ -171,19 +178,69 @@ impl ServerStore {
             )?;
         }
 
+        let caches = caches::Caches::new(&MemorySettings::default());
+        conn.pragma_update(None, "cache_size", -caches.database_kib())?;
+
         Ok(Self {
             reaction_order: Arc::default(),
             inner: Arc::new(ServerStoreInner {
                 conn: Arc::new(Mutex::new(conn)),
                 media_dir,
                 storage_key,
-                max_upload_bytes,
-                max_media_storage_bytes,
+                max_upload_bytes: max_upload_bytes.into(),
+                max_media_storage_bytes: max_media_storage_bytes.into(),
+                caches,
                 library_tx: broadcast::channel(library::LIBRARY_EVENT_CAPACITY).0,
-                thumbnails: thumbnails::ThumbnailCache::default(),
+                thumbnail_job: tokio::sync::Mutex::default(),
                 uploads,
             }),
         })
+    }
+
+    /// Run `action` off the async threads.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        action: impl FnOnce(&ServerStoreInner) -> Result<T, ServerError> + Send + 'static,
+    ) -> Result<T, ServerError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || action(&inner))
+            .await
+            .map_err(|e| ServerError::Store(format!("storage task failed: {e}")))?
+    }
+
+    /// Use these limits from now on. Blocking.
+    pub(crate) fn set_limits_sync(
+        &self,
+        (upload, storage): (u64, u64),
+        memory: &MemorySettings,
+    ) -> Result<(), ServerError> {
+        self.inner.max_upload_bytes.store(upload, Ordering::Relaxed);
+        self.inner
+            .max_media_storage_bytes
+            .store(storage, Ordering::Relaxed);
+        let database_kib = self.inner.caches.set_limits(memory);
+        let conn = self
+            .inner
+            .conn
+            .lock()
+            .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
+        conn.pragma_update(None, "cache_size", -database_kib)?;
+        Ok(())
+    }
+
+    pub(crate) async fn set_limits(
+        &self,
+        limits: (u64, u64),
+        memory: MemorySettings,
+    ) -> Result<(), ServerError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || store.set_limits_sync(limits, &memory))
+            .await
+            .map_err(|e| ServerError::Store(format!("storage task failed: {e}")))?
+    }
+
+    pub(crate) fn cache_stats(&self, database_bytes: u64) -> Vec<CacheStats> {
+        self.inner.caches.stats(database_bytes)
     }
 
     /// The games' tables in the same database, created or upgraded if needed. Blocking.
@@ -195,6 +252,16 @@ impl ServerStore {
         let conn = Arc::clone(&self.inner.conn);
         let key = Arc::clone(&self.inner.storage_key);
         Ok(mumina_games_server::GameStore::open(conn, key)?)
+    }
+}
+
+impl ServerStoreInner {
+    fn max_upload_bytes(&self) -> u64 {
+        self.max_upload_bytes.load(Ordering::Relaxed)
+    }
+
+    fn max_media_storage_bytes(&self) -> u64 {
+        self.max_media_storage_bytes.load(Ordering::Relaxed)
     }
 }
 

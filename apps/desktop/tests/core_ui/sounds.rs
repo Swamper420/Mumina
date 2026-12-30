@@ -163,8 +163,8 @@ fn sounds_can_be_changed_on_every_window() {
     window.set_size(PhysicalSize::new(1000, 700));
     platform::update_timers_and_animations();
     window.take_snapshot().unwrap();
-    let mut y = 304.0;
-    while y < 560.0 {
+    let mut y = 280.0;
+    while y < 536.0 {
         for back in 0..4_u8 {
             click(&window, 862.0 - 31.0 * f32::from(back), y);
         }

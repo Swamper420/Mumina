@@ -1,0 +1,11 @@
+[Unit]
+Description=Update Mumina at once when its server asks for it
+Documentation=https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md
+
+# The server writes this file when a SuperUser asks for an update, or when nobody is in voice.
+# Without this unit, mumina-update.timer finds the request within 15 minutes.
+[Path]
+PathChanged=/var/lib/mumina/update/request
+
+[Install]
+WantedBy=multi-user.target

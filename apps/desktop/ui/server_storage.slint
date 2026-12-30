@@ -1,0 +1,221 @@
+// Settings → Server: cleaning up files, backups and updates.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, FieldRow, GroupBox, Meter, Muted, NumberRow, Separator } from "widgets.slint";
+import { BackupRow, ServerState, UnlistedRow } from "server_state.slint";
+import { ReadOnlyNote } from "server_settings.slint";
+import { Fact, Note, ServerCheckBox } from "server_widgets.slint";
+
+component UnlistedView inherits Rectangle {
+    in property <UnlistedRow> data;
+    callback chosen(bool);
+    TouchArea {
+        clicked => { root.chosen(!root.data.chosen); }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            ServerCheckBox {
+                width: 22px;
+                checked: root.data.chosen;
+                toggled(v) => { root.chosen(v); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component StoragePage inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Uploads";
+        Text {
+            text: ServerState.storage-text;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+        }
+        Meter { level: ServerState.storage-level; }
+        Muted { text: "The limit is on the Settings page, and who uses the most is under Statistics."; }
+    }
+    GroupBox {
+        title: "Files Nothing Shows Anymore";
+        Muted { text: "They are left over from deleted messages, removed emoji and uploads that were never sent. Deleting them breaks nothing."; }
+        Text {
+            text: ServerState.unlisted-ready ? ServerState.unlisted-text : "Looking for them…";
+            color: Theme.text;
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+        }
+        if ServerState.unlisted.length > 0: HorizontalLayout {
+            spacing: 6px;
+            AeroButton {
+                compact: true;
+                text: ServerState.unlisted-chosen == ServerState.unlisted.length ? "Choose None" : "Choose All";
+                clicked => {
+                    ServerState.choose-all-unlisted(ServerState.unlisted-chosen != ServerState.unlisted.length);
+                }
+            }
+            AeroButton {
+                compact: true;
+                danger: true;
+                icon: @image-url("icons/trash.svg");
+                text: ServerState.chosen-text;
+                enabled: ServerState.unlisted-chosen > 0 && ServerState.connected && !ServerState.busy;
+                clicked => { ServerState.ask-delete-unlisted(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        for file[i] in ServerState.unlisted: UnlistedView {
+            data: file;
+            chosen(on) => { ServerState.choose-unlisted(i, on); }
+        }
+    }
+}
+
+component BackupView inherits HorizontalLayout {
+    in property <BackupRow> data;
+    spacing: 8px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text {
+            text: root.data.title;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        AeroButton {
+            compact: true;
+            danger: true;
+            icon: @image-url("icons/trash.svg");
+            text: "Delete...";
+            enabled: ServerState.connected && !ServerState.busy;
+            clicked => { ServerState.ask-delete-backup(root.data.name); }
+        }
+    }
+}
+
+export component BackupsPage inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Backups";
+        Muted { text: "Accounts, messages, settings and keys. Uploaded files are not in them. They are in the backups folder on the server: keep copies on another computer, and keep them safe, because they can open everything."; }
+        HorizontalLayout {
+            alignment: start;
+            AeroButton {
+                icon: @image-url("icons/save.svg");
+                text: ServerState.backing-up ? "Making a Backup…" : "Back Up Now";
+                enabled: ServerState.connected && !ServerState.busy && !ServerState.backing-up;
+                clicked => { ServerState.back-up(); }
+            }
+        }
+        if ServerState.backups.length == 0: Muted {
+            text: ServerState.backups-ready ? "There are no backups yet." : "Asking the server…";
+        }
+        for backup[i] in ServerState.backups: VerticalLayout {
+            spacing: 6px;
+            Separator { }
+            BackupView { data: backup; }
+        }
+        Muted { text: "To go back to one, stop the server and run: mumina-server backup restore <name>"; }
+    }
+    if ServerState.settings-ready: GroupBox {
+        title: "Automatic Backups";
+        ReadOnlyNote { }
+        FieldRow {
+            label: "Make one";
+            AeroComboBox {
+                horizontal-stretch: 1;
+                controlled: true;
+                model: ServerState.backup-periods;
+                current-index: ServerState.draft.backup-period;
+                selected(i) => { ServerState.draft.backup-period = i; ServerState.edited(); }
+            }
+        }
+        NumberRow {
+            label: "Keep the newest";
+            tip: "Backups you make yourself stay until you delete them";
+            minimum: 1;
+            maximum: max(60, ServerState.draft.backup-keep);
+            value: ServerState.draft.backup-keep;
+            changed(v) => { ServerState.draft.backup-keep = round(v); ServerState.edited(); }
+        }
+        ServerCheckBox {
+            text: "Make one before each update";
+            checked: ServerState.draft.backup-first;
+            toggled(v) => { ServerState.draft.backup-first = v; ServerState.edited(); }
+        }
+    }
+}
+
+export component UpdatesPage inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Mumina on the Server";
+        for version in ServerState.versions: Fact { data: version; }
+        if ServerState.update-text != "": Note { text: ServerState.update-text; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            AeroButton {
+                icon: @image-url("icons/refresh.svg");
+                text: "Check for Updates";
+                enabled: ServerState.updater-found && ServerState.connected && !ServerState.busy && !ServerState.updating;
+                clicked => { ServerState.check-updates(); }
+            }
+            AeroButton {
+                icon: @image-url("icons/download.svg");
+                primary: true;
+                text: ServerState.updating ? "Updating…" : "Update Now...";
+                enabled: ServerState.can-update && ServerState.connected && !ServerState.busy && !ServerState.updating;
+                clicked => { ServerState.ask-install(); }
+            }
+        }
+    }
+    if ServerState.settings-ready: GroupBox {
+        title: "Install New Releases";
+        ReadOnlyNote { }
+        FieldRow {
+            label: "When";
+            AeroComboBox {
+                horizontal-stretch: 1;
+                controlled: true;
+                model: ["When nobody is in voice", "Only when a SuperUser does it here"];
+                current-index: ServerState.draft.updates-by-hand ? 1 : 0;
+                selected(i) => { ServerState.draft.updates-by-hand = i == 1; ServerState.edited(); }
+            }
+        }
+        Muted { text: "Downloads are checked against the signature of the Mumina project. If a new release does not start, the server goes back to the one before."; }
+    }
+    // Updating runs in the background: follow it.
+    Timer {
+        interval: 5s;
+        running: ServerState.connected;
+        triggered => { ServerState.refresh(); }
+    }
+}

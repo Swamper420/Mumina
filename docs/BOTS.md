@@ -1,8 +1,8 @@
 # Mumina Bots & Watch Parties
 
 A **bot** is an automated Mumina client. It signs in like everyone else (its own
-Ed25519 key, certificate pinned) to an account with the bot role, so every client shows a blue
-**BOT** badge next to it in the channel tree and on its chat messages.
+Ed25519 key, certificate pinned) to an account with the bot role, so every client shows a
+bot badge (a small robot) next to it in the channel tree and on its chat messages.
 
 Bots can:
 
@@ -157,10 +157,16 @@ binary on `PATH`). Both `mumina-bot` and `mumina-music-bot` ship together in
 `mumina-bot-linux-x86_64.tar.gz` / `mumina-bot-linux-aarch64.tar.gz` along with the bundled FFmpeg
 libraries.
 
-Keep `yt-dlp` up to date, because YouTube changes break old versions and Mumina does not update it.
-The bot checks the version every hour. When it is more than 90 days old or does not run, the player
-shows a warning. Distribution packages are often older than that; the standalone binary updates with
-`yt-dlp -U`. A failed download is retried twice before the song is skipped.
+Keep `yt-dlp` up to date, because YouTube changes break old versions. The bot checks the version
+every hour. When it is more than 90 days old or does not run, the player shows a warning. A failed
+download is retried twice before the song is skipped.
+
+- **Update it from the app:** a SuperUser can do that under **Settings → Server → Music Bot**, or let
+  the bot look for a new version every day. The bot then downloads the official program into its data
+  directory, compares it with the checksums of the release and uses that copy from then on. The
+  `yt-dlp` of the system, or the one given with `--yt-dlp`, is not changed and no longer used.
+- **Install [Deno](https://deno.com) too.** `yt-dlp` needs it for some songs from YouTube. The app
+  tells the SuperUser if it is missing.
 
 To build from source:
 
@@ -179,12 +185,17 @@ export MUMINA_BOT_INVITE='mumina://chat.example.org:7474?invite=...#sha256:...'
   --bitrate 192
 ```
 
+A SuperUser can change the channel, nickname, prefix, bitrate, cache limit and the switches below in
+the app, under **Settings → Server → Music Bot**, and set YouTube cookies there. Once saved, these
+settings live in `<data-dir>/music-settings.json` and **replace the options of the command line**.
+Delete that file and restart the bot to go back to them.
+
 | Option | Meaning |
 |---|---|
 | `--invite` | Bot invite link (prefer `MUMINA_BOT_INVITE`), needed until the bot has its account. |
 | `--server` | `host[:port]` or a `mumina://` link. Not needed with an invite link. |
 | `--fingerprint` / `--trust-on-first-use` | Explicit certificate pin or SSH-style TOFU in `<data-dir>/known_servers.txt`. |
-| `--data-dir` | Holds `identity.key`, `known_servers.txt`, and default `music-cache/`. Default `./mumina-music-bot-data`. |
+| `--data-dir` | Holds `identity.key`, `known_servers.txt`, saved settings, the bot's own `yt-dlp`, and default `music-cache/`. Default `./mumina-music-bot-data`. |
 | `--cache-dir` | Override where `cache.db` and saved audio files (`tracks/`) are stored. |
 | `--max-cache-mb` | Optional cache size cap in MiB (`0` = unlimited, default). Oldest-played tracks are evicted LRU when exceeded. |
 | `--channel` | Voice channel to sit in (name or id). Default: server's default channel. |

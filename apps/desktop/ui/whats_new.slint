@@ -1,0 +1,40 @@
+import { Theme } from "theme.slint";
+import { AeroButton, DialogFrame, ModalBackdrop, ScrollView } from "widgets.slint";
+import { UpdateState } from "store.slint";
+
+export component WhatsNew inherits ModalBackdrop {
+    dismiss => { UpdateState.notes-open = false; }
+    DialogFrame {
+        title: "What’s new in Mumina v" + UpdateState.version;
+        icon: @image-url("icons/download.svg");
+        width: min(parent.width - 16px, 480px);
+        height: min(parent.height - 16px, 360px, content.preferred-height + (Theme.touch ? 116px : 96px));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        close => { UpdateState.notes-open = false; }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            ScrollView {
+                content := VerticalLayout {
+                    padding-right: 6px;
+                    Text {
+                        text: UpdateState.notes;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    text: "Got it";
+                    primary: true;
+                    min-width: 88px;
+                    clicked => { UpdateState.notes-open = false; }
+                }
+            }
+        }
+    }
+}

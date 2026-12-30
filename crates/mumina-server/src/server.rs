@@ -1,6 +1,7 @@
 //! QUIC SFU server listener, device challenge-response auth, and control/voice forwarding.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,8 @@ use crate::bot_panels::{BotPanelHub, PanelPeer, handle_bot_panel_stream};
 use crate::config::{ServerConfig, ServerError};
 use crate::files::handle_files_stream;
 use crate::games::{Games, StreamPeer, open_games, serve_game_stream};
+use crate::owner::settings::LiveConfig;
+use crate::owner::{Owner, Stopped, handle_admin_stream};
 use crate::state::ServerState;
 use crate::store::ServerStore;
 use crate::store::accounts::{AuthFailure, Login};
@@ -34,7 +37,7 @@ use crate::watch_party::{Batch, WatchPartyHub};
 /// Running QUIC SFU server handle.
 pub struct MuminaServer {
     party_changes: mpsc::Receiver<Batch>,
-    config: ServerConfig,
+    config: Arc<LiveConfig>,
     endpoint: quinn::Endpoint,
     cert_fingerprint_sha256: [u8; 32],
     cert_fingerprint_display: String,
@@ -44,12 +47,13 @@ pub struct MuminaServer {
     panels: BotPanelHub,
     games: Arc<Games>,
     accounts: Arc<Accounts>,
+    owner: Arc<Owner>,
 }
 
 /// What every connection needs.
 #[derive(Clone)]
 pub(crate) struct Shared {
-    pub(crate) config: Arc<ServerConfig>,
+    pub(crate) config: Arc<LiveConfig>,
     pub(crate) cert_sha256: [u8; 32],
     pub(crate) state: Arc<RwLock<ServerState>>,
     pub(crate) voice_router: Arc<VoiceRouter>,
@@ -58,6 +62,7 @@ pub(crate) struct Shared {
     pub(crate) panels: BotPanelHub,
     pub(crate) games: Arc<Games>,
     pub(crate) accounts: Arc<Accounts>,
+    pub(crate) owner: Arc<Owner>,
     pub(crate) probes: Arc<ProbeSlots>,
 }
 
@@ -65,6 +70,17 @@ impl MuminaServer {
     /// Bind a QUIC server endpoint on `config.listen_addr` using the supplied DER cert & key.
     pub fn bind(
         config: ServerConfig,
+        cert_der: Vec<u8>,
+        key_pkcs8_der: Vec<u8>,
+    ) -> Result<Self, ServerError> {
+        Self::bind_with_file(config, None, cert_der, key_pkcs8_der)
+    }
+
+    /// Like [`Self::bind`]. SuperUsers can change the settings when `config_path`, the file
+    /// `config` was read from, is known.
+    pub fn bind_with_file(
+        config: ServerConfig,
+        config_path: Option<PathBuf>,
         cert_der: Vec<u8>,
         key_pkcs8_der: Vec<u8>,
     ) -> Result<Self, ServerError> {
@@ -79,9 +95,13 @@ impl MuminaServer {
             config.max_media_storage_bytes,
             &config.admin_pubkeys,
         )?;
+        store.set_limits_sync(
+            (config.max_upload_bytes, config.max_media_storage_bytes),
+            &config.memory,
+        )?;
         let games = Arc::new(open_games(&store, config.games)?);
         let initial_channels = store.load_channels_sync()?;
-        let (accounts, has_admin) = store.account_overview_sync()?;
+        let (accounts, has_admin, has_superuser) = store.account_overview_sync()?;
         if accounts == 0 {
             info!(
                 "nobody has an account yet: use the invite `mumina-server init` printed, or make \
@@ -92,17 +112,31 @@ impl MuminaServer {
                 "no account is an admin, so everyone may manage channels: make somebody one with \
                  `mumina-server account set-role <username> admin`"
             );
+        } else if !has_superuser {
+            info!(
+                "no account is a SuperUser, so the server can only be managed from here: make \
+                 yourself one with `mumina-server account set-superuser <username>`"
+            );
         }
         let mut state = ServerState::new(config.max_users, has_admin, initial_channels);
         state.max_share_kbps = config.max_screen_share_bitrate_kbps;
         let state = Arc::new(RwLock::new(state));
         let (parties, party_changes) = WatchPartyHub::new();
+        let config = Arc::new(LiveConfig::new(config, config_path));
         let accounts = Arc::new(Accounts::new(
-            &config,
+            Arc::clone(&config),
             store.clone(),
             Arc::clone(&state),
             Arc::clone(&parties),
             Arc::clone(&games),
+        ));
+        let owner = Arc::new(Owner::new(
+            Arc::clone(&config),
+            Arc::clone(&state),
+            store.clone(),
+            Arc::clone(&accounts),
+            Arc::clone(&parties),
+            cert_fingerprint_display.clone(),
         ));
 
         Ok(Self {
@@ -117,6 +151,7 @@ impl MuminaServer {
             panels: BotPanelHub::default(),
             games,
             accounts,
+            owner,
         })
     }
 
@@ -134,11 +169,20 @@ impl MuminaServer {
         &self.cert_fingerprint_display
     }
 
-    /// Accept incoming QUIC connections until `shutdown_rx` signals `true`.
-    pub async fn run(self, mut shutdown_rx: watch::Receiver<bool>) -> Result<(), ServerError> {
+    /// Accept incoming QUIC connections until `shutdown_rx` signals `true`, or a SuperUser restarts
+    /// the server.
+    pub async fn run(self, shutdown_rx: watch::Receiver<bool>) -> Result<(), ServerError> {
+        self.run_until_stopped(shutdown_rx).await.map(|_| ())
+    }
+
+    /// Like [`Self::run`], and says why it stopped.
+    pub async fn run_until_stopped(
+        self,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) -> Result<Stopped, ServerError> {
         let local = self.endpoint.local_addr()?;
         info!(
-            server_name = %self.config.server_name,
+            server_name = %self.config.get().server_name,
             listen_addr = %local,
             fingerprint = %self.cert_fingerprint_display,
             "Mumina QUIC SFU server listening"
@@ -146,7 +190,7 @@ impl MuminaServer {
 
         let voice_router = self.state.read().await.voice_router();
         let shared = Shared {
-            config: Arc::new(self.config),
+            config: self.config,
             cert_sha256: self.cert_fingerprint_sha256,
             state: Arc::clone(&self.state),
             voice_router,
@@ -155,42 +199,54 @@ impl MuminaServer {
             panels: self.panels,
             games: Arc::clone(&self.games),
             accounts: Arc::clone(&self.accounts),
+            owner: Arc::clone(&self.owner),
             probes: Arc::default(),
         };
         let party_delivery = tokio::spawn(crate::watch_party::deliver(self.party_changes));
         let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
         let game_tickers = self.games.spawn_tickers();
         let account_ticker = tokio::spawn(self.accounts.follow_external_changes());
+        let chores = tokio::spawn(Arc::clone(&self.owner).do_chores());
+        let mut restart_rx = self.owner.restart_wanted();
 
         #[cfg(feature = "web")]
-        let web_task = if shared.config.web.enabled {
-            let gateway = crate::web::WebGateway::bind(shared.clone()).await?;
-            Some(tokio::spawn(gateway.run(shutdown_rx.clone())))
+        let (stop_web, web_stopped) = watch::channel(false);
+        #[cfg(feature = "web")]
+        let web_task = if shared.config.get().web.enabled {
+            match crate::web::WebGateway::bind(shared.clone()).await {
+                Ok(gateway) => Some(tokio::spawn(gateway.run(web_stopped))),
+                // Switching it on from a client must not be able to keep the server from starting.
+                Err(error) => {
+                    tracing::error!(%error, "the web client could not be started");
+                    None
+                }
+            }
         } else {
             None
         };
         #[cfg(not(feature = "web"))]
-        if shared.config.web.enabled {
+        if shared.config.get().web.enabled {
             warn!(
                 "[web].enabled is true in config, but this mumina-server binary was built without \
                  `--features web`"
             );
         }
 
-        loop {
+        let stopped = loop {
             if *shutdown_rx.borrow() {
-                break;
+                break Stopped::Shutdown;
             }
 
             tokio::select! {
                 _ = shutdown_rx.changed() => {
                     if *shutdown_rx.borrow() {
-                        break;
+                        break Stopped::Shutdown;
                     }
                 }
+                _ = restart_rx.wait_for(|wanted| *wanted) => break Stopped::Restart,
                 incoming_opt = self.endpoint.accept() => {
                     let Some(incoming) = incoming_opt else {
-                        break;
+                        break Stopped::Shutdown;
                     };
                     let shared = shared.clone();
                     tokio::spawn(async move {
@@ -201,12 +257,17 @@ impl MuminaServer {
                     });
                 }
             }
-        }
+        };
 
         #[cfg(feature = "web")]
-        if let Some(task) = web_task {
-            let _ = task.await;
+        {
+            stop_web.send_replace(true);
+            if let Some(task) = web_task {
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, task).await;
+            }
         }
+        chores.abort();
+        self.owner.save_usage().await;
         party_ticker.abort();
         party_delivery.abort();
         account_ticker.abort();
@@ -214,10 +275,14 @@ impl MuminaServer {
             ticker.abort();
         }
         self.endpoint.close(0u32.into(), b"server shutdown");
-        self.endpoint.wait_idle().await;
-        Ok(())
+        // A client that vanished must not hold up a restart.
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.endpoint.wait_idle()).await;
+        Ok(stopped)
     }
 }
+
+/// How long to wait for clients to notice that the server stops.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Deadline for an unauthenticated connection to open its initial stream and complete
 /// `ClientAuth`, even if the peer sends transport keepalives.
@@ -470,11 +535,12 @@ async fn authenticate(
     shared: &Shared,
 ) -> Result<Option<(PublicKeyBytes, Login)>, ServerError> {
     let nonce = random_bytes();
+    let config = shared.config.get();
     let hello = ControlMessage::ServerHello {
         protocol_version: PROTOCOL_VERSION,
-        server_name: shared.config.server_name.clone(),
+        server_name: config.server_name.clone(),
         nonce,
-        max_upload_bytes: shared.config.max_upload_bytes,
+        max_upload_bytes: config.max_upload_bytes,
     };
     let exchange = async {
         ctrl_send
@@ -569,6 +635,7 @@ pub(crate) async fn serve_stream(
         store,
         panels,
         games,
+        owner,
         probes,
         ..
     } = shared;
@@ -624,6 +691,12 @@ pub(crate) async fn serve_stream(
             // Only native clients present, so only they test their upload.
             if let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) {
                 probe::handle_probe_stream(send, recv, account_id, probes).await;
+            }
+        }
+        StreamKind::ServerAdmin => {
+            if let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) {
+                let (send, recv) = (PeerSend::Quic(send), PeerRecv::Quic(recv));
+                handle_admin_stream(send, recv, session_id, owner).await;
             }
         }
         StreamKind::BotPanel => {

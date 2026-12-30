@@ -11,17 +11,18 @@ mod roster;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mumina_protocol::{
     AccountEvent, AccountId, AccountInfo, ControlMessage, DeviceInfo, InviteInfo, PublicKeyBytes,
-    ServerCapabilities, SessionId,
+    ServerCapabilities, ServerNotice, SessionId,
 };
 use tokio::sync::{RwLock, mpsc};
 use tracing::{info, warn};
 
-use crate::config::{ServerConfig, ServerError};
+use crate::config::ServerError;
 use crate::games::Games;
+use crate::owner::settings::LiveConfig;
 use crate::server::disconnect;
 use crate::state::{ActiveSession, ServerState};
 use crate::store::ServerStore;
@@ -41,14 +42,20 @@ pub(crate) struct Accounts {
     state: Arc<RwLock<ServerState>>,
     parties: Arc<crate::watch_party::WatchPartyHub>,
     games: Arc<Games>,
-    allow_bots: bool,
-    allow_member_invites: bool,
-    /// What the server offers whoever its admins are.
+    config: Arc<LiveConfig>,
+    /// The games and the web client, which stay as they are until the server restarts.
     offered: ServerCapabilities,
+    notice: Mutex<Option<Notice>>,
     guesses: Mutex<Guesses>,
     /// Held from reading the database until what it said is sent, so that an older list never
     /// arrives after a newer one.
     order: tokio::sync::Mutex<()>,
+}
+
+/// Something everyone is told, and when it happens if that is known.
+struct Notice {
+    text: &'static str,
+    restart_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -107,16 +114,15 @@ type Delivery = (crate::state::ControlTarget, ControlMessage);
 
 impl Accounts {
     pub(crate) fn new(
-        config: &ServerConfig,
+        config: Arc<LiveConfig>,
         store: ServerStore,
         state: Arc<RwLock<ServerState>>,
         parties: Arc<crate::watch_party::WatchPartyHub>,
         games: Arc<Games>,
     ) -> Self {
         let offered = ServerCapabilities {
-            member_invites: config.allow_member_invites,
-            web_url: config.effective_web_url(),
-            max_screen_share_bitrate_kbps: config.max_screen_share_bitrate_kbps,
+            web_url: config.get().effective_web_url(),
+            server_admin: true,
             ..games.offered()
         };
         Self {
@@ -125,8 +131,8 @@ impl Accounts {
             state,
             parties,
             games,
-            allow_bots: config.allow_bots,
-            allow_member_invites: config.allow_member_invites,
+            config,
+            notice: Mutex::default(),
             guesses: Mutex::default(),
             order: tokio::sync::Mutex::default(),
         }
@@ -134,9 +140,68 @@ impl Accounts {
 
     /// What to tell clients about this server while it has an enabled admin, or has none.
     pub(crate) fn capabilities(&self, has_admin: bool) -> ServerCapabilities {
+        let config = self.config.get();
+        let notice = self.notice().as_ref().map(|notice| ServerNotice {
+            text: notice.text.to_string(),
+            restart_in_secs: notice.restart_at.map(|at| {
+                let left = at.saturating_duration_since(Instant::now());
+                u32::try_from(left.as_secs()).unwrap_or(u32::MAX)
+            }),
+        });
         ServerCapabilities {
             open_channels: !has_admin,
+            member_invites: config.allow_member_invites,
+            max_screen_share_bitrate_kbps: config.max_screen_share_bitrate_kbps,
+            max_upload_bytes: Some(config.max_upload_bytes),
+            notice,
             ..self.offered.clone()
+        }
+    }
+
+    fn notice(&self) -> MutexGuard<'_, Option<Notice>> {
+        self.notice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Show everyone `text` until it is withdrawn.
+    pub(crate) async fn announce(&self, text: &'static str, restart_at: Option<Instant>) {
+        *self.notice() = Some(Notice { text, restart_at });
+        self.announce_capabilities().await;
+    }
+
+    pub(crate) async fn withdraw_notice(&self) {
+        if self.notice().take().is_some() {
+            self.announce_capabilities().await;
+        }
+    }
+
+    /// Tell everyone what the server offers now.
+    pub(crate) async fn announce_capabilities(&self) {
+        let state = self.state.read().await;
+        let message = ControlMessage::CapabilitiesUpdated(self.capabilities(state.has_admin));
+        for tx in state.all_control_txs() {
+            tx.send(message.clone());
+        }
+    }
+
+    /// The name of the SuperUser behind `session_id`, or why it may not run the server.
+    pub(crate) async fn require_superuser(
+        &self,
+        session_id: SessionId,
+    ) -> Result<String, ServerError> {
+        let refused = || ServerError::Store("Only a SuperUser can do that.".into());
+        let (account, device) = {
+            let state = self.state.read().await;
+            let session = state.sessions.get(&session_id).ok_or_else(refused)?;
+            (session.peer.account_id, session.device)
+        };
+        let account = self
+            .store
+            .accounts_db(move |conn, _| db::acting_account(conn, &account, &device))
+            .await?;
+        if account.superuser {
+            Ok(account.display_name)
+        } else {
+            Err(refused())
         }
     }
 
@@ -227,11 +292,12 @@ impl Accounts {
             }
         };
 
+        let allow_bots = self.config.get().allow_bots;
         let applied = self
             .parties
             .update_roster(
                 &self.state,
-                |roster| roster.apply_accounts(&sessions, &snapshot, self.allow_bots),
+                |roster| roster.apply_accounts(&sessions, &snapshot, allow_bots),
                 |applied| &applied.renamed,
             )
             .await;
@@ -321,7 +387,7 @@ impl Accounts {
             // A single session's list was already made for it.
             if only || peer.is_admin {
                 push(AccountEvent::Invites(invites.clone()));
-            } else if self.allow_member_invites && !peer.is_bot {
+            } else if self.config.get().allow_member_invites && !peer.is_bot {
                 let own = invites
                     .iter()
                     .filter(|i| i.created_by == Some(peer.account_id))

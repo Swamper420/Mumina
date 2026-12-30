@@ -56,7 +56,17 @@ pub(super) async fn handle(
             if target == session_id {
                 return Err("You cannot kick yourself.".into());
             }
-            let kicked = shared.state.read().await.kick_target(target);
+            let kicked = {
+                let state = shared.state.read().await;
+                let superuser = |id| {
+                    let session = state.sessions.get(&id);
+                    session.is_some_and(|s| s.peer.is_superuser)
+                };
+                if superuser(target) && !superuser(session_id) {
+                    return Err("Only a SuperUser can do that to a SuperUser.".into());
+                }
+                state.kick_target(target)
+            };
             let (conn, tx) = kicked.ok_or(GONE)?;
             let reason = reason.unwrap_or_default();
             let reason: String = reason.trim().chars().take(MAX_REASON_CHARS).collect();

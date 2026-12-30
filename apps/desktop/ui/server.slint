@@ -1,0 +1,147 @@
+// Settings → Server: the pages for running the server, their tabs, and the bar that saves.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, Banner, Separator } from "widgets.slint";
+import { NavButton } from "settings_nav.slint";
+import { SettingsState } from "settings_state.slint";
+import { ServerPage, ServerState } from "server_state.slint";
+import { ChangesPage, OverviewPage } from "server_overview.slint";
+import { MemoryPage, ServerSettingsPage } from "server_settings.slint";
+import { BackupsPage, StoragePage, UpdatesPage } from "server_storage.slint";
+import { BotPage } from "server_bot.slint";
+import { StatisticsPage } from "server_statistics.slint";
+
+struct NavItem {
+    page: ServerPage,
+    text: string,
+    icon: image,
+}
+
+export component ServerNav inherits VerticalLayout {
+    in property <bool> narrow;
+    property <[NavItem]> items: [
+        { page: ServerPage.overview, text: "Overview", icon: @image-url("icons/telemetry.svg") },
+        { page: ServerPage.settings, text: "Settings", icon: @image-url("icons/settings.svg") },
+        { page: ServerPage.memory, text: "Memory", icon: @image-url("icons/speed.svg") },
+        { page: ServerPage.storage, text: "Storage", icon: @image-url("icons/folder.svg") },
+        { page: ServerPage.backups, text: "Backups", icon: @image-url("icons/save.svg") },
+        { page: ServerPage.updates, text: "Updates", icon: @image-url("icons/download.svg") },
+        { page: ServerPage.bot, text: "Music Bot", icon: @image-url("icons/music.svg") },
+        { page: ServerPage.statistics, text: "Statistics", icon: @image-url("icons/grid.svg") },
+        { page: ServerPage.changes, text: "Changes", icon: @image-url("icons/history.svg") },
+    ];
+    // In the order of `items`.
+    property <[string]> names: ["Overview", "Settings", "Memory", "Storage", "Backups", "Updates", "Music Bot", "Statistics", "Changes"];
+    property <int> index: ServerState.page == ServerPage.overview ? 0 : ServerState.page == ServerPage.settings ? 1
+        : ServerState.page == ServerPage.memory ? 2 : ServerState.page == ServerPage.storage ? 3
+        : ServerState.page == ServerPage.backups ? 4 : ServerState.page == ServerPage.updates ? 5
+        : ServerState.page == ServerPage.bot ? 6 : ServerState.page == ServerPage.statistics ? 7 : 8;
+    spacing: 2px;
+
+    function back() {
+        SettingsState.tab = "general";
+    }
+    if root.narrow: HorizontalLayout {
+        spacing: 6px;
+        AeroButton {
+            icon: @image-url("icons/arrow-left.svg");
+            text: "Back";
+            clicked => { root.back(); }
+        }
+        AeroComboBox {
+            horizontal-stretch: 1;
+            controlled: true;
+            model: root.names;
+            current-index: root.index;
+            selected(i) => {
+                if i >= 0 && i < root.items.length { ServerState.page = root.items[i].page; }
+            }
+        }
+    }
+    if !root.narrow: VerticalLayout {
+        spacing: 2px;
+        NavButton {
+            text: "Back to Settings";
+            icon: @image-url("icons/arrow-left.svg");
+            clicked => { root.back(); }
+        }
+        Separator { }
+        for item in root.items: NavButton {
+            text: item.text;
+            icon: item.icon;
+            active: ServerState.page == item.page;
+            clicked => { ServerState.page = item.page; }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component ServerPages inherits VerticalLayout {
+    in property <bool> narrow;
+    property <ServerPage> page: ServerState.page;
+    changed page => { ServerState.page-changed(); }
+    init => { ServerState.page-changed(); }
+    if ServerState.page == ServerPage.overview: OverviewPage { narrow: root.narrow; }
+    if ServerState.page == ServerPage.settings: ServerSettingsPage { }
+    if ServerState.page == ServerPage.memory: MemoryPage { }
+    if ServerState.page == ServerPage.storage: StoragePage { }
+    if ServerState.page == ServerPage.backups: BackupsPage { }
+    if ServerState.page == ServerPage.updates: UpdatesPage { }
+    if ServerState.page == ServerPage.bot: BotPage { }
+    if ServerState.page == ServerPage.statistics: StatisticsPage { }
+    if ServerState.page == ServerPage.changes: ChangesPage { }
+}
+
+/// What went wrong, and Save for the page that is shown.
+export component ServerSaveBar inherits VerticalLayout {
+    property <bool> on-bot: ServerState.page == ServerPage.bot;
+    property <bool> dirty: root.on-bot ? ServerState.bot-dirty : ServerState.dirty;
+    property <string> problem: root.on-bot ? ServerState.bot-problem : ServerState.problem;
+    property <bool> busy: ServerState.busy || (root.on-bot && ServerState.bot-busy);
+    spacing: 6px;
+    if ServerState.error != "": Banner {
+        text: ServerState.error;
+        tone: Theme.text-danger;
+        close => { ServerState.error = ""; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            color: root.dirty && root.problem != "" ? Theme.text-warn : Theme.text-secondary;
+            font-size: Theme.font-size;
+            text: !ServerState.connected ? "Not connected. Mumina keeps trying."
+                : root.dirty && root.problem != "" ? root.problem
+                : root.busy ? "Working…"
+                : root.dirty ? "Not saved yet."
+                : ServerState.message;
+        }
+        if root.dirty: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: "Discard";
+                enabled: !root.busy;
+                clicked => { ServerState.discard(); }
+            }
+        }
+        if root.dirty: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: "Save";
+                primary: true;
+                enabled: ServerState.connected && !root.busy && root.problem == "" && (root.on-bot || ServerState.read-only == "");
+                clicked => { ServerState.save(); }
+            }
+        }
+        if !root.dirty: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: "Done";
+                primary: true;
+                clicked => { SettingsState.close-settings(); }
+            }
+        }
+    }
+}

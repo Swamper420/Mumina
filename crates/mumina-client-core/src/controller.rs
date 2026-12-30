@@ -35,10 +35,12 @@ mod media_playback;
 mod mic;
 mod model_install;
 mod screen_share;
+mod server_admin;
 mod share_audio;
 mod share_desk;
 mod share_monitor;
 mod share_setup;
+mod shortcuts;
 mod sounds;
 mod watch_party;
 mod watch_share;
@@ -94,13 +96,17 @@ struct VoiceRuntime {
     audio: Option<AudioEngine>,
     device_turns: Arc<DeviceTurns>,
     hotkey: Box<dyn HotkeyBackend>,
+    shortcuts: shortcuts::Shortcuts,
+    bots_muted: bool,
     manual_ptt: Arc<AtomicBool>,
+    shortcuts_blocked: Arc<AtomicBool>,
+    shortcuts_typing: Arc<AtomicBool>,
     active_channel_atomic: Arc<AtomicU16>,
     rx_route: Arc<VoiceRxRoute>,
     red_mode: Arc<AtomicU8>,
     self_muted: bool,
     self_deafened: bool,
-    /// The microphone was missing and muted us, and the server hasn't been told.
+    /// The local voice state changed and the server has not been told yet.
     mute_untold: bool,
     current_channel_id: Option<ChannelId>,
     pending_joins: pending_joins::PendingJoins,
@@ -322,7 +328,10 @@ impl ControllerState {
             }
             if let Some(audio) = &self.voice.audio {
                 audio.set_sender_gain(peer.session_id, f32::from(pref.volume_pct) / 100.0);
-                audio.set_sender_muted(peer.session_id, pref.muted);
+                audio.set_sender_muted(
+                    peer.session_id,
+                    self.sender_muted(peer.session_id, pref.muted),
+                );
                 audio.set_sender_normalization(peer.session_id, !peer.is_bot);
             }
             self.screen.video_hub.audio.set_level(
@@ -338,6 +347,8 @@ impl ControllerState {
 pub struct ClientController {
     state: Arc<RwLock<ControllerState>>,
     manual_ptt: Arc<AtomicBool>,
+    shortcuts_blocked: Arc<AtomicBool>,
+    shortcuts_typing: Arc<AtomicBool>,
     connect_lock: Mutex<()>,
     /// Wakes an in-flight `connect` so it gives up (Cancel button, Disconnect, newer request).
     connect_cancel: Notify,
@@ -386,6 +397,8 @@ impl ClientController {
             warn!(error = %err, "could not save the updated sound device");
         }
         let manual_ptt = Arc::new(AtomicBool::new(false));
+        let shortcuts_blocked = Arc::new(AtomicBool::new(false));
+        let shortcuts_typing = Arc::new(AtomicBool::new(false));
         let hotkey = create_hotkey_backend(
             settings.linux_hotkey_mode,
             &settings.ptt_hotkey,
@@ -420,6 +433,10 @@ impl ClientController {
                 audio: None,
                 device_turns: Arc::default(),
                 hotkey,
+                shortcuts: shortcuts::Shortcuts::new(&settings),
+                bots_muted: false,
+                shortcuts_blocked: shortcuts_blocked.clone(),
+                shortcuts_typing: shortcuts_typing.clone(),
                 manual_ptt: Arc::clone(&manual_ptt),
                 active_channel_atomic: Arc::new(AtomicU16::new(0)),
                 rx_route: Arc::new(VoiceRxRoute::new()),
@@ -490,6 +507,8 @@ impl ClientController {
         Self {
             state: Arc::new(RwLock::new(state)),
             manual_ptt,
+            shortcuts_blocked,
+            shortcuts_typing,
             connect_lock: Mutex::new(()),
             connect_cancel: Notify::new(),
             events_tx,

@@ -137,6 +137,7 @@ impl ServerStore {
             let remove_blob = super::blobs::cleanup_blob_if_unreferenced(&tx, &blob_id)?;
             tx.commit()?;
             if remove_blob {
+                inner.caches.forget_blob(&blob_id);
                 let blob = inner.media_dir.join(format!("{blob_id}.enc"));
                 let _ = std::fs::remove_file(blob);
             }

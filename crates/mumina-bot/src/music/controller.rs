@@ -10,6 +10,7 @@ use tracing::warn;
 
 use crate::music::commands::{RepeatMode, parse_music_command};
 use crate::music::downloader::{AsyncMusicCache, TrackDownloader};
+use crate::music::manager::Manager;
 use crate::music::playlist::{PlaybackStatus, Playlist, TrackEntry};
 use crate::music::thumb::PreviewThumbCache;
 use crate::music::ytdlp::MediaResolver;
@@ -18,6 +19,7 @@ use crate::{Bot, BotEvent, ChannelId};
 mod additions;
 mod artists;
 mod commands;
+mod manage;
 mod panel;
 mod panel_publish;
 mod panel_queries;
@@ -82,7 +84,9 @@ enum Origin {
 
 /// Persistent core state of a music bot that survives server reconnects.
 pub struct MusicBotCore {
-    config: MusicEngineConfig,
+    config: std::sync::RwLock<Arc<MusicEngineConfig>>,
+    /// What a SuperUser can change from the app, if anything.
+    manager: Option<Arc<Manager>>,
     cache: AsyncMusicCache,
     resolver: Arc<dyn MediaResolver>,
     downloader: TrackDownloader,
@@ -92,6 +96,8 @@ pub struct MusicBotCore {
     stored_queue: Mutex<queue_store::Mark>,
     /// Whether `yt-dlp` is fit for use.
     tool: Mutex<tool_check::ToolState>,
+    /// One update of `yt-dlp` at a time.
+    updating_tool: Mutex<()>,
     /// Additions waiting for an answer about duplicates.
     held: Mutex<additions::HeldAdditions>,
     http: reqwest::Client,
@@ -133,7 +139,8 @@ impl MusicBotCore {
             .unwrap_or_default();
 
         Self {
-            config,
+            config: std::sync::RwLock::new(Arc::new(config)),
+            manager: None,
             cache,
             resolver,
             downloader,
@@ -149,9 +156,40 @@ impl MusicBotCore {
             preview_thumbs: Mutex::new(PreviewThumbCache::default()),
             stored_queue,
             tool: Mutex::default(),
+            updating_tool: Mutex::default(),
             held: Mutex::default(),
             http,
         }
+    }
+
+    /// Let SuperUsers change this bot from the app, and follow what they saved before.
+    #[must_use]
+    pub fn with_manager(mut self, manager: Arc<Manager>) -> Self {
+        self.change_config(|config| config.follow(&manager.settings()));
+        self.resolver.use_tool(manager.tool());
+        self.resolver.use_cookies(manager.cookies());
+        self.manager = Some(manager);
+        self
+    }
+
+    fn config(&self) -> Arc<MusicEngineConfig> {
+        let config = self.config.read();
+        Arc::clone(&config.unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    fn change_config(&self, change: impl FnOnce(&mut MusicEngineConfig)) {
+        let mut config = self
+            .config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        change(Arc::make_mut(&mut config));
+    }
+
+    /// Songs that must stay on the disk because they are in the queue.
+    async fn songs_in_queue(&self) -> Vec<String> {
+        let state = self.state.lock().await;
+        let songs = state.playlist.items().iter();
+        songs.filter_map(|t| t.canonical_key.clone()).collect()
     }
 
     #[must_use]
@@ -211,7 +249,7 @@ impl MusicBotEngine {
                 if msg.sender_pubkey == self.bot.account_id() {
                     return;
                 }
-                match parse_music_command(&self.core.config.prefix, &msg.body) {
+                match parse_music_command(&self.core.config().prefix, &msg.body) {
                     Some(Ok(cmd)) => {
                         let to = Origin::Chat(msg.channel_id);
                         let requester = msg.sender_nickname;
@@ -292,7 +330,7 @@ impl MusicBotEngine {
         entry: &TrackEntry,
         text: String,
     ) {
-        if !self.core.config.thumbnails {
+        if !self.core.config().thumbnails {
             self.reply(channel_id, text).await;
             return;
         }
@@ -345,7 +383,7 @@ impl MusicBotEngine {
     }
 
     async fn check_empty_channel_autostop(&self) {
-        if !self.core.config.autostop_when_empty {
+        if !self.core.config().autostop_when_empty {
             return;
         }
         let active = {

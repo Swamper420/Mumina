@@ -101,10 +101,10 @@ fn app_synth(_: SoundCue) -> Vec<f32> {
 #[test]
 fn app_synthesised_cues_are_levelled_and_silent_without_a_synth() {
     let cue = SoundCue::ChickenVictory;
-    assert!(SoundBank::new(None).sound(cue, false).pcm.is_empty());
+    assert!(SoundBank::new(None).sound(cue).pcm.is_empty());
     let bank = SoundBank::new(None).with_synth(app_synth);
     assert_eq!(bank.origin(cue), SoundOrigin::Bundled);
-    let sound = bank.sound(cue, false);
+    let sound = bank.sound(cue);
     assert_pitch(&sound, 440.0);
     let peak = sound.pcm.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
     assert!((peak - 0.45).abs() < 1e-3, "peak {peak}");
@@ -113,29 +113,27 @@ fn app_synthesised_cues_are_levelled_and_silent_without_a_synth() {
 #[test]
 fn bundled_sounds_are_click_free_and_evenly_loud() {
     for cue in SoundCue::ALL {
-        for (classic, minimum) in [(true, 7_680), (false, 7_200)] {
-            for take in 0..cue.variant_count() {
-                let pcm = bundled(cue, take, classic, Some(app_synth));
-                assert_eq!(pcm.len() % 2, 0);
-                let frames = pcm.len() / 2;
-                assert!(
-                    (minimum..=192_000).contains(&frames),
-                    "{cue:?}[{take}] unexpected frame length {frames}"
-                );
-                assert!(pcm.iter().all(|s| s.is_finite()));
-                let peak = pcm.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-                assert!(
-                    peak > 0.15 && peak <= 0.70,
-                    "{cue:?}[{take}] peak {peak} out of normalized range"
-                );
-                let energy: f32 = pcm.iter().map(|s| s * s).sum();
-                assert!(energy > 0.5, "{cue:?}[{take}] is too quiet");
-                let ends = [pcm[0], pcm[1], pcm[pcm.len() - 2], pcm[pcm.len() - 1]];
-                assert!(
-                    ends.iter().all(|s| s.abs() < 0.01),
-                    "{cue:?}[{take}] clicks: {ends:?}"
-                );
-            }
+        for take in 0..cue.variant_count() {
+            let pcm = bundled(cue, take, Some(app_synth));
+            assert_eq!(pcm.len() % 2, 0);
+            let frames = pcm.len() / 2;
+            assert!(
+                (7_200..=192_000).contains(&frames),
+                "{cue:?}[{take}] unexpected frame length {frames}"
+            );
+            assert!(pcm.iter().all(|s| s.is_finite()));
+            let peak = pcm.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(
+                peak > 0.15 && peak <= 0.70,
+                "{cue:?}[{take}] peak {peak} out of normalized range"
+            );
+            let energy: f32 = pcm.iter().map(|s| s * s).sum();
+            assert!(energy > 0.5, "{cue:?}[{take}] is too quiet");
+            let ends = [pcm[0], pcm[1], pcm[pcm.len() - 2], pcm[pcm.len() - 1]];
+            assert!(
+                ends.iter().all(|s| s.abs() < 0.01),
+                "{cue:?}[{take}] clicks: {ends:?}"
+            );
         }
     }
 }
@@ -146,8 +144,8 @@ fn takes_differ_and_never_repeat_back_to_back() {
     let mut checked = 0;
     for cue in SoundCue::ALL.into_iter().filter(|c| c.variant_count() > 1) {
         checked += 1;
-        let first = bundled(cue, 0, false, None);
-        let second = bundled(cue, 1, false, None);
+        let first = bundled(cue, 0, None);
+        let second = bundled(cue, 1, None);
         let common = first.len().min(second.len());
         let diff: f32 = first
             .iter()
@@ -157,9 +155,9 @@ fn takes_differ_and_never_repeat_back_to_back() {
         #[allow(clippy::cast_precision_loss)]
         let rms = (diff / common as f32).sqrt();
         assert!(rms > 0.005, "{cue:?} takes are nearly identical");
-        let mut last = bank.sound(cue, false);
+        let mut last = bank.sound(cue);
         for _ in 0..12 {
-            let next = bank.sound(cue, false);
+            let next = bank.sound(cue);
             assert!((0.95..=1.05).contains(&next.gain));
             assert!(!Arc::ptr_eq(&next.pcm, &last.pcm), "{cue:?} repeated");
             last = next;
@@ -173,30 +171,29 @@ fn own_files_beat_the_pack_and_the_pack_beats_the_bundled_set() {
     let dir = Dir::new("precedence");
     let bank = SoundBank::new(Some(dir.0.clone()));
     let cue = SoundCue::ChatSend;
-    let plain = bank.sound(cue, false);
+    let plain = bank.sound(cue);
     assert_eq!(bank.origin(cue), SoundOrigin::Bundled);
     assert!(bank.custom_clips(cue).unwrap().is_empty());
 
     bank.set_pack(vec![packed(cue, None, &clip(500.0, 0.4))]);
     assert_eq!(bank.origin(cue), SoundOrigin::Pack);
-    assert_pitch(&bank.sound(cue, false), 500.0);
-    assert_pitch(&bank.sound(cue, true), 500.0);
+    assert_pitch(&bank.sound(cue), 500.0);
 
     // A new file is heard once the bank is told, without a restart.
     dir.put("chat_send.opus", &clip(900.0, 0.4));
-    assert_pitch(&bank.sound(cue, false), 500.0);
+    assert_pitch(&bank.sound(cue), 500.0);
     bank.reload(cue);
     assert_eq!(bank.origin(cue), SoundOrigin::Own);
-    assert_pitch(&bank.sound(cue, false), 900.0);
+    assert_pitch(&bank.sound(cue), 900.0);
     let file = std::fs::read(dir.0.join("chat_send.opus")).unwrap();
     assert_eq!(*bank.custom_clips(cue).unwrap()[0].ogg_opus, *file);
 
     std::fs::remove_file(dir.0.join("chat_send.opus")).unwrap();
     bank.reload(cue);
-    assert_pitch(&bank.sound(cue, false), 500.0);
+    assert_pitch(&bank.sound(cue), 500.0);
     bank.set_pack(Vec::new());
     assert_eq!(bank.origin(cue), SoundOrigin::Bundled);
-    assert_eq!(bank.sound(cue, false).pcm, plain.pcm);
+    assert_eq!(bank.sound(cue).pcm, plain.pcm);
 }
 
 #[test]
@@ -232,7 +229,7 @@ fn changing_a_sound_leaves_a_playing_one_alone() {
     dir.put("ui_click.opus", &clip(400.0, 0.5));
     let bank = SoundBank::new(Some(dir.0.clone()));
     let mut mixer = CueMixer::new();
-    let mut old = bank.sound(SoundCue::UiClick, false);
+    let mut old = bank.sound(SoundCue::UiClick);
     old.gain = 1.0;
     let weak = Arc::downgrade(&old.pcm);
     let expected = Arc::clone(&old.pcm);
@@ -242,7 +239,7 @@ fn changing_a_sound_leaves_a_playing_one_alone() {
 
     dir.put("ui_click.opus", &clip(1_200.0, 0.2));
     bank.reload(SoundCue::UiClick);
-    assert_pitch(&bank.sound(SoundCue::UiClick, false), 1_200.0);
+    assert_pitch(&bank.sound(SoundCue::UiClick), 1_200.0);
 
     let mut tail = vec![0.0; expected.len() - head.len()];
     mixer.mix_into_stereo(&mut tail, 1.0);

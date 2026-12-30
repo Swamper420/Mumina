@@ -129,6 +129,9 @@ pub(super) async fn connect_and_authenticate(
                 username,
                 display_name,
                 role,
+                superuser: peers
+                    .iter()
+                    .any(|p| p.session_id == session_id && p.is_superuser),
                 device_pubkey: identity.public_key_bytes(),
             },
             capabilities,

@@ -160,15 +160,21 @@ impl Bot {
         if account.role != Role::Bot {
             warn!("this is not a bot account, so people see no BOT badge; use a bot invite");
         }
-        let display_name = self.nickname.trim();
-        if account.display_name != display_name {
-            let request = AccountRequest::SetDisplayName {
-                display_name: display_name.to_string(),
-            };
-            if let Err(err) = self.session.account_request(request).await {
-                warn!(error = %err, "could not change the bot's name");
-            }
+        if let Err(err) = self.set_display_name(&self.nickname).await {
+            warn!(error = %err, "could not change the bot's name");
         }
+    }
+
+    /// What people see the bot as. The server may still refuse it (`BotEvent::Error`).
+    pub async fn set_display_name(&self, name: &str) -> Result<(), BotError> {
+        let name = name.trim();
+        if self.session.account().display_name != name {
+            let request = AccountRequest::SetDisplayName {
+                display_name: name.to_string(),
+            };
+            self.session.account_request(request).await?;
+        }
+        Ok(())
     }
 
     // ---- identity & roster ------------------------------------------------------------------

@@ -20,6 +20,9 @@ pub struct UpdateState {
     /// Versions per bundle that were rolled back; they are not installed again.
     #[serde(default)]
     pub bad_versions: BTreeMap<String, Vec<String>>,
+    /// Number of the last request of the server that was dealt with (`control::Request::id`).
+    #[serde(default)]
+    pub handled_request: u64,
 }
 
 impl UpdateState {

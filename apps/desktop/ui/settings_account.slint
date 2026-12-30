@@ -2,7 +2,7 @@
 // linking another one, and the devices already linked.
 
 import { Theme } from "theme.slint";
-import { AeroButton, CopyButton, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { AeroButton, Badge, BadgeKind, CopyButton, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
 import { SettingsLineEdit, SettingsState } from "settings_state.slint";
 import { AccountState, DeviceRow } from "account_state.slint";
 
@@ -37,9 +37,8 @@ component AccountBox inherits GroupBox {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if AccountState.role != "": Tag {
-            text: AccountState.role;
-            tone: Theme.led-warn;
+        if AccountState.role != BadgeKind.none: Badge {
+            kind: AccountState.role;
         }
         CopyButton {
             compact: true;

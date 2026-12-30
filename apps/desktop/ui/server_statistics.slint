@@ -1,0 +1,28 @@
+// Settings → Server → Statistics: usage by day, and what fills the disk.
+
+import { GroupBox, Muted, SegmentedButtons } from "widgets.slint";
+import { ServerState } from "server_state.slint";
+import { Chart, Shares } from "server_widgets.slint";
+
+export component StatisticsPage inherits VerticalLayout {
+    spacing: 8px;
+    SegmentedButtons {
+        options: ServerState.periods;
+        current-index <=> ServerState.period;
+        selected => { ServerState.period-chosen(); }
+    }
+    if !ServerState.statistics-ready: Muted { text: "Asking the server…"; }
+    if ServerState.statistics-ready: Muted { text: "Totals of the whole server. It does not record who talked, or for how long."; }
+    for chart in ServerState.charts: GroupBox {
+        Chart { data: chart; }
+    }
+    if ServerState.statistics-ready: GroupBox {
+        title: "Uploads by Person";
+        if ServerState.by-person.length == 0: Muted { text: "Nobody has uploaded anything yet."; }
+        Shares { rows: ServerState.by-person; }
+    }
+    if ServerState.statistics-ready && ServerState.by-type.length > 0: GroupBox {
+        title: "Uploads by Type";
+        Shares { rows: ServerState.by-type; }
+    }
+}

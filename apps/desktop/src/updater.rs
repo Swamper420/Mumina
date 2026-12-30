@@ -4,6 +4,7 @@
 //! it (see [`install`]).
 
 mod install;
+mod notes;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -96,6 +97,7 @@ async fn fetch_release() -> Result<Option<ClientRelease>, String> {
 pub fn install(app: &Rc<MainPresenter>) {
     install::clean_up();
     let u = app.ui.global::<UpdateState>();
+    notes::load(app);
     u.set_version(env!("CARGO_PKG_VERSION").into());
     u.set_status("Not checked yet".into());
     let a = Rc::clone(app);
@@ -239,6 +241,11 @@ fn install_update(app: &Rc<MainPresenter>) {
             if !android {
                 let _ = tokio::time::timeout(Duration::from_millis(300), ctrl.disconnect()).await;
             }
+            let dir = ctrl.config_dir().await;
+            let (version, notes) = (release.version.clone(), release.notes.clone());
+            tokio::task::spawn_blocking(move || notes::save(&dir, &version, notes.as_deref()))
+                .await
+                .map_err(|e| e.to_string())?;
             let version = release.version.to_string();
             let swapped = matches!(prepared, Prepared::Program(_));
             if let Err(e) = apply(prepared, &target, &version).await {

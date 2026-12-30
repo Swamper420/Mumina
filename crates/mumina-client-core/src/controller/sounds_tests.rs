@@ -26,7 +26,7 @@ impl Home {
 
     /// Length of what plays now, in frames.
     fn plays(&self, cue: SoundCue) -> usize {
-        self.ctrl.cue_router.bank().sound(cue, false).pcm.len() / 2
+        self.ctrl.cue_router.bank().sound(cue).pcm.len() / 2
     }
 }
 

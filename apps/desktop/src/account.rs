@@ -14,7 +14,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::AccountInvitesPresenter;
 use crate::ui_util::string_model;
-use crate::{AccountState, SettingsState};
+use crate::{AccountState, BadgeKind, SettingsState};
 
 mod pairing;
 mod text;
@@ -25,6 +25,7 @@ use text::Action;
 struct Access {
     account_id: AccountId,
     admin: bool,
+    superuser: bool,
     invite: bool,
 }
 
@@ -97,6 +98,15 @@ pub fn install(app: &Rc<AccountInvitesPresenter>) {
             account_id,
             username,
             admin,
+        });
+        ask(&a, action);
+    });
+    let a = Rc::clone(app);
+    st.on_ask_set_superuser(move |id, on| {
+        let action = find_account(&a, &id).map(|(account_id, username)| Action::SetSuperUser {
+            account_id,
+            username,
+            on,
         });
         ask(&a, action);
     });
@@ -331,6 +341,7 @@ pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
     let access = account.map(|a| Access {
         account_id: a.account_id,
         admin: a.role == Role::Admin,
+        superuser: snap.can_run_server(),
         invite: a.role == Role::Admin
             || (a.role == Role::Member && snap.capabilities.member_invites),
     });
@@ -351,18 +362,17 @@ pub fn on_snapshot(app: &Rc<AccountInvitesPresenter>, snap: &ClientSnapshot) {
         }
         st.set_display_name(a.display_name.clone().into());
         st.set_username(a.username.clone().into());
-        st.set_role(
-            match a.role {
-                Role::Admin => "ADMIN",
-                Role::Bot => "BOT",
-                Role::Member => "",
-            }
-            .into(),
-        );
+        st.set_role(match a.role {
+            Role::Admin if a.superuser => BadgeKind::Superuser,
+            Role::Admin => BadgeKind::Admin,
+            Role::Bot => BadgeKind::Bot,
+            Role::Member => BadgeKind::None,
+        });
         st.set_server_name(snap.server_name.clone().unwrap_or_default().into());
     }
     st.set_connected(account.is_some());
     st.set_is_admin(access.as_ref().is_some_and(|a| a.admin));
+    st.set_can_make_superusers(access.as_ref().is_some_and(|a| a.superuser));
     let can_invite = access.as_ref().is_some_and(|a| a.invite);
     st.set_can_invite(can_invite);
     let ss = app.ui.global::<SettingsState>();
@@ -451,9 +461,10 @@ fn show_accounts(app: &AccountInvitesPresenter) {
     let rows: Vec<_> = {
         let ui = &app.model.borrow();
         let own = ui.access.as_ref().map(|a| &a.account_id);
+        let superuser = ui.access.as_ref().is_some_and(|a| a.superuser);
         ui.accounts
             .iter()
-            .map(|a| text::account_row(a, own))
+            .map(|a| text::account_row(a, own, superuser))
             .collect()
     };
     state(app).set_accounts(ModelRc::new(VecModel::from(rows)));

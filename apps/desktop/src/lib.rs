@@ -42,14 +42,19 @@ mod pages;
 mod pixels;
 #[cfg(feature = "games")]
 mod racing;
+mod server;
 mod settings_map;
 mod settings_ui;
 mod share;
 mod sound;
 mod staged;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod startup;
 mod stats;
 mod thumb_cache;
 mod thumbs;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod tray;
 mod ui_util;
 mod updater;
 mod video;
@@ -183,14 +188,15 @@ fn run_client() {
         tracing::error!("failed to show the main window: {e}");
         std::process::exit(1);
     }
-    controller.play_cue_now(mumina_client_core::SoundCue::AppStartup);
-    // Android hides the window whenever the app goes to the background; keep running (and
-    // connected) until the activity itself is destroyed.
-    let looped = if cfg!(target_os = "android") {
-        slint::run_event_loop_until_quit()
-    } else {
-        slint::run_event_loop()
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let _tray = {
+        startup::install(&app);
+        tray::install(&app)
     };
+    controller.play_cue_now(mumina_client_core::SoundCue::AppStartup);
+    // The last window may be in the tray or backgrounded on Android.
+    // Close and Quit explicitly flush settings and stop the event loop.
+    let looped = slint::run_event_loop_until_quit();
     if let Err(e) = looped {
         tracing::error!("UI event loop failed: {e}");
     }

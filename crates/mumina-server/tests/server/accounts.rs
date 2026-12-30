@@ -418,12 +418,12 @@ async fn members_cannot_do_what_admins_can() {
     })
     .await;
 
-    // The only admin can neither leave nor lock everybody out.
+    // The only SuperUser can neither leave nor lock everybody out.
     let role = Role::Member;
     let account_id = root_id;
     let demote = AccountRequest::SetRole { account_id, role };
     let message = admin.refused(demote).await;
-    assert!(message.contains("only admin"), "{message}");
+    assert!(message.contains("only SuperUser"), "{message}");
     let disabled = true;
     let disable = AccountRequest::SetDisabled {
         account_id,
@@ -512,14 +512,15 @@ async fn names_and_roles_change_while_people_are_connected() {
     laptop.peer(own, "being admin", |p| p.is_admin).await;
     // The new admin gets the lists of admins, and may do what admins do.
     laptop.event("the accounts", accounts).await;
-    let (session_id, muted) = (admin.session_id, true);
+    let bo = server.join("Bo", Role::Member).await;
+    let (session_id, muted) = (bo.session_id, true);
     laptop
         .send(ControlMessage::ServerMutePeer { session_id, muted })
         .await;
     laptop
         .peer(session_id, "the mute", |p| p.server_muted)
         .await;
-    drop((admin, laptop, phone));
+    drop((admin, laptop, phone, bo));
     clean_up(server).await;
 }
 

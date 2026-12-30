@@ -1,0 +1,156 @@
+// What someone is (SuperUser, admin, bot) and how they are right now (muted, banned, live, ...), as
+// coloured emblems. Small ones are the emblem alone, for lists; full ones add the word on a plate
+// of tinted glass.
+//
+// Drawn like the icons of Windows 7: glass balls lit from below with a hard-edged highlight,
+// metal, and a small red ball in the corner for "off".
+// Every emblem has a shape of its own, so nobody has to tell them apart by colour. They are drawn
+// on a 32-unit grid and have to stay readable at 15 px.
+
+import { Theme } from "theme.slint";
+import { TipArea, UiSound } from "widgets_base.slint";
+
+export enum BadgeKind {
+    none,
+    superuser,
+    admin,
+    bot,
+    // By an admin, for everyone.
+    muted,
+    // They switched their own microphone or sound off.
+    mic-off,
+    deafened,
+    // Only we do not hear them.
+    silenced,
+    banned,
+    live,
+    party,
+    pinned,
+    mention,
+}
+
+global Badges {
+    pure public function emblem(kind: BadgeKind) -> image {
+        kind == BadgeKind.superuser ? @image-url("icons/badges/superuser.svg")
+            : kind == BadgeKind.admin ? @image-url("icons/badges/admin.svg")
+            : kind == BadgeKind.bot ? @image-url("icons/badges/bot.svg")
+            : kind == BadgeKind.muted ? @image-url("icons/badges/muted.svg")
+            : kind == BadgeKind.mic-off ? @image-url("icons/badges/mic-off.svg")
+            : kind == BadgeKind.deafened ? @image-url("icons/badges/deafened.svg")
+            : kind == BadgeKind.silenced ? @image-url("icons/badges/silenced.svg")
+            : kind == BadgeKind.banned ? @image-url("icons/badges/banned.svg")
+            : kind == BadgeKind.live ? @image-url("icons/badges/live.svg")
+            : kind == BadgeKind.party ? @image-url("icons/badges/party.svg")
+            : kind == BadgeKind.pinned ? @image-url("icons/badges/pinned.svg")
+            : kind == BadgeKind.mention ? @image-url("icons/badges/mention.svg")
+            : @image-url("")
+    }
+
+    pure public function word(kind: BadgeKind) -> string {
+        kind == BadgeKind.superuser ? "SuperUser"
+            : kind == BadgeKind.admin ? "Admin"
+            : kind == BadgeKind.bot ? "Bot"
+            : kind == BadgeKind.muted ? "Muted"
+            : kind == BadgeKind.mic-off ? "Mic off"
+            : kind == BadgeKind.deafened ? "Deafened"
+            : kind == BadgeKind.silenced ? "Muted by you"
+            : kind == BadgeKind.banned ? "Banned"
+            : kind == BadgeKind.live ? "Live"
+            : kind == BadgeKind.party ? "Party"
+            : kind == BadgeKind.pinned ? "Pinned"
+            : kind == BadgeKind.mention ? "Mentioned you"
+            : ""
+    }
+
+    pure public function meaning(kind: BadgeKind) -> string {
+        kind == BadgeKind.superuser ? "SuperUser: runs the server"
+            : kind == BadgeKind.admin ? "Server admin"
+            : kind == BadgeKind.bot ? "Automated bot account"
+            : kind == BadgeKind.muted ? "Muted for everyone by an admin"
+            : kind == BadgeKind.mic-off ? "Microphone muted"
+            : kind == BadgeKind.deafened ? "Deafened"
+            : kind == BadgeKind.silenced ? "You muted this user locally"
+            : kind == BadgeKind.banned ? "Banned from this server"
+            : ""
+    }
+
+    pure public function tone(kind: BadgeKind) -> color {
+        kind == BadgeKind.superuser ? Theme.led-warn
+            : kind == BadgeKind.admin ? Theme.border-accent
+            : kind == BadgeKind.party ? Theme.accent-party
+            : kind == BadgeKind.pinned ? Theme.accent-live
+            : kind == BadgeKind.mention ? Theme.accent-bot
+            : kind == BadgeKind.muted || kind == BadgeKind.banned || kind == BadgeKind.live ? Theme.led-danger
+            : Theme.text-secondary
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <BadgeKind> kind;
+    /// Only the emblem. What it means is in the tooltip.
+    in property <bool> small;
+    in property <string> text: Badges.word(root.kind);
+    in property <string> tip: Badges.meaning(root.kind);
+    in property <color> tone: Badges.tone(root.kind);
+    in property <bool> clickable;
+    callback clicked();
+
+    property <length> emblem-size: root.small ? (Theme.touch ? 18px : 15px) : (Theme.touch ? 15px : 13px);
+    property <length> plate-height: root.small ? root.emblem-size : (Theme.touch ? 21px : 17px);
+
+    accessible-role: image;
+    accessible-label: root.text;
+    horizontal-stretch: 0;
+    width: root.small ? root.emblem-size : root.emblem-size + word.preferred-width + (Theme.touch ? 13px : 11px);
+    min-height: root.plate-height;
+    preferred-height: root.plate-height;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.plate-height;
+        if !root.small: Rectangle {
+            property <float> glow: !root.clickable ? 1.0 : ta.pressed ? 0.6 : ta.has-hover ? 1.4 : 1.0;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: root.tone.darker(ta.has-hover && root.clickable ? 10% : 45%);
+            background: @linear-gradient(180deg, root.tone.with-alpha(0.42 * self.glow) 0%, root.tone.with-alpha(0.26 * self.glow) 49%, root.tone.with-alpha(0.10 * self.glow) 50%, root.tone.with-alpha(0.34 * self.glow) 100%);
+            // The light inner edge of Aero glass.
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.inner-highlight;
+            }
+        }
+        Image {
+            x: root.small ? 0px : 4px;
+            y: (parent.height - self.height) / 2;
+            width: root.emblem-size;
+            height: root.emblem-size;
+            source: Badges.emblem(root.kind);
+        }
+        word := Text {
+            visible: !root.small;
+            x: root.emblem-size + 7px;
+            height: parent.height;
+            text: root.text;
+            color: root.tone.mix(Theme.text-bright, 0.45);
+            font-size: Theme.font-size-caption;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        ta := TipArea {
+            tip: root.tip;
+            enabled: root.clickable || !Theme.touch;
+            mouse-cursor: root.clickable ? pointer : default;
+            clicked => {
+                if root.clickable {
+                    UiSound.play(6);
+                    root.clicked();
+                }
+            }
+        }
+    }
+}

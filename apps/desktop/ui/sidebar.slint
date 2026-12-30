@@ -1,7 +1,7 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
+import { AeroButton, Badge, BadgeKind, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
@@ -87,9 +87,8 @@ component ChannelRowView inherits Rectangle {
             font-size: Theme.font-size-small;
             vertical-alignment: center;
         }
-        if root.data.party != "": Tag {
-            text: "PARTY";
-            tone: Theme.accent-party;
+        if root.data.party != "": Badge {
+            kind: BadgeKind.party;
             tip: "Watch party: " + root.data.party + "\nJoin the channel to watch along";
         }
         if root.data.unread > 0: VerticalLayout {
@@ -162,9 +161,10 @@ component PeerRowView inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if root.data.sharing && !root.data.is-self: Tag {
-            text: "LIVE";
-            tone: root.data.watching ? Theme.led-online : Theme.led-danger;
+        if root.data.sharing && !root.data.is-self: Badge {
+            kind: BadgeKind.live;
+            text: root.data.watching ? "Watching" : "Live";
+            tone: root.data.watching ? Theme.text-success : Theme.text-danger;
             clickable: true;
             tip: root.data.watching ? "Click to stop watching " + root.data.name + "'s screen share" : "Click to watch " + root.data.name + "'s screen share";
             clicked => {
@@ -175,42 +175,36 @@ component PeerRowView inherits Rectangle {
                 Store.watch(root.data.session-id, !root.data.watching);
             }
         }
-        if root.data.sharing && root.data.is-self: Tag {
-            text: "LIVE";
-            tone: Theme.led-danger;
+        if root.data.sharing && root.data.is-self: Badge {
+            kind: BadgeKind.live;
             tip: "You are sharing your screen";
         }
-        if root.data.is-bot: Tag {
-            text: "BOT";
-            tone: Theme.accent-bot;
-            tip: "Automated bot account";
+        if root.data.is-bot: Badge {
+            small: true;
+            kind: BadgeKind.bot;
         }
-        if root.data.is-admin: Tag {
-            text: "A";
-            tone: Theme.led-warn;
-            tip: "Server admin";
+        if root.data.is-admin: Badge {
+            small: true;
+            kind: root.data.is-superuser ? BadgeKind.superuser : BadgeKind.admin;
         }
-        if root.data.server-muted: Tag {
-            text: "SM";
-            tone: Theme.led-danger;
-            tip: "Muted for everyone by an admin";
+        if root.data.server-muted: Badge {
+            small: true;
+            kind: BadgeKind.muted;
         }
-        if root.data.self-muted: Tag {
-            text: "M";
-            tone: Theme.text-muted;
-            tip: "Microphone muted";
+        if root.data.self-muted: Badge {
+            small: true;
+            kind: BadgeKind.mic-off;
         }
-        if root.data.self-deafened: Tag {
-            text: "D";
-            tone: Theme.text-muted;
-            tip: "Deafened";
+        if root.data.self-deafened: Badge {
+            small: true;
+            kind: BadgeKind.deafened;
         }
-        if root.data.local-muted: Tag {
-            text: "LM";
-            tone: Theme.text-danger;
-            tip: "You muted this user locally";
+        if root.data.local-muted || (root.data.is-bot && Store.bots-muted): Badge {
+            small: true;
+            kind: BadgeKind.silenced;
+            tip: root.data.is-bot && Store.bots-muted ? "All bots are muted locally. Right-click your name to unmute them." : "You muted this user locally";
         }
-        if !root.data.is-self && root.data.local-volume != 100: Tag {
+        if !root.data.is-self && !root.data.local-muted && root.data.local-volume != 100: Tag {
             text: root.data.local-volume + "%";
             tip: "Your local volume for this user";
         }

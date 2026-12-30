@@ -34,6 +34,34 @@ fn require_admin(account: &Account) -> Result<(), ServerError> {
     }
 }
 
+fn require_superuser(account: &Account) -> Result<(), ServerError> {
+    if account.superuser {
+        Ok(())
+    } else {
+        refuse("Only a SuperUser can do that.")
+    }
+}
+
+/// The account an admin wants to do something to. Admins have no power over SuperUsers.
+fn target_of(conn: &Connection, me: &Account, target: &AccountId) -> Result<Account, ServerError> {
+    require_admin(me)?;
+    let Some(target) = db::account(conn, target)? else {
+        return refuse("Unknown account.");
+    };
+    if target.superuser && !me.superuser {
+        return refuse("Only a SuperUser can do that to a SuperUser.");
+    }
+    Ok(target)
+}
+
+/// Refuse when nobody could run the server from a client anymore without `target`.
+fn keep_a_superuser(conn: &Connection, target: &Account) -> Result<(), ServerError> {
+    if target.superuser && !db::has_other_superuser(conn, &target.id)? {
+        return refuse("This is the only SuperUser. Make someone else one first.");
+    }
+    Ok(())
+}
+
 /// Members may only bring in other members, and only where the server allows it.
 fn check_may_invite(
     account: &Account,
@@ -91,6 +119,11 @@ impl Accounts {
                 action(conn, &account, now)
             })
             .await
+    }
+
+    /// Write what an admin did into the change log.
+    async fn log(&self, (who, what): (String, String)) {
+        self.store.log_change(who, vec![what]).await;
     }
 
     /// Send the session that asked the lists `read` returns.
@@ -179,11 +212,15 @@ impl Accounts {
                 max_uses,
                 expires_in_secs,
             } => {
-                let members_may = self.allow_member_invites;
+                let members_may = self.config.get().allow_member_invites;
                 let lifetime = expires_in_secs.map(Duration::from_secs);
                 let (invite, token) = self
                     .act(actor, move |conn, me, now| {
                         check_may_invite(me, &kind, members_may)?;
+                        if let InviteKind::RecoverAccount { account_id } = &kind {
+                            // Whoever uses it is signed in as that account.
+                            target_of(conn, me, account_id)?;
+                        }
                         db::create_invite(conn, &kind, Some(&me.id), max_uses, lifetime, now)
                     })
                     .await?;
@@ -211,26 +248,38 @@ impl Accounts {
                 .await?;
             }
             AccountRequest::SetRole { account_id, role } => {
-                self.act(actor, move |conn, me, now| {
-                    require_admin(me)?;
-                    db::set_role(conn, &account_id, role, now)
-                })
-                .await?;
+                let done = self
+                    .act(actor, move |conn, me, now| {
+                        let target = target_of(conn, me, &account_id)?;
+                        if role != Role::Admin {
+                            keep_a_superuser(conn, &target)?;
+                        }
+                        db::set_role(conn, &account_id, role, now)?;
+                        let what = format!("Role of {}: {role:?}", target.display_name);
+                        Ok((me.display_name.clone(), what))
+                    })
+                    .await?;
                 info!(session_id = actor.session_id, ?role, "account role changed");
+                self.log(done).await;
                 self.refresh(Change::Account).await;
             }
             AccountRequest::SetDisabled {
                 account_id,
                 disabled,
             } => {
-                self.act(actor, move |conn, me, now| {
-                    require_admin(me)?;
-                    if disabled && account_id == me.id {
-                        return refuse("You cannot disable your own account.");
-                    }
-                    db::set_disabled(conn, &account_id, disabled, now)
-                })
-                .await?;
+                let done = self
+                    .act(actor, move |conn, me, now| {
+                        let target = target_of(conn, me, &account_id)?;
+                        if disabled && account_id == me.id {
+                            return refuse("You cannot disable your own account.");
+                        }
+                        db::set_disabled(conn, &account_id, disabled, now)?;
+                        let what = if disabled { "banned" } else { "unbanned" };
+                        let what = format!("{} {what}", target.display_name);
+                        Ok((me.display_name.clone(), what))
+                    })
+                    .await?;
+                self.log(done).await;
                 if disabled {
                     self.guesses().pairings.cancel(&account_id);
                 }
@@ -242,7 +291,7 @@ impl Accounts {
             }
             AccountRequest::SetMuted { account_id, muted } => {
                 self.act(actor, move |conn, me, now| {
-                    require_admin(me)?;
+                    target_of(conn, me, &account_id)?;
                     db::set_muted(conn, &account_id, muted, now)
                 })
                 .await?;
@@ -257,7 +306,7 @@ impl Accounts {
                 display_name,
             } => {
                 self.act(actor, move |conn, me, _| {
-                    require_admin(me)?;
+                    target_of(conn, me, &account_id)?;
                     db::set_display_name(conn, &account_id, &display_name)
                 })
                 .await?;
@@ -265,21 +314,46 @@ impl Accounts {
                 self.refresh(Change::Account).await;
             }
             AccountRequest::SignOutAccount { account_id } => {
-                let devices = self
+                let (devices, done) = self
                     .act(actor, move |conn, me, now| {
-                        require_admin(me)?;
+                        let target = target_of(conn, me, &account_id)?;
                         if account_id == me.id {
                             return refuse("Remove your own devices one by one instead.");
                         }
-                        db::sign_out(conn, &account_id, now)
+                        let devices = db::sign_out(conn, &account_id, now)?;
+                        let what = format!("{} signed out everywhere", target.display_name);
+                        Ok((devices, (me.display_name.clone(), what)))
                     })
                     .await?;
+                self.log(done).await;
                 // One of the devices may have shown its holder a code.
                 self.guesses().pairings.cancel(&account_id);
                 info!(
                     session_id = actor.session_id,
                     devices, "account signed out everywhere"
                 );
+                self.refresh(Change::Account).await;
+            }
+            AccountRequest::SetSuperUser { account_id, on } => {
+                let done = self
+                    .act(actor, move |conn, me, now| {
+                        require_superuser(me)?;
+                        let target = target_of(conn, me, &account_id)?;
+                        if !on {
+                            keep_a_superuser(conn, &target)?;
+                        }
+                        db::set_superuser(conn, &account_id, on, now)?;
+                        let what = if on { "is" } else { "is not" };
+                        let what = format!("{} {what} a SuperUser now", target.display_name);
+                        Ok((me.display_name.clone(), what))
+                    })
+                    .await?;
+                if on {
+                    // Somebody else may have been shown the code.
+                    self.guesses().pairings.cancel(&account_id);
+                }
+                info!(session_id = actor.session_id, on, "SuperUser changed");
+                self.log(done).await;
                 self.refresh(Change::Account).await;
             }
         }

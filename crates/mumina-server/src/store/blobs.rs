@@ -206,7 +206,7 @@ pub(super) fn commit_new_blob_and_attachment(
     }
 
     let used = total_unique_storage_bytes(&tx)?;
-    if used.saturating_add(expected_byte_len) > inner.max_media_storage_bytes {
+    if used.saturating_add(expected_byte_len) > inner.max_media_storage_bytes() {
         return Err(ServerError::Store(
             "server media storage quota exceeded".into(),
         ));
@@ -328,10 +328,10 @@ impl ServerStore {
         if byte_len == 0 {
             return Err(ServerError::Store("cannot upload empty file".into()));
         }
-        if byte_len > self.inner.max_upload_bytes {
+        if byte_len > self.inner.max_upload_bytes() {
             return Err(ServerError::Store(format!(
                 "file size ({byte_len} bytes) exceeds max_upload_bytes ({})",
-                self.inner.max_upload_bytes
+                self.inner.max_upload_bytes()
             )));
         }
 
@@ -347,7 +347,7 @@ impl ServerStore {
             let used_u64 = total_unique_storage_bytes(&conn)?;
             inner
                 .uploads
-                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes)
+                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes())
                 .map_err(ServerError::Store)
         })
         .await

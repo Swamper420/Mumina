@@ -150,11 +150,12 @@ pub fn invite_row(invite: &InviteInfo, accounts: &[AccountInfo]) -> InviteRow {
     }
 }
 
-/// Banned accounts last, then admins first, then by name.
+/// Banned accounts last, then SuperUsers and admins first, then by name.
 pub fn sort_accounts(accounts: &mut [AccountInfo]) {
     accounts.sort_by_cached_key(|a| {
         (
             a.disabled,
+            !a.superuser,
             a.role != Role::Admin,
             a.display_name.to_lowercase(),
             a.account_id,
@@ -162,7 +163,8 @@ pub fn sort_accounts(accounts: &mut [AccountInfo]) {
     });
 }
 
-pub fn account_row(a: &AccountInfo, own: Option<&AccountId>) -> AccountRow {
+/// `superuser`: the reader is one.
+pub fn account_row(a: &AccountInfo, own: Option<&AccountId>, superuser: bool) -> AccountRow {
     let devices = match a.device_count {
         1 => "1 device".to_string(),
         n => format!("{n} devices"),
@@ -178,6 +180,8 @@ pub fn account_row(a: &AccountInfo, own: Option<&AccountId>) -> AccountRow {
         username: a.username.clone().into(),
         detail: format!("{devices} · {presence}").into(),
         admin: a.role == Role::Admin,
+        superuser: a.superuser,
+        out_of_reach: a.superuser && !superuser,
         bot: a.role == Role::Bot,
         disabled: a.disabled,
         online: a.online,
@@ -201,6 +205,11 @@ pub enum Action {
         account_id: AccountId,
         username: String,
         admin: bool,
+    },
+    SetSuperUser {
+        account_id: AccountId,
+        username: String,
+        on: bool,
     },
     SetDisabled {
         account_id: AccountId,
@@ -265,6 +274,22 @@ impl Action {
                 "Remove Admin",
                 true,
             ),
+            Self::SetSuperUser {
+                username, on: true, ..
+            } => ask(
+                "Make SuperUser",
+                format!(
+                    "@{username} will be able to change every setting of the server, install updates, delete backups and files, and make and remove other SuperUsers, also you."
+                ),
+                "Make SuperUser",
+                true,
+            ),
+            Self::SetSuperUser { username, .. } => ask(
+                "Remove SuperUser",
+                format!("@{username} stays an admin, but cannot run the server anymore."),
+                "Remove",
+                true,
+            ),
             Self::SetDisabled {
                 username,
                 disabled: true,
@@ -312,6 +337,9 @@ impl Action {
                 account_id,
                 role: if admin { Role::Admin } else { Role::Member },
             },
+            Self::SetSuperUser { account_id, on, .. } => {
+                AccountRequest::SetSuperUser { account_id, on }
+            }
             Self::SetDisabled {
                 account_id,
                 disabled,
@@ -340,6 +368,7 @@ mod tests {
             username: name.to_lowercase(),
             display_name: name.into(),
             role,
+            superuser: false,
             created_at_ms: 0,
             disabled: false,
             device_count: 1,
@@ -410,13 +439,23 @@ mod tests {
             invite_title(&recovery, &accounts),
             "Recovery link for @anna"
         );
-        assert!(account_row(&accounts[0], Some(&[1; 32])).is_self);
-        assert_eq!(account_row(&accounts[1], None).detail, "1 device · offline");
+        assert!(account_row(&accounts[0], Some(&[1; 32]), false).is_self);
+        assert_eq!(
+            account_row(&accounts[1], None, false).detail,
+            "1 device · offline"
+        );
         accounts[1].last_seen_ms = 1_800_000_000_000;
         accounts[1].muted = true;
-        let row = account_row(&accounts[1], None);
+        let row = account_row(&accounts[1], None, false);
         assert!(row.detail.contains("last seen 20"), "{}", row.detail);
         assert!(row.muted && !row.is_self);
+
+        accounts[2].superuser = true;
+        accounts[2].role = Role::Admin;
+        assert!(account_row(&accounts[2], None, false).out_of_reach);
+        assert!(!account_row(&accounts[2], None, true).out_of_reach);
+        sort_accounts(&mut accounts);
+        assert_eq!(accounts[0].display_name, "Zed", "SuperUsers come first");
     }
 
     #[test]

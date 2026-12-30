@@ -330,6 +330,7 @@ pub(super) fn remove_row(
 
 pub(super) fn delete_blob_files(inner: &ServerStoreInner, blob_ids: &[String]) {
     for blob_id in blob_ids {
+        inner.caches.forget_blob(blob_id);
         if let Err(err) = fs::remove_file(inner.media_dir.join(format!("{blob_id}.enc"))) {
             tracing::warn!(error = %err, "could not delete a removed file's blob");
         }

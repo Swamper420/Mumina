@@ -37,7 +37,7 @@ allow_member_invites = false
 # Host name or address people reach this server at, for the links the command line prints
 # public_host = "chat.example.org"
 
-# Accept bots (`mumina-bot`, shown with a BOT badge). They join with an invite made with
+# Accept bots (`mumina-bot`, shown with a bot badge). They join with an invite made with
 # `--role bot` and count towards max_users.
 # Watch parties play chat attachments, so raise max_upload_bytes if bots should host full movies.
 allow_bots = true
@@ -47,9 +47,36 @@ allow_bots = true
 # tls_cert_path = "/var/lib/mumina/server.crt.der"
 # tls_key_path = "/var/lib/mumina/server.key.der"
 
+# Everything below is in sections. Keep single settings above them: a setting after a [section]
+# line belongs to that section. A SuperUser can change most of this file in the app too.
+
+# How much RAM the server may use to keep things that people open often. It fills up only as they
+# are used. Raise it if the machine has RAM to spare.
+[memory]
+total_mb = 128
+# Give one cache a fixed size. Those without one share the rest of the total.
+# messages_mb = 64
+# files_mb = 1024
+# thumbnails_mb = 64
+# database_mb = 256
+
+# Automatic backups of the database, the keys and this file, in `backups/` of data_dir. Uploaded
+# files are not in them.
+[backups]
+# Days between backups (0 = none)
+every_days = 1
+# How many automatic backups to keep
+keep = 5
+# Make one before an update is installed
+before_updates = true
+
+# When `mumina-update` (docs/DEPLOYMENT.md) installs new releases of the server and the bots:
+# "when_idle" = once nobody is in voice, "manual" = only when a SuperUser asks for it in the app.
+[updates]
+mode = "when_idle"
+
 # Games offered to desktop clients. Everything is on when this section or a line is missing, and
 # clients are told when a game is switched off. Saved circuits, word lists and chickens are kept.
-# Keep this section last: settings after it would belong to it.
 [games]
 # Master switch for all games
 enabled = true

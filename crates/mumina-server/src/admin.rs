@@ -3,14 +3,15 @@
 //! Only the database is opened, never a whole `ServerStore`: that would also tidy up the uploads
 //! the running server is receiving. The server notices the changes by itself.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mumina_crypto::{cert_fingerprint_sha256, format_cert_fingerprint};
-use mumina_protocol::{AccountInfo, InviteInfo, InviteKind, Role};
+use mumina_protocol::{AccountInfo, BackupInfo, InviteInfo, InviteKind, Role};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::{ServerConfig, ServerError, load_cert_and_key};
+use crate::owner::backup;
 use crate::store::accounts as db;
 use crate::store::{BUSY_TIMEOUT, unix_now_ms};
 
@@ -99,6 +100,15 @@ impl AccountAdmin {
         db::set_role(&self.conn, &account.id, role, unix_now_ms())
     }
 
+    /// Let an account run the server from a client, or not anymore.
+    ///
+    /// # Errors
+    /// No such account, it is a bot or banned, or database failure.
+    pub fn set_superuser(&self, username: &str, on: bool) -> Result<(), ServerError> {
+        let account = self.find(username)?;
+        db::set_superuser(&self.conn, &account.id, on, unix_now_ms())
+    }
+
     /// Ban an account, or let it back in.
     ///
     /// # Errors
@@ -121,6 +131,31 @@ impl AccountAdmin {
         db::account_by_username(&self.conn, username)?
             .ok_or_else(|| ServerError::Store(format!("nobody has the username \"{username}\"")))
     }
+}
+
+/// Back up the database, the keys and the configuration of a server that may be running.
+///
+/// # Errors
+/// There is no database, the disk is full, or it cannot be written to.
+pub fn create_backup(config: &ServerConfig, path: &Path) -> Result<BackupInfo, ServerError> {
+    backup::create(&config.data_dir, Some(path), false)
+}
+
+/// Newest first.
+///
+/// # Errors
+/// The backups cannot be read.
+pub fn backups(config: &ServerConfig) -> Result<Vec<BackupInfo>, ServerError> {
+    backup::list(&config.data_dir)
+}
+
+/// Put the database of a backup back while the server is stopped. Returns where the database it
+/// replaced is now.
+///
+/// # Errors
+/// The server is running, there is no such backup, or it belongs to other keys.
+pub fn restore_backup(config: &ServerConfig, name: &str) -> Result<PathBuf, ServerError> {
+    backup::restore(config, name)
 }
 
 /// The link that opens a client with `token` filled in, for a server reached at `host`.

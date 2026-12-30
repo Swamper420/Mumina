@@ -12,14 +12,15 @@ fn settings_path(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn sound_pack_defaults_to_dial_up_and_persists_independently_of_mute() {
-    let mut settings: ClientSettings = toml::from_str("sound_cues = false").unwrap();
-    assert!(!settings.classic_sounds);
-    settings.classic_sounds = true;
+fn retired_sound_setting_does_not_reset_preferences() {
+    let settings: ClientSettings =
+        toml::from_str("sound_cues = false\nclassic_sounds = true\nsound_pack = 'custom'").unwrap();
     let saved = toml::to_string(&settings).unwrap();
-    let restored: ClientSettings = toml::from_str(&saved).unwrap();
-    assert!(restored.classic_sounds);
-    assert!(!restored.sound_cues);
+    assert!(!saved.contains("classic_sounds"));
+    assert_eq!(settings.sound_pack.as_deref(), Some("custom"));
+    assert!(!settings.sound_cues);
+    assert!(!settings.minimize_to_tray && !settings.close_to_tray);
+    assert!(settings.mute_hotkey.is_empty());
 }
 
 #[test]

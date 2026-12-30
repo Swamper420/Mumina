@@ -173,16 +173,21 @@ pub fn install(app: &Rc<SettingsPresenter>) {
     ss.on_copy_text(move |text| crate::clipboard::copy_text(&a, text));
 }
 
-/// Set the draft push-to-talk key (from the key capture or a mouse side button).
+/// Set the selected draft key (from the key capture or a mouse side button).
 pub fn set_hotkey(app: &SettingsPresenter, raw: &str) {
     let ss = app.ui.global::<SettingsState>();
     if let Some(key) = normalize_keybind(raw) {
         let mut d = ss.get_draft();
-        d.ptt_hotkey = key.into();
+        match ss.get_capture_action() {
+            1 => d.mute_hotkey = key.into(),
+            2 => d.deafen_hotkey = key.into(),
+            3 => d.mute_bots_hotkey = key.into(),
+            _ => d.ptt_hotkey = key.into(),
+        }
         ss.set_draft(d);
         ss.set_capturing_hotkey(false);
     } else {
-        ss.set_error(format!("'{raw}' cannot be used as a push-to-talk key.").into());
+        ss.set_error(format!("'{raw}' cannot be used as a shortcut.").into());
     }
 }
 
@@ -430,6 +435,7 @@ pub fn on_snapshot(app: &Rc<SettingsPresenter>, snap: &ClientSnapshot) {
         .into(),
     );
     // Android has no global hotkeys: the on-screen Hold to talk button replaces them.
+    ss.set_shortcut_status(snap.shortcut_status.join(" · ").into());
     ss.set_hotkey_status(
         match &snap.hotkey_status {
             _ if cfg!(target_os = "android") => String::new(),

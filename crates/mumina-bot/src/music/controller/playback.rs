@@ -110,7 +110,7 @@ impl MusicBotEngine {
         let resolved = self
             .core
             .resolver
-            .resolve_playlist(&clean, offset, self.core.config.max_playlist_items)
+            .resolve_playlist(&clean, offset, self.core.config().max_playlist_items)
             .await
             .map_err(|err| format!("Could not load playlist: {err}"))?;
 
@@ -219,8 +219,8 @@ impl MusicBotEngine {
 
             // Fast path: already saved locally!
             if let Some(local_path) = entry.local_path.clone().filter(|p| p.is_file()) {
-                let need_gain = self.core.config.normalize_loudness && entry.gain_db.is_none();
-                let need_thumb = self.core.config.thumbnails && entry.thumb_path.is_none();
+                let need_gain = self.core.config().normalize_loudness && entry.gain_db.is_none();
+                let need_thumb = self.core.config().thumbnails && entry.thumb_path.is_none();
                 if need_gain || need_thumb {
                     let engine = self.clone();
                     tokio::spawn(async move {
@@ -339,7 +339,7 @@ impl MusicBotEngine {
             warn!(error = %err, "could not record the play history");
         }
 
-        let gain_db = if self.core.config.normalize_loudness {
+        let gain_db = if self.core.config().normalize_loudness {
             entry.gain_db.unwrap_or(0.0)
         } else {
             0.0
@@ -348,7 +348,7 @@ impl MusicBotEngine {
             .start_track_with_gain(play_gen, local_path, gain_db);
 
         self.poke_panel();
-        if announce && self.core.config.announce_tracks {
+        if announce && self.core.config().announce_tracks {
             let total = self.core.state.lock().await.playlist.len();
             let dur = entry.display_duration();
             let tag = if from_cache { " [saved]" } else { "" };
@@ -431,7 +431,7 @@ impl MusicBotEngine {
 
     /// Silently pre-download the next track in the playlist so transitions have zero buffering gap.
     pub(super) async fn maybe_prefetch_next(&self) {
-        if !self.core.config.prefetch_next {
+        if !self.core.config().prefetch_next {
             return;
         }
         let next = {

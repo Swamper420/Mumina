@@ -143,6 +143,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Mumina"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"
   RMDir /r "$INSTDIR\ffmpeg"

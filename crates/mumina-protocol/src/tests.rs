@@ -358,6 +358,7 @@ fn bot_and_watch_party_control_messages_round_trip() {
         is_admin: false,
         screen_sharing: false,
         is_bot: true,
+        is_superuser: false,
     };
     let msgs = [
         ControlMessage::ClientAuth {
@@ -465,6 +466,7 @@ fn screen_share_control_messages_round_trip() {
             codec_profile: Some("avc1.640028".to_string()),
         },
         ControlMessage::CapabilitiesUpdated(ServerCapabilities {
+            max_upload_bytes: Some(5 << 30),
             racing: true,
             draw: false,
             chickens: true,
@@ -472,6 +474,11 @@ fn screen_share_control_messages_round_trip() {
             web_url: Some("https://chat.example.org:7443".to_string()),
             open_channels: false,
             max_screen_share_bitrate_kbps: Some(20_000),
+            server_admin: true,
+            notice: Some(crate::ServerNotice {
+                text: "The server is about to restart.".to_string(),
+                restart_in_secs: Some(60),
+            }),
         }),
         ControlMessage::StopScreenShare,
         ControlMessage::StopPeerScreenShare { session_id: 7 },

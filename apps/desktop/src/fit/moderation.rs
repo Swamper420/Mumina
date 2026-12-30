@@ -13,6 +13,12 @@ fn peer_menu(ui: &AppWindow, y: f32) {
     menu.set_channel_id(2);
     menu.set_volume(100.);
     menu.set_sharing(true);
+    menu.set_role_badges(model([BadgeKind::Superuser, BadgeKind::Silenced]));
+    menu.set_state_badges(model([
+        BadgeKind::Muted,
+        BadgeKind::MicOff,
+        BadgeKind::Deafened,
+    ]));
     menu.set_move_targets(model((1..30).map(|i| MoveTarget {
         channel_id: i,
         name: format!("#a-channel-with-a-rather-long-name-{i}").into(),

@@ -109,7 +109,7 @@ impl Cues {
     /// The audio of `cue`. The first use decodes it: not for the UI thread.
     #[must_use]
     pub fn sound(&self, cue: SoundCue) -> CueSound {
-        self.0.bank().sound(cue, false)
+        self.0.bank().sound(cue)
     }
 }
 

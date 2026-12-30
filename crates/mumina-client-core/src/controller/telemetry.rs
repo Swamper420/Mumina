@@ -23,6 +23,7 @@ pub(super) fn spawn_telemetry_ticker(
         let mut interval = tokio::time::interval(Duration::from_millis(15));
         let mut tick_count: u32 = 0;
         let mut last_hotkey = state.read().await.voice.hotkey.status();
+        let mut last_shortcuts = state.read().await.voice.shortcuts.status();
         let mut warned_size = false;
         let mut warned_transport = false;
         let mut prev_bw_at = Instant::now();
@@ -64,6 +65,7 @@ pub(super) fn spawn_telemetry_ticker(
                             .into(),
                 });
             }
+            let actions;
             let (
                 local_speaking,
                 input_level_db,
@@ -87,6 +89,10 @@ pub(super) fn spawn_telemetry_ticker(
                 {
                     break;
                 }
+                actions = guard.voice.shortcuts.poll(
+                    guard.voice.shortcuts_blocked.load(Ordering::Acquire),
+                    guard.voice.shortcuts_typing.load(Ordering::Acquire),
+                );
                 let pressed = guard.voice.hotkey.is_pressed()
                     || guard.voice.manual_ptt.load(Ordering::Acquire);
                 let effective_rtt = guard.rtt_ms.or(Some(net_stats.quic_rtt_ms));
@@ -148,7 +154,11 @@ pub(super) fn spawn_telemetry_ticker(
                 }
             };
 
+            changed |= actions != super::shortcuts::Actions::default();
             if tick_count.is_multiple_of(60) {
+                let shortcuts = state.read().await.voice.shortcuts.status();
+                changed |= shortcuts != last_shortcuts;
+                last_shortcuts = shortcuts;
                 let status = state.read().await.voice.hotkey.status();
                 changed |= status != last_hotkey;
                 last_hotkey = status;
@@ -192,6 +202,7 @@ pub(super) fn spawn_telemetry_ticker(
                 {
                     break;
                 }
+                guard.apply_shortcut(actions);
                 if !guard.voice.self_muted
                     && guard.voice.audio.as_ref().is_some_and(|a| a.listen_only())
                 {

@@ -34,6 +34,9 @@ pub struct AccountSnapshot {
     pub username: String,
     pub display_name: String,
     pub role: Role,
+    /// Runs the server. The role is `Admin` then.
+    #[serde(default)]
+    pub superuser: bool,
     pub device_pubkey: PublicKeyBytes,
 }
 
@@ -49,6 +52,7 @@ impl AccountSnapshot {
         } else {
             Role::Member
         };
+        self.superuser = own.is_superuser;
     }
 }
 

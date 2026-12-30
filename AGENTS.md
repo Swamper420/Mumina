@@ -11,7 +11,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
 1. **Ship vertical slices, not horizontal frameworks.** Never leave half-built layers; every change should build, pass tests, and work end-to-end.
 2. **Optimize for small groups.** Reject enterprise bloat. Do NOT introduce:
    - Microservices, Docker-only dependencies, Redis, Postgres, or external DB servers (SQLite only).
-   - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`.
+   - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`. An admin can also be a SuperUser, who runs the server from the app (`docs/adr/0025-superuser.md`).
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
    - WebView/web UI stacks for desktop/Android (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop & Android UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`). A self-hosted zero-Node browser/iOS PWA served by `mumina-server --features web` is permitted per `docs/adr/0017-web-ios-pwa-client.md`.
@@ -120,7 +120,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
   - Chunked media blobs: bind `media_id`, `chunk_index`, and `is_final` flag.
 - Auth challenge signatures MUST bind both the server nonce AND the server TLS certificate SHA-256 fingerprint (prevents MITM relay).
 - Server MUST overwrite/validate `SenderId` on forwarded voice datagrams using the authenticated QUIC session—never trust client-claimed sender IDs.
-- Permissions follow the server's `AccountId` and role. Never trust an account, role or bot flag a client claims. Store invite tokens and pairing codes only as SHA-256 digests.
+- Permissions follow the server's `AccountId`, role and SuperUser flag. Never trust an account, role or flag a client claims. SuperUser requests never take a path, an address or a command. Store invite tokens and pairing codes only as SHA-256 digests.
 - Never log invite tokens, pairing codes, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
 - Enforce server-side upload size limits (`max_upload_bytes`), storage quotas, and safe filename sanitization.
 
@@ -197,7 +197,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v10.2.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.2.0.md](./docs/release-notes/v10.2.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), and [ADR 0023](./docs/adr/0023-folders-in-shared-files.md).
+- **Current release:** `v10.3.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.3.0.md](./docs/release-notes/v10.3.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), and [ADR 0025](./docs/adr/0025-superuser.md).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

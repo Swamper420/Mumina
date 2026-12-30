@@ -147,7 +147,7 @@ impl ClientSession {
         crate::media_transfer::download_bytes_chunked(
             &self.conn,
             media_id,
-            self.max_upload_bytes.max(64 * 1024 * 1024),
+            self.max_upload_bytes().max(64 * 1024 * 1024),
         )
         .await
     }

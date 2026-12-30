@@ -31,7 +31,7 @@ impl HotkeyBackend for Portal {
         self.pressed.load(Ordering::Acquire)
     }
     fn set_keybind(&mut self, key: &str) -> Result<(), String> {
-        *self = launch(key, Arc::new(AtomicBool::new(false)))?;
+        *self = launch(key, Arc::new(AtomicBool::new(false)), false)?;
         Ok(())
     }
 }
@@ -41,7 +41,15 @@ fn fallback(reason: String) -> HotkeyBackendStatus {
 }
 
 pub(super) fn start(key: &str, pressed: Arc<AtomicBool>) -> Box<dyn HotkeyBackend> {
-    match launch(key, pressed.clone()) {
+    start_binding(key, pressed, false)
+}
+
+pub(super) fn start_action(key: &str, pressed: Arc<AtomicBool>) -> Box<dyn HotkeyBackend> {
+    start_binding(key, pressed, true)
+}
+
+fn start_binding(key: &str, pressed: Arc<AtomicBool>, action: bool) -> Box<dyn HotkeyBackend> {
+    match launch(key, pressed.clone(), action) {
         Ok(p) => Box::new(p),
         Err(e) => Box::new(ManualHotkeyBackend::new(key, pressed, fallback(e))),
     }
@@ -81,7 +89,7 @@ fn keys_are_named_the_way_xkb_does() {
     }
 }
 
-fn launch(key: &str, pressed: Arc<AtomicBool>) -> Result<Portal, String> {
+fn launch(key: &str, pressed: Arc<AtomicBool>, action: bool) -> Result<Portal, String> {
     let key = normalize_keybind(key).ok_or("Unsupported PTT shortcut")?;
     let (tx, status) = watch::channel(fallback("Waiting for desktop shortcut permission".into()));
     let (lifetime, stop) = oneshot::channel();
@@ -91,7 +99,7 @@ fn launch(key: &str, pressed: Arc<AtomicBool>) -> Result<Portal, String> {
         .spawn(move || {
             let result = match &*RUNTIME {
                 Ok(rt) => rt
-                    .block_on(listen(&key, &flag, &tx, stop))
+                    .block_on(listen(&key, action, &flag, &tx, stop))
                     .map_err(|e| e.to_string()),
                 Err(e) => Err(e.clone()),
             };
@@ -111,6 +119,7 @@ fn launch(key: &str, pressed: Arc<AtomicBool>) -> Result<Portal, String> {
 
 async fn listen(
     key: &str,
+    action: bool,
     flag: &AtomicBool,
     tx: &watch::Sender<HotkeyBackendStatus>,
     mut stop: oneshot::Receiver<()>,
@@ -124,9 +133,14 @@ async fn listen(
         let mut down = portal.receive_activated().await?;
         let mut up = portal.receive_deactivated().await?;
         let mut changes = portal.receive_shortcuts_changed().await?;
-        let id = "mumina-ptt";
-        let shortcut = NewShortcut::new(id, "Hold to talk in Mumina")
-            .preferred_trigger(trigger(key).as_deref());
+        let action_id = format!("mumina-voice-{key}");
+        let description = format!("Toggle Mumina voice actions bound to {key}");
+        let (id, label) = if action {
+            (action_id.as_str(), description.as_str())
+        } else {
+            ("mumina-ptt", "Hold to talk in Mumina")
+        };
+        let shortcut = NewShortcut::new(id, label).preferred_trigger(trigger(key).as_deref());
         let bound = portal
             .bind_shortcuts(&session, &[shortcut], None)
             .await?

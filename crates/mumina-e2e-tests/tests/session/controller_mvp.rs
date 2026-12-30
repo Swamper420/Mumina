@@ -249,6 +249,35 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
         alice.set_manual_ptt(false).await;
     }
 
+    // A focused fallback key can toggle several actions together. Bot audio is
+    // local and changing it must never change our microphone or deafen state.
+    bob.edit_settings(|s| {
+        s.linux_hotkey_mode = mumina_client_core::LinuxHotkeyMode::X11;
+        s.mute_hotkey = "F8".into();
+        s.deafen_hotkey = "F8".into();
+        s.mute_bots_hotkey = "F9".into();
+    })
+    .await
+    .unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        bob.set_mute(false).await.unwrap();
+        bob.shortcut_context(true, false);
+        bob.press_voice_shortcut("F8").await;
+        assert!(!bob.snapshot().await.self_deafened);
+        bob.shortcut_context(false, false);
+        bob.press_voice_shortcut("F8").await;
+        let snap = bob.snapshot().await;
+        assert!(snap.self_muted && snap.self_deafened && !snap.bots_muted);
+        bob.press_voice_shortcut("F9").await;
+        let snap = bob.snapshot().await;
+        assert!(snap.self_muted && snap.self_deafened && snap.bots_muted);
+        bob.press_voice_shortcut("F8").await;
+        let snap = bob.snapshot().await;
+        assert!(!snap.self_deafened && snap.bots_muted);
+        assert!(!bob.toggle_mute_bots().await.unwrap().bots_muted);
+    }
+
     // Test mute/deafen state propagation + per-peer local volume override + manual PTT.
     let muted_snap = bob.set_mute(true).await.expect("bob mute");
     assert!(muted_snap.self_muted);

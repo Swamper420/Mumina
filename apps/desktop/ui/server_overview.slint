@@ -1,0 +1,149 @@
+// Settings → Server: how it is doing, restarting it, and who changed what.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, FieldRow, GroupBox, Icon, Muted, Separator } from "widgets.slint";
+import { ProblemRow, ServerState } from "server_state.slint";
+import { Fact, Note, Tile } from "server_widgets.slint";
+
+component ProblemView inherits HorizontalLayout {
+    in property <ProblemRow> data;
+    spacing: 8px;
+    Icon {
+        source: @image-url("icons/warn.svg");
+        tone: root.data.severe ? Theme.text-danger : Theme.text-warn;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        Text {
+            text: root.data.text;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+        }
+        if root.data.detail != "": Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+        }
+    }
+}
+
+component RestartBox inherits GroupBox {
+    title: "Restart";
+    Timer {
+        interval: 1s;
+        running: ServerState.restart-in > 0;
+        triggered => { ServerState.restart-in -= 1; }
+    }
+    if ServerState.restart-needed && ServerState.restart-in < 0: Note {
+        icon: @image-url("icons/warn.svg");
+        tone: Theme.text-warn;
+        text: "Some saved settings only count after a restart.";
+    }
+    if ServerState.restart-in >= 0: Note {
+        icon: @image-url("icons/warn.svg");
+        tone: Theme.text-warn;
+        text: "The server restarts in " + ServerState.restart-in + " seconds. Everyone was told.";
+    }
+    if ServerState.restart-in < 0: FieldRow {
+        label: "Warn people";
+        tip: "Everyone sees a countdown, and connects again by themselves afterwards";
+        AeroComboBox {
+            horizontal-stretch: 1;
+            model: ServerState.restart-delays;
+            current-index <=> ServerState.restart-delay;
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        if ServerState.restart-in < 0: AeroButton {
+            icon: @image-url("icons/refresh.svg");
+            text: "Restart Server";
+            enabled: ServerState.connected && !ServerState.busy;
+            clicked => { ServerState.restart(); }
+        }
+        if ServerState.restart-in >= 0: AeroButton {
+            text: "Cancel Restart";
+            enabled: ServerState.connected && !ServerState.busy;
+            clicked => { ServerState.cancel-restart(); }
+        }
+    }
+}
+
+export component OverviewPage inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 8px;
+    Timer {
+        interval: 5s;
+        running: ServerState.connected;
+        triggered => { ServerState.refresh(); }
+    }
+    if !ServerState.overview-ready: Muted { text: "Asking the server…"; }
+    if ServerState.overview-ready: GroupBox {
+        title: ServerState.problems.length == 0 ? "No Problems" : "Problems (" + ServerState.problems.length + ")";
+        if ServerState.problems.length == 0: Note {
+            icon: @image-url("icons/check.svg");
+            tone: Theme.text-success;
+            text: "Everything works as it should.";
+        }
+        for problem[i] in ServerState.problems: VerticalLayout {
+            spacing: 6px;
+            if i > 0: Separator { }
+            ProblemView { data: problem; }
+        }
+    }
+    if ServerState.overview-ready && !root.narrow: HorizontalLayout {
+        spacing: 8px;
+        for fact in ServerState.facts: Tile { data: fact; }
+    }
+    // Two in a row on a phone.
+    if ServerState.overview-ready && root.narrow: VerticalLayout {
+        spacing: 8px;
+        for row in ceil(ServerState.facts.length / 2): HorizontalLayout {
+            spacing: 8px;
+            Tile { data: ServerState.facts[row * 2]; }
+            if row * 2 + 1 < ServerState.facts.length: Tile { data: ServerState.facts[row * 2 + 1]; }
+        }
+    }
+    if ServerState.overview-ready: GroupBox {
+        title: "This Computer";
+        for meter in ServerState.meters: Fact { data: meter; }
+    }
+    RestartBox { }
+}
+
+export component ChangesPage inherits VerticalLayout {
+    spacing: 8px;
+    GroupBox {
+        title: "Who Changed What";
+        if ServerState.changes.length == 0: Muted {
+            text: ServerState.changes-ready ? "Nothing was changed from the app yet." : "Asking the server…";
+        }
+        for change[i] in ServerState.changes: VerticalLayout {
+            spacing: 6px;
+            if i > 0: Separator { }
+            VerticalLayout {
+                Text {
+                    text: change.what;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: change.detail;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    overflow: elide;
+                }
+            }
+        }
+        if ServerState.more-changes: HorizontalLayout {
+            alignment: start;
+            AeroButton {
+                text: "Show Older";
+                enabled: ServerState.connected && !ServerState.busy;
+                clicked => { ServerState.load-more-changes(); }
+            }
+        }
+    }
+}

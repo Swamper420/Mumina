@@ -134,8 +134,10 @@ impl ClientSession {
     }
 
     #[must_use]
-    pub const fn max_upload_bytes(&self) -> u64 {
-        self.max_upload_bytes
+    pub fn max_upload_bytes(&self) -> u64 {
+        self.capabilities()
+            .max_upload_bytes
+            .unwrap_or(self.max_upload_bytes)
     }
 
     /// Open a bidirectional stream of `kind`, for an optional feature with a stream of its own.
