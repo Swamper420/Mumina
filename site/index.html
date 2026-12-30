@@ -1,486 +1,181 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mumina — Private Voice, Screen Sharing &amp; Chat</title>
-  <meta name="description" content="Voice, screen sharing and persistent chat for a small group, on your own server. Native clients for Linux, Windows and Android." />
-  <meta property="og:title" content="Mumina — Private Voice, Screen Sharing & Chat" />
-  <meta property="og:description" content="Self-hosted Opus-over-QUIC voice, hardware H.264 screen sharing, files, music bot, watch parties and games for small trusted groups." />
-  <meta property="og:image" content="assets/desktop.png" />
-  <meta name="theme-color" content="#0d1824" />
-  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mumina — Private voice chat and screen sharing</title>
+  <meta name="description" content="Talk, share your screen and play games with friends on your own private server. Free for Windows, Linux and Android.">
+  <meta property="og:title" content="Mumina — Private voice chat and screen sharing">
+  <meta property="og:description" content="A place for your friends to talk, share clips and play together. You decide who gets an invite.">
+  <meta property="og:image" content="https://swamper420.github.io/Mumina/assets/desktop.png">
+  <meta name="theme-color" content="#111111">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
 </head>
-<body>
-  <a class="skip-link" href="#main">Skip to content</a>
-
-  <!-- Top Aero Titlebar / Nav -->
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <a class="brand" href="#top">
-        <img src="assets/logo.svg" alt="Mumina logo" width="26" height="26" />
-        <span class="brand-name">Mumina</span>
-        <span class="brand-version">v10.0.0</span>
-      </a>
-
-      <nav class="nav" aria-label="Primary">
-        <a href="#showcase">Showcase</a>
-        <a href="#tour">Files &amp; Music</a>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="assets/logo.svg" width="32" height="32" alt="">Mumina</a>
+      <nav aria-label="Main">
         <a href="#features">Features</a>
-        <a href="#games">Games</a>
-        <a href="#security">Security</a>
-        <a href="#hosting">Self-Host</a>
-        <a href="#download" class="nav-cta">
-          <span class="led led-online" aria-hidden="true"></span>
-          Download
-        </a>
+        <a href="#tour">Files &amp; music</a>
+        <a href="#games">Arcade</a>
+        <a href="#hosting">Hosting</a>
       </nav>
+      <a class="button" href="#download"><img src="assets/icons/download.svg" alt="">Download</a>
     </div>
   </header>
 
   <main id="main">
-    <!-- Hero -->
-    <section id="top" class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <div class="eyebrow">
-            <span class="led led-online" aria-hidden="true"></span>
-            Self-hosted &middot; QUIC + Opus &middot; SQLite only
+    <section class="hero" id="showcase" aria-labelledby="headline">
+      <div class="wrap introduction">
+        <div class="pitch">
+          <h1 id="headline">Your friends.<br><span>Your server.</span></h1>
+          <p>Hop into voice chat, share your screen with sound and play a few rounds together. Mumina gives your group a private place to meet, free of ads and subscriptions.</p>
+          <div class="actions">
+            <a class="button primary" href="#download"><img src="assets/icons/download.svg" alt="">Get Mumina</a>
+            <a class="button" href="#hosting">Host a server</a>
           </div>
-          <h1>Voice, screen sharing and chat on <em>your own server.</em></h1>
-          <p class="hero-lead">
-            Built for small trusted groups who want crisp voice, hardware H.264 screen sharing,
-            persistent chat, shared folders, watch parties, and a music bot — without passwords,
-            subscriptions, or cloud lock-in.
-          </p>
+          <p class="platforms">Available for Windows, Linux and Android</p>
+        </div>
 
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/Swamper420/Mumina/releases/latest">
-              Download v10.0.0
+        <div class="preview">
+          <div class="stage">
+            <a class="shot" id="chat" href="assets/desktop.png" data-title="Voice and chat">
+              <img src="assets/desktop.png" width="1680" height="1320" fetchpriority="high" alt="Mumina on desktop with friends in voice chat, a cabin photo, custom reactions and a video ready to watch together">
             </a>
-            <a class="btn" href="#hosting">Host a server</a>
-            <a class="btn btn-ghost" href="https://github.com/Swamper420/Mumina">
-              View on GitHub &rarr;
+            <a class="shot" id="sharing" href="assets/sharing.png" data-title="Screen sharing" hidden>
+              <img src="assets/sharing.png" width="2120" height="1160" loading="lazy" alt="Bob sharing a lap of the Nordschleife with the voice channel">
+            </a>
+            <a class="shot" id="android" href="assets/mobile.png" data-title="Android" hidden>
+              <img src="assets/mobile.png" width="800" height="1560" loading="lazy" alt="Mumina on Android with a photo, reactions, a video and voice controls">
             </a>
           </div>
-
-          <ul class="hero-meta" aria-label="Highlights">
-            <li><strong>1</strong> UDP port (<code>7474/udp</code>)</li>
-            <li><strong>3</strong> native clients (Linux, Windows, Android)</li>
-            <li><strong>0</strong> passwords or external DBs</li>
-          </ul>
-        </div>
-
-        <!-- Layered Desktop + Android Hero Render -->
-        <div class="hero-stage" aria-label="Mumina desktop and Android previews">
-          <button
-            type="button"
-            class="render-desktop"
-            data-lightbox="0"
-            aria-label="Open full-size desktop screenshot"
-          >
-            <img src="assets/desktop.png" alt="Mumina desktop client showing channels, active voice room, music bar, and persistent chat" />
-            <span class="render-badge">Desktop &middot; Dark Aero</span>
-          </button>
-
-          <button
-            type="button"
-            class="render-mobile"
-            data-lightbox="3"
-            aria-label="Open full-size Android screenshot"
-          >
-            <div class="phone-frame">
-              <div class="phone-notch" aria-hidden="true"></div>
-              <img src="assets/mobile.png" alt="Mumina Android client showing channels and voice controls" />
-            </div>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Interactive App Showcase -->
-    <section id="showcase" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2>Inside Mumina</h2>
-          <p>Native Slint UI with authentic Windows 7 Dark Aero styling — click any screen to inspect it full size.</p>
-        </div>
-
-        <div class="aero-window">
-          <div class="aero-titlebar">
-            <div class="aero-title-left">
-              <img src="assets/logo.svg" alt="" width="16" height="16" />
-              <span id="showcase-title">Mumina — Voice &amp; Chat</span>
-            </div>
-            <div class="tablist" role="tablist" aria-label="App screenshots">
-              <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="0">Voice &amp; Chat</button>
-              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="1">Shared Files</button>
-              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="2">Music Jukebox</button>
-              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="3">Android</button>
-            </div>
-          </div>
-
-          <div class="showcase-body">
-            <div class="showcase-stage">
-              <button type="button" class="showcase-img-btn" id="showcase-zoom" aria-label="Zoom current screenshot">
-                <img id="showcase-img" src="assets/desktop.png" alt="Mumina desktop client" />
-                <span class="zoom-hint">Click to zoom</span>
-              </button>
-            </div>
-
-            <div class="showcase-info">
-              <div class="info-pill" id="showcase-tag">Desktop Client</div>
-              <h3 id="showcase-heading">Low-latency voice &amp; persistent chat</h3>
-              <p id="showcase-desc">
-                One compact window puts channels, voice meters, active screen shares, music playback, and full chat history right where you expect them.
-              </p>
-              <ul class="check-list" id="showcase-bullets">
-                <li>Opus over QUIC unreliable datagrams</li>
-                <li>On-device DPDFNet noise cancellation &amp; echo cancel</li>
-                <li>Replies, pins, mentions, reactions &amp; custom emoji</li>
-                <li>Watch videos together or download attachments</li>
-              </ul>
-              <div class="showcase-nav">
-                <button type="button" class="btn btn-sm" id="showcase-prev">&larr; Previous</button>
-                <button type="button" class="btn btn-sm" id="showcase-next">Next &rarr;</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="aero-statusbar">
-            <span><span class="led led-online" aria-hidden="true"></span> Ready &middot; Protocol v10</span>
-            <span id="showcase-counter">Screen 1 of 4</span>
+          <div class="switcher" hidden role="group" aria-label="App previews">
+            <button aria-controls="chat" aria-pressed="true"><img src="assets/icons/chat.svg" alt="">Chat</button>
+            <button aria-controls="sharing" aria-pressed="false"><img src="assets/icons/screen.svg" alt="">Screen sharing</button>
+            <button aria-controls="android" aria-pressed="false">Android</button>
+            <button id="enlarge" aria-label="Enlarge preview" title="Enlarge preview"><img src="assets/icons/fullscreen.svg" alt=""></button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Visual Tour: Files & Music Player -->
-    <section id="tour" class="section section-alt">
-      <div class="container">
-        <div class="section-head">
-          <h2>More than voice &amp; chat</h2>
-          <p>Every tool your group actually uses lives in its own native Dark Aero window — fast, clean, and right next to voice.</p>
-        </div>
-
-        <div class="spotlight">
-          <button type="button" class="spotlight-frame" data-lightbox="1" aria-label="Open full-size Shared Files screenshot">
-            <img src="assets/files.png" alt="Mumina Shared Files showing nested folders, trip photos, video clip thumbnail, and file details panel" />
-            <span class="render-badge">Files &middot; Click to zoom</span>
-          </button>
-          <div class="spotlight-copy">
-            <span class="info-pill">Shared Files</span>
-            <h3>Your group&rsquo;s folder tree, built right in</h3>
-            <p>
-              Stop digging through old chat messages to find last summer&rsquo;s photos or a PDF.
-              Everything uploaded in chat appears under <strong>Files</strong>, ready to sort into nested shared folders with crisp previews.
-            </p>
-            <ul class="check-list">
-              <li>Instant thumbnails for photos and video clips</li>
-              <li>Right-hand inspector with size, resolution, uploader &amp; date</li>
-              <li>One-click <em>Post in channel</em>, move, download, or delete</li>
-              <li>Resumable chunked transfers with AEAD encryption on disk</li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="spotlight spotlight-reverse">
-          <button type="button" class="spotlight-frame" data-lightbox="2" aria-label="Open full-size Music Jukebox screenshot">
-            <img src="assets/music.png" alt="Mumina Music Jukebox showing playlists with collage cover art, sidebar library, and bottom playback controls" />
-            <span class="render-badge">Music Jukebox &middot; Click to zoom</span>
-          </button>
-          <div class="spotlight-copy">
-            <span class="info-pill">Music Jukebox</span>
-            <h3>Shared playlists with real cover art</h3>
-            <p>
-              Browse your group&rsquo;s music library, paste a link to queue a song, or save the queue as a playlist.
-              Every client controls the same live playback bar while listening together in voice.
-            </p>
-            <ul class="check-list">
-              <li>Dedicated views for Queue, Playlists, Artists &amp; Albums, Songs &amp; History</li>
-              <li>Auto-built 2&times;2 collage covers for playlists and live mini-player in the sidebar</li>
-              <li>Synced seek, shuffle, repeat, and per-person bot volume slider</li>
-              <li>Powered by the bundled <code>mumina-music-bot</code> binary</li>
-            </ul>
-          </div>
-        </div>
+    <section class="band" id="features" aria-label="Features">
+      <div class="wrap columns">
+        <article>
+          <h2><img src="assets/icons/headphones.svg" alt="">Clear voice chat</h2>
+          <p>Cut out keyboard noise and echo. Turn up a quiet friend or lower the music without changing what anyone else hears.</p>
+        </article>
+        <article>
+          <h2><img src="assets/icons/screen.svg" alt="">Smooth screen sharing</h2>
+          <p>Stream a game with sound or help a friend fix their PC. Mumina adjusts the picture as your connection changes.</p>
+        </article>
+        <article>
+          <h2><img src="assets/icons/lock.svg" alt="">Your rules, your data</h2>
+          <p>Choose who gets an invite, set up rooms for your group and keep your messages and files on a computer you control.</p>
+        </article>
       </div>
     </section>
 
-    <!-- Features Grid -->
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2>Everything a small group needs</h2>
-          <p>Focused, fast, and free of enterprise bloat.</p>
-        </div>
-
-        <div class="card-grid">
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">🎙</div>
-            <h3>Crisp, Audio-Blind Voice</h3>
-            <p>
-              Opus over single-port QUIC datagrams. DPDFNet noise cancellation (10 ms hop, &lt; 4 ms CPU budget)
-              and echo cancellation run locally on your device — the server only forwards packets.
-            </p>
-          </article>
-
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">🖥</div>
-            <h3>Screen &amp; Camera Sharing</h3>
-            <p>
-              Hardware H.264 encode and decode where available across Linux, Windows, and Android.
-              Linux uses PipeWire to share system or single-app audio; Android 10+ captures app audio too.
-            </p>
-          </article>
-
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">💬</div>
-            <h3>Chat That Stays</h3>
-            <p>
-              Replies, pins, mentions, reactions, custom emoji, and fast search.
-              Message history is persisted in SQLite and encrypted on the server disk.
-            </p>
-          </article>
-
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">📁</div>
-            <h3>Files &amp; Shared Folders</h3>
-            <p>
-              Send any file in chat or organize uploads inside shared folder trees with image/video previews,
-              server-side quotas, safe filenames, and resumable transfers.
-            </p>
-          </article>
-
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">🎬</div>
-            <h3>Watch Parties &amp; Music Bot</h3>
-            <p>
-              Play videos in sync for the whole channel with GPU playback on supported desktops.
-              Queue playlists with cover art via the bundled music bot.
-            </p>
-          </article>
-
-          <article class="glass-card">
-            <div class="card-icon" aria-hidden="true">🤖</div>
-            <h3>Bots in Any Language</h3>
-            <p>
-              Build bots with the Rust SDK (<code>mumina-bot</code>) or spawn any language using
-              JSON lines over stdio with <code>mumina-bot-bridge</code> — hear, speak, chat, and host parties.
-            </p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Games Spotlight -->
-    <section id="games" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2>Built-in Arcade <span class="badge-optional">Desktop &middot; optional</span></h2>
-          <p>Three lightweight multiplayer games open right from the sidebar — each in its own window.</p>
-        </div>
-
-        <div class="games-grid">
-          <article class="glass-card game-card">
-            <div class="game-head">
-              <h3>Racing</h3>
-              <span class="tag-pill">18 circuits</span>
-            </div>
-            <p>
-              Top-down drift racing with 14 real survey-data tracks including Spa-Francorchamps,
-              Nürburgring Nordschleife, Monza, Le Mans, Monaco, and Suzuka.
-            </p>
-            <ul class="mini-list">
-              <li>4 customizable body styles, liveries, wings &amp; tuning</li>
-              <li>Interactive keyboard pit stops, slipstream &amp; rubber build-up</li>
-              <li>Ghost laps, multiplayer lobbies &amp; built-in track editor</li>
-            </ul>
-          </article>
-
-          <article class="glass-card game-card">
-            <div class="game-head">
-              <h3>Draw &amp; Guess</h3>
-              <span class="tag-pill">Multiplayer</span>
-            </div>
-            <p>
-              Spin up a room from the Arcade or join directly from a channel chat invite.
-              Fast sketching, smart word matching, and a 1-in-4 chance to drop a chicken hat on every correct guess.
-            </p>
-          </article>
-
-          <article class="glass-card game-card">
-            <div class="game-head">
-              <h3>Pet Chickens</h3>
-              <span class="tag-pill">Lv. 1–100</span>
-            </div>
-            <p>
-              Hatch an egg after 10 minutes connected, customize feather colors, patterns, hats,
-              and recorded clucks, then battle wild chickens, the 12-trainer Coop League, or friends for hats.
-            </p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Security Strip -->
-    <section id="security" class="section section-alt">
-      <div class="container">
-        <div class="section-head">
-          <h2>Simple, Honest Security</h2>
-          <p>No passwords to leak, no black-box cloud, and clear threat-model boundaries.</p>
-        </div>
-
-        <div class="security-grid">
-          <div class="sec-item">
-            <span class="led led-online" aria-hidden="true"></span>
-            <div>
-              <h3>TLS 1.3 + TOFU Pinning</h3>
-              <p>All traffic runs over encrypted QUIC. Clients remember the server certificate fingerprint and warn loudly if it ever changes.</p>
-            </div>
-          </div>
-
-          <div class="sec-item">
-            <span class="led led-online" aria-hidden="true"></span>
-            <div>
-              <h3>AEAD Encryption at Rest</h3>
-              <p>Messages and chunked media blobs are encrypted on disk with <code>XChaCha20-Poly1305</code> and strict Associated Data binding.</p>
-            </div>
-          </div>
-
-          <div class="sec-item">
-            <span class="led led-online" aria-hidden="true"></span>
-            <div>
-              <h3>Invite-Only Device Keys</h3>
-              <p>No passwords, emails, or OAuth. Invite links create your account; every device you link gets its own Ed25519 key.</p>
-            </div>
-          </div>
-
-          <div class="sec-item">
-            <span class="led led-warn" aria-hidden="true"></span>
-            <div>
-              <h3>Not End-to-End Encrypted</h3>
-              <p>The server holds <code>storage.key</code> so chat history, search, and files work across devices. Whoever runs the server can read them.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Self-Hosting Quickstart -->
-    <section id="hosting" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2>Self-host in two minutes</h2>
-          <p>One Linux binary (x86_64 or ARM64), one UDP port (<code>7474/udp</code>), zero external databases. A small VPS or home mini-PC is plenty.</p>
-        </div>
-
-        <div class="steps-grid">
-          <div class="code-card">
-            <div class="code-head">
-              <span>1. Install the server bundle</span>
-              <button type="button" class="copy-btn" data-copy="cmd-install">Copy</button>
-            </div>
-            <pre><code id="cmd-install">sudo tar -C /opt -xzf mumina-server-linux-x86_64.tar.gz
-sudo ln -sf /opt/mumina-server/mumina-server /usr/local/bin/mumina-server</code></pre>
-          </div>
-
-          <div class="code-card">
-            <div class="code-head">
-              <span>2. Initialize data &amp; admin invite</span>
-              <button type="button" class="copy-btn" data-copy="cmd-init">Copy</button>
-            </div>
-            <pre><code id="cmd-init">sudo useradd --system --home-dir /var/lib/mumina --create-home --shell /usr/sbin/nologin mumina
-sudo -u mumina mumina-server init --data-dir /var/lib/mumina --san your.domain.or.ip</code></pre>
-          </div>
-        </div>
-
-        <p class="hosting-note">
-          Open the printed admin invite link in Mumina, then create invites for friends under
-          <strong>Settings &rarr; Members &amp; Invites</strong>. Both server and clients support signed self-updates via <code>mumina-update</code>.
-          Full guide: <a href="https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md">docs/DEPLOYMENT.md</a>.
-        </p>
-      </div>
-    </section>
-
-    <!-- Downloads -->
-    <section id="download" class="section section-alt">
-      <div class="container">
-        <div class="section-head">
-          <h2>Get Mumina</h2>
-          <p>Latest release builds with signed auto-updates.</p>
-        </div>
-
-        <div class="download-grid">
-          <a class="glass-card dl-card" href="https://github.com/Swamper420/Mumina/releases/latest">
-            <span class="dl-os">Linux</span>
-            <span class="dl-pkg">.AppImage</span>
-            <span class="dl-desc">Desktop client with PipeWire audio &amp; Wayland/X11 PTT</span>
+    <section class="wrap block" id="tour">
+      <h2>Files &amp; music</h2>
+      <div class="columns pair">
+        <article>
+          <a class="shot" href="assets/files.png" data-title="Shared files">
+            <img src="assets/files.png" width="2120" height="1320" loading="lazy" alt="Shared trip folder with photos, a video and a larger preview of the selected picture">
           </a>
-
-          <a class="glass-card dl-card" href="https://github.com/Swamper420/Mumina/releases/latest">
-            <span class="dl-os">Windows</span>
-            <span class="dl-pkg">.exe installer</span>
-            <span class="dl-desc">Per-user NSIS installer with WASAPI &amp; HW H.264</span>
+          <h3><img src="assets/icons/folder.svg" alt="">Keep photos and clips together</h3>
+          <p>React to photos with your own emoji or watch a clip in sync with friends. Everything you share in chat appears in Files, ready to sort into folders.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/music.png" data-title="Music player">
+            <img src="assets/music.png" width="2120" height="1320" loading="lazy" alt="The music player showing shared playlists, album covers and playback controls">
           </a>
+          <h3><img src="assets/icons/music.svg" alt="">Take turns picking the music</h3>
+          <p>With the music bot in your room, anyone can add a song to the queue. Save the whole evening as a playlist for next time.</p>
+        </article>
+      </div>
+    </section>
 
-          <a class="glass-card dl-card" href="https://github.com/Swamper420/Mumina/releases/latest">
-            <span class="dl-os">Android</span>
-            <span class="dl-pkg">arm64-v8a .apk</span>
-            <span class="dl-desc">Touch UI, background voice &amp; screen sharing</span>
+    <section class="wrap block" id="games">
+      <h2>Arcade</h2>
+      <p>Open the Arcade on your desktop and keep talking while you play.</p>
+      <div class="columns">
+        <article>
+          <a class="shot" href="assets/nordschleife.png" data-title="Racing on the Nürburgring Nordschleife">
+            <img src="assets/nordschleife.png" width="1200" height="750" loading="lazy" alt="Nine cars racing through a bend on the Nürburgring Nordschleife, with lap times and a track map">
           </a>
+          <h3><img src="assets/icons/racing.svg" alt="">Racing</h3>
+          <p>Tune your car, race your friends on the Nürburgring Nordschleife or build a track of your own.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/draw.png" data-title="Draw &amp; Guess">
+            <img src="assets/draw.png" width="1024" height="640" loading="lazy" alt="Alice drawing a rubber duck while her friends try to guess the word">
+          </a>
+          <h3><img src="assets/icons/brush.svg" alt="">Draw &amp; Guess</h3>
+          <p>Sketch the word before time runs out. Add your own words and see who remembers the group’s inside jokes.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/chickens.png" data-title="Chickens">
+            <img src="assets/chickens.png" width="1024" height="640" loading="lazy" alt="Two pixel chickens, Nugget in a crown and Merlin in a wizard hat, facing off in a battle">
+          </a>
+          <h3><img src="assets/icons/chicken.svg" alt="">Chickens</h3>
+          <p>Hatch a chicken, pick its colors and teach it new moves. Challenge a friend for a chance to win a hat.</p>
+        </article>
+      </div>
+    </section>
 
-          <a class="glass-card dl-card" href="https://github.com/Swamper420/Mumina/releases/latest">
-            <span class="dl-os">Server &amp; Bots</span>
-            <span class="dl-pkg">x86_64 / aarch64</span>
-            <span class="dl-desc">Single Linux binary + SQLite + mumina-update</span>
-          </a>
+    <section class="band" id="download" aria-labelledby="download-title">
+      <div class="wrap columns pair block">
+        <div>
+          <h2 id="download-title">Join your friends</h2>
+          <p>Got an invite? Pick the file for your device under <strong>Assets</strong> on GitHub. Open Mumina and paste your invite link. No email or password needed.</p>
+          <dl>
+            <div><dt>Windows</dt><dd>Run the installer ending in <strong>.exe</strong></dd></div>
+            <div><dt>Linux</dt><dd>Open the <strong>.AppImage</strong> file</dd></div>
+            <div><dt>Android</dt><dd>Install the <strong>.apk</strong> file</dd></div>
+          </dl>
+          <a class="button primary" href="https://github.com/Swamper420/Mumina/releases/latest"><img src="assets/icons/download.svg" alt="">Download from GitHub</a>
+        </div>
+        <div id="hosting">
+          <h2>Host your own server</h2>
+          <p>One person in your group needs a Linux computer that can stay on. A spare mini PC at home or a rented server will do.</p>
+          <p>Once you’re connected, open <strong>Settings</strong> and choose <strong>Members &amp; Invites</strong> to make a link for each friend.</p>
+          <p id="security">Mumina encrypts messages and files on the way to the server and in storage. The person running the server can read them, so choose a host you trust.</p>
+          <a class="button" href="https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md">Server setup guide<img src="assets/icons/arrow-right.svg" alt=""></a>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <img src="assets/logo.svg" alt="" width="22" height="22" />
-        <span>Mumina &middot; MIT or Apache-2.0</span>
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/Swamper420/Mumina">GitHub</a>
-        <a href="https://github.com/Swamper420/Mumina/releases/latest">Releases</a>
-        <a href="https://github.com/Swamper420/Mumina/blob/main/ARCHITECTURE.md">Architecture</a>
-        <a href="https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md">Deployment</a>
-        <a href="https://github.com/Swamper420/Mumina/blob/main/docs/BOTS.md">Bots</a>
-        <a href="https://github.com/Swamper420/Mumina/blob/main/docs/GAMES.md">Games</a>
-      </div>
-      <p class="footer-credits">
-        Racing circuit data: <a href="https://github.com/bacinger/f1-circuits">bacinger/f1-circuits</a> (MIT),
-        &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL),
-        and <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>.
-      </p>
+  <footer class="wrap">
+    <div class="bar">
+      <a class="brand" href="#top"><img src="assets/logo.svg" width="22" height="22" alt="">Mumina</a>
+      <a href="https://github.com/Swamper420/Mumina">GitHub</a>
+      <a href="https://github.com/Swamper420/Mumina/releases">Release notes</a>
+      <a href="https://github.com/Swamper420/Mumina/blob/main/docs/BOTS.md">Bots</a>
+      <a href="https://github.com/Swamper420/Mumina/blob/main/docs/GAMES.md">Game guide</a>
     </div>
+    <p>Open source under MIT or Apache 2.0. Racing maps use data from
+      <a href="https://github.com/bacinger/f1-circuits">bacinger/f1-circuits</a> (MIT),
+      <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> (ODbL)
+      and <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>.
+    </p>
   </footer>
 
-  <!-- Lightbox Modal -->
-  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot viewer">
-    <div class="lightbox-backdrop" data-close></div>
-    <div class="lightbox-panel aero-window">
-      <div class="aero-titlebar">
-        <span id="lightbox-caption">Mumina</span>
-        <div class="lightbox-controls">
-          <button type="button" class="btn btn-sm" id="lb-prev" aria-label="Previous screenshot">&larr;</button>
-          <button type="button" class="btn btn-sm" id="lb-next" aria-label="Next screenshot">&rarr;</button>
-          <button type="button" class="btn btn-sm lb-close" data-close aria-label="Close">&times;</button>
-        </div>
+  <dialog aria-labelledby="caption">
+    <div class="viewer">
+      <div class="bar">
+        <span id="caption" aria-live="polite"></span>
+        <button id="previous" aria-label="Previous screenshot"><img src="assets/icons/arrow-left.svg" alt=""></button>
+        <button id="next" aria-label="Next screenshot"><img src="assets/icons/arrow-right.svg" alt=""></button>
+        <button id="close" aria-label="Close" autofocus><img src="assets/icons/close.svg" alt=""></button>
       </div>
-      <div class="lightbox-img-wrap">
-        <img id="lightbox-img" src="" alt="" />
-      </div>
+      <img id="full" alt="">
     </div>
-  </div>
-
-  <script src="script.js"></script>
+  </dialog>
 </body>
 </html>
