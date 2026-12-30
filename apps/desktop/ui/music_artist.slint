@@ -88,6 +88,7 @@ component ReleaseList inherits Rectangle {
 
 export component ArtistImportDialog inherits ModalBackdrop {
     property <bool> up-to-date: MusicState.artist-new && !MusicState.artist-loading && MusicState.artist-releases.length == 0 && MusicState.artist-release-query == "";
+    property <string> note: MusicState.artist-new && MusicState.artist-releases.length == 0 ? "" : "Songs are saved the first time they play.";
     dismiss => {
         if !MusicState.artist-importing {
             MusicState.artist-close();
@@ -372,10 +373,15 @@ export component ArtistImportDialog inherits ModalBackdrop {
                     }
                 }
 
+                // On a phone there is no room for this next to the buttons.
+                if !MusicState.artist-importing && Theme.touch && root.note != "": Muted {
+                    text: root.note;
+                    wrap: word-wrap;
+                }
                 if !MusicState.artist-importing: HorizontalLayout {
                     spacing: 6px;
                     Muted {
-                        text: MusicState.artist-new && MusicState.artist-releases.length == 0 ? "" : "Songs are saved the first time they play.";
+                        text: Theme.touch ? "" : root.note;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
