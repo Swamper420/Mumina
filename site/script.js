@@ -12,6 +12,18 @@ for (const button of previews) {
 
 // The screenshot links also work on their own if the script can't load.
 const shots = Array.from(document.querySelectorAll(".shot"));
+const canTilt = matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+for (const shot of shots) {
+  shot.addEventListener("pointermove", event => {
+    if (!canTilt.matches || event.pointerType === "touch") return;
+    const box = shot.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width;
+    const y = (event.clientY - box.top) / box.height;
+    shot.style.setProperty("--pitch", `${(0.5 - y) * 7}deg`);
+    shot.style.setProperty("--yaw", `${(x - 0.5) * 9}deg`);
+  });
+}
+
 const viewer = document.querySelector("dialog");
 const full = document.getElementById("full");
 const caption = document.getElementById("caption");

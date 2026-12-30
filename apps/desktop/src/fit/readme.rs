@@ -295,3 +295,62 @@ fn sharing_picture() {
     }]));
     save_game("sharing", &screen.shot("sharing", 2120, 1160), 2120, 1160);
 }
+
+#[test]
+#[ignore = "refreshes the site's photo editor, video editor and server screenshots"]
+fn site_pictures_editors_and_server() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    sharpen(&screen);
+    stage(&ui);
+    let capture = |name| {
+        let (w, h) = (1680, 1200);
+        let frame = screen.shot(name, w, h);
+        image::save_buffer(site_asset(name), &frame, w, h, image::ColorType::Rgba8).unwrap();
+    };
+
+    let still = ui.global::<PhotoEditState>();
+    still.set_name("sunset.jpg".into());
+    still.set_picture(photo(4, 219, 792, 320));
+    still.set_tool(PhotoTool::Crop);
+    still.set_frame_x(0.06);
+    still.set_frame_y(0.08);
+    still.set_frame_w(0.84);
+    still.set_frame_h(0.84);
+    still.set_size_text("792 × 320".into());
+    still.set_open(true);
+    capture("photo-editor");
+    still.set_open(false);
+
+    let video = ui.global::<VideoEditState>();
+    video.set_name("first-swim.mp4".into());
+    video.set_duration(30_000.);
+    video.set_start(6_000.);
+    video.set_position(15_000.);
+    video.set_end(24_000.);
+    video.set_time_text("0:06.0 – 0:24.0  (0:18.0 stays)".into());
+    video.set_frame(photo(4, 545, 660, 252));
+    video.set_has_frame(true);
+    video.set_strip(model((0..12).map(|i| photo(220 - i * 18, 545, 448, 252))));
+    video.set_sizes(texts(&[
+        "Original (only cut)",
+        "720p",
+        "480p",
+        "Fit under...",
+    ]));
+    video.set_size_index(3);
+    video.set_converts(true);
+    video.set_limited(true);
+    video.set_limit_mb("20".into());
+    video.set_estimate("About 18.4 MiB, now 72.0 MiB  ·  1920 × 734".into());
+    video.set_open(true);
+    capture("video-editor");
+    video.set_open(false);
+
+    crate::server::sample::fill(&ui);
+    ui.global::<SettingsState>().set_open(true);
+    ui.global::<SettingsState>().set_tab("server".into());
+    ui.global::<ServerState>().set_page(ServerPage::Statistics);
+    capture("server");
+}

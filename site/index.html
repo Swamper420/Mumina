@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mumina — Private voice chat and screen sharing</title>
-  <meta name="description" content="Talk, share your screen and play games with friends on your own private server. Free for Windows, Linux and Android.">
+  <meta name="description" content="Private voice chat and screen sharing for friends. Edit photos and videos before sending, play games and manage your own server from Windows, Linux or Android.">
   <meta property="og:title" content="Mumina — Private voice chat and screen sharing">
-  <meta property="og:description" content="A place for your friends to talk, share clips and play together. You decide who gets an invite.">
+  <meta property="og:description" content="Talk, edit clips and play together on your own invite-only server. Manage it right from Mumina on desktop or Android.">
   <meta property="og:image" content="https://swamper420.github.io/Mumina/assets/desktop.png">
-  <meta name="theme-color" content="#111111">
+  <meta name="theme-color" content="#16181a">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="script.js" defer></script>
@@ -19,10 +19,10 @@
     <div class="wrap bar">
       <a class="brand" href="#top"><img src="assets/logo.svg" width="32" height="32" alt="">Mumina</a>
       <nav aria-label="Main">
-        <a href="#features">Features</a>
+        <a href="#editing">Editing</a>
+        <a href="#hosting">Hosting</a>
         <a href="#tour">Files &amp; music</a>
         <a href="#games">Arcade</a>
-        <a href="#hosting">Hosting</a>
       </nav>
       <a class="button" href="#download"><img src="assets/icons/download.svg" alt="">Download</a>
     </div>
@@ -32,11 +32,12 @@
     <section class="hero" id="showcase" aria-labelledby="headline">
       <div class="wrap introduction">
         <div class="pitch">
+          <div class="eyebrow"><span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Self-hosted voice &amp; chat</div>
           <h1 id="headline">Your friends.<br><span>Your server.</span></h1>
-          <p>Hop into voice chat, share your screen with sound and play a few rounds together. Mumina gives your group a private place to meet, free of ads and subscriptions.</p>
+          <p>Hop into voice chat, share your screen and save the best clips in one invite-only place. Free, with no ads or subscriptions.</p>
           <div class="actions">
             <a class="button primary" href="#download"><img src="assets/icons/download.svg" alt="">Get Mumina</a>
-            <a class="button" href="#hosting">Host a server</a>
+            <a class="button" href="#hosting">Host a server<img src="assets/icons/arrow-right.svg" alt=""></a>
           </div>
           <p class="platforms">Available for Windows, Linux and Android</p>
         </div>
@@ -67,16 +68,57 @@
       <div class="wrap columns">
         <article>
           <h2><img src="assets/icons/headphones.svg" alt="">Clear voice chat</h2>
-          <p>Cut out keyboard noise and echo. Turn up a quiet friend or lower the music without changing what anyone else hears.</p>
+          <p>Mumina filters <strong>48 kHz</strong> mic audio on your device. DPDFNet cuts keyboard clatter and fan noise while you talk. Echo cancellation keeps your friends from hearing themselves.</p>
         </article>
         <article>
-          <h2><img src="assets/icons/screen.svg" alt="">Smooth screen sharing</h2>
-          <p>Stream a game with sound or help a friend fix their PC. Mumina adjusts the picture as your connection changes.</p>
+          <h2><img src="assets/icons/screen.svg" alt="">Screen sharing</h2>
+          <p>Stream games with stereo sound at up to <strong>1440p / 120 fps</strong> or <strong>4K / 60 fps</strong>. Mumina checks what your hardware and connection can handle.</p>
         </article>
         <article>
-          <h2><img src="assets/icons/lock.svg" alt="">Your rules, your data</h2>
-          <p>Choose who gets an invite, set up rooms for your group and keep your messages and files on a computer you control.</p>
+          <h2><img src="assets/icons/speed.svg" alt="">A native app</h2>
+          <p>Mumina draws its own interface with <strong>Rust and Slint</strong>, using your GPU when available. There’s no bundled browser sitting in memory while you play.</p>
         </article>
+      </div>
+    </section>
+
+    <section class="wrap block" id="editing">
+      <h2>Edit before you send</h2>
+      <p>Attach a photo or video and tap the pencil in chat. Your original stays untouched.</p>
+      <div class="columns pair">
+        <article>
+          <a class="shot" href="assets/photo-editor.png" data-title="Photo editor">
+            <img src="assets/photo-editor.png" width="1680" height="1200" loading="lazy" alt="Cropping a sunset photo in Mumina with tools for drawing, text, blur and blacking out details">
+          </a>
+          <h3><img src="assets/icons/photo.svg" alt="">Mark up a photo</h3>
+          <p>Crop the shot, draw an arrow to your cabin or black out a door code. On Android you can take photos and record videos right in chat, too.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/video-editor.png" data-title="Video editor">
+            <img src="assets/video-editor.png" width="1680" height="1200" loading="lazy" alt="Trimming a video of Finn jumping into the lake and setting a 20 MB file size limit">
+          </a>
+          <h3><img src="assets/icons/video-file.svg" alt="">Cut straight to the splash</h3>
+          <p>Drag the handles to trim a video, mute the sound or pick a file size to fit your upload limit. Check the estimate before you send.</p>
+        </article>
+      </div>
+      <p class="privacy"><img src="assets/icons/lock.svg" alt="">On desktop and Android, Mumina removes location and camera details from supported photos and videos by default.</p>
+    </section>
+
+    <section class="band" id="hosting">
+      <div class="wrap block host">
+        <div>
+          <h2>Run your server from the app</h2>
+          <p>Set up the server once on Linux. After that, SuperUsers can manage it from <strong>Settings → Server</strong> on desktop or Android.</p>
+          <ul>
+            <li>Check traffic, voice hours and disk space.</li>
+            <li>Change upload limits and clean up unused files.</li>
+            <li>Back up the database, keys and settings.</li>
+            <li>Run updates automatically when voice chat is empty.</li>
+          </ul>
+          <a class="button" href="#setup">Start hosting<img src="assets/icons/arrow-right.svg" alt=""></a>
+        </div>
+        <a class="shot" href="assets/server.png" data-title="Server statistics">
+          <img src="assets/server.png" width="1680" height="1200" loading="lazy" alt="Server statistics in Mumina settings with shortcuts to storage, backups, updates and the music bot">
+        </a>
       </div>
     </section>
 
@@ -140,10 +182,10 @@
           </dl>
           <a class="button primary" href="https://github.com/Swamper420/Mumina/releases/latest"><img src="assets/icons/download.svg" alt="">Download from GitHub</a>
         </div>
-        <div id="hosting">
+        <div id="setup">
           <h2>Host your own server</h2>
-          <p>One person in your group needs a Linux computer that can stay on. A spare mini PC at home or a rented server will do.</p>
-          <p>Once you’re connected, open <strong>Settings</strong> and choose <strong>Members &amp; Invites</strong> to make a link for each friend.</p>
+          <p>Use a Linux mini PC at home or a rented server. For the native apps, you only need one open port, <strong>7474/UDP</strong> by default.</p>
+          <p>Use the first invite to join as SuperUser. Open <strong>Settings → Members &amp; Invites</strong> to make a link for each friend.</p>
           <p id="security">Mumina encrypts messages and files on the way to the server and in storage. The person running the server can read them, so choose a host you trust.</p>
           <a class="button" href="https://github.com/Swamper420/Mumina/blob/main/docs/DEPLOYMENT.md">Server setup guide<img src="assets/icons/arrow-right.svg" alt=""></a>
         </div>
