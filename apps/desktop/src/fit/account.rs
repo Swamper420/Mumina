@@ -18,6 +18,7 @@ fn fill(ui: &AppWindow) {
     account.set_role("ADMIN".into());
     account.set_is_admin(true);
     account.set_can_invite(true);
+    account.set_can_make_superusers(true);
     account.set_error("The server is busy. Try that again in a moment.".into());
     account.set_devices(model((0..4).map(|i| DeviceRow {
         id: i.to_string().into(),
@@ -44,6 +45,7 @@ fn fill(ui: &AppWindow) {
         username: "maximiliana.featherstonehaugh-wo".into(),
         detail: "3 devices · last seen 2026-12-24 18:05".into(),
         admin: true,
+        superuser: i < 2,
         muted: true,
         online: i == 0,
         is_self: i == 0,
@@ -101,6 +103,9 @@ fn the_tabs_fit(touch: bool, (width, height): (u32, u32), x: (i32, i32), y: (i32
     screen.scroll_down(middle.0, middle.1);
     screen.shot("settings-members-end", width, height);
     assert!(screen.reaches(&banned, x, y), "ban an account");
+    let (made, raise) = flag();
+    account.on_ask_set_superuser(move |_, _| raise());
+    assert!(screen.reaches(&made, x, y), "make a SuperUser");
 
     // A member who may invite sees only the invites.
     account.set_is_admin(false);

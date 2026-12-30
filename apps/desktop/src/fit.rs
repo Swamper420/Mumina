@@ -18,6 +18,7 @@ mod games;
 mod moderation;
 mod music;
 mod readme;
+mod server;
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -47,6 +48,11 @@ fn set_clipboard(text: &str) {
 
 fn clipboard() -> String {
     CLIPBOARD.with_borrow(Clone::clone)
+}
+
+/// For tests of what is behind a window: nothing is drawn.
+pub fn headless() {
+    Screen::new();
 }
 
 /// The one window of a test. Create it before the component it shows.

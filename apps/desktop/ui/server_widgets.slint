@@ -1,0 +1,297 @@
+// Parts the server pages are made of: rows of facts, meters and charts of days.
+
+import { Theme } from "theme.slint";
+import { AeroCheckBox, FieldRow, Icon, Meter } from "widgets.slint";
+import { DayBar, DayChart, FactRow, ServerLineEdit } from "server_state.slint";
+
+export component ServerCheckBox inherits AeroCheckBox { controlled: true; }
+
+/// A labelled text field of the draft.
+export component TextRow inherits FieldRow {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    callback edited(string);
+    ServerLineEdit {
+        horizontal-stretch: 1;
+        value: root.value;
+        placeholder: root.placeholder;
+        tip: root.tip;
+        enabled: root.enabled;
+        edited(t) => { root.edited(t); }
+    }
+}
+
+/// A label with its value, and a bar when there is something to fill.
+export component Fact inherits VerticalLayout {
+    in property <FactRow> data;
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.data.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.data.value;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    if root.data.level >= 0: Meter {
+        level: root.data.level;
+    }
+    if root.data.detail != "": Text {
+        text: root.data.detail;
+        // Paths can be one long word.
+        min-width: 0px;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+}
+
+/// A short number with its name above.
+export component Tile inherits Rectangle {
+    in property <FactRow> data;
+    // All of them as wide as each other.
+    horizontal-stretch: 1;
+    min-width: 96px;
+    preferred-width: 96px;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    border-radius: Theme.radius-sm;
+    background: Theme.card-tint;
+    VerticalLayout {
+        padding: 7px;
+        spacing: 1px;
+        alignment: start;
+        Text {
+            text: root.data.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.value;
+            color: Theme.text;
+            font-size: Theme.font-size-heading;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            overflow: elide;
+        }
+    }
+}
+
+component Key inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> tone;
+    spacing: 5px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 9px;
+            height: 9px;
+            border-radius: Theme.radius-xs;
+            background: root.tone;
+        }
+    }
+    Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-small;
+        vertical-alignment: center;
+    }
+}
+
+component Day inherits Rectangle {
+    in property <DayBar> data;
+    in property <bool> chosen;
+    in property <length> plot-height;
+    // Where the chart ends, counted like `x`.
+    in property <length> room;
+    out property <bool> pointed: ta.has-hover;
+    callback tapped();
+    property <length> bar: min(24px, max(1px, self.width - (self.width > 6px ? 2px : 1px)));
+    // Something small is still something.
+    pure function tall(part: float) -> length {
+        part <= 0 ? 0px : max(2px, root.plot-height * part)
+    }
+    property <length> a: self.tall(root.data.a);
+    property <length> b: self.tall(root.data.b);
+    property <length> gap: self.a > 0px && self.b > 0px ? 2px : 0px;
+    property <length> round-top: min(4px, self.bar / 3);
+    horizontal-stretch: 1;
+    if root.chosen: Rectangle {
+        height: root.plot-height;
+        y: 0;
+        background: Theme.row-hover;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.plot-height - self.height;
+        width: root.bar;
+        height: root.a;
+        border-top-left-radius: root.b > 0px ? 0px : root.round-top;
+        border-top-right-radius: root.b > 0px ? 0px : root.round-top;
+        background: Theme.chart-1;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.plot-height - root.a - root.gap - self.height;
+        width: root.bar;
+        height: root.b;
+        border-top-left-radius: root.round-top;
+        border-top-right-radius: root.round-top;
+        background: Theme.chart-2;
+    }
+    Text {
+        // Longer than its day.
+        x: min(max((parent.width - self.width) / 2, -parent.x), root.room - parent.x - self.width);
+        y: root.plot-height + 4px;
+        text: root.data.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-caption;
+    }
+    ta := TouchArea {
+        clicked => { root.tapped(); }
+    }
+}
+
+/// Bars for each day. Pointing at a day, or tapping it, shows its numbers.
+export component Chart inherits VerticalLayout {
+    in property <DayChart> data;
+    property <int> chosen: -1;
+    property <[DayBar]> days: root.data.days;
+    changed days => { root.chosen = -1; }
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.data.title;
+            color: Theme.text;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.chosen >= 0 && root.chosen < root.data.days.length ? root.data.days[root.chosen].tip : root.data.summary;
+            color: root.chosen >= 0 ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.data.legend-a != "": HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        Key {
+            text: root.data.legend-a;
+            tone: Theme.chart-1;
+        }
+        Key {
+            text: root.data.legend-b;
+            tone: Theme.chart-2;
+        }
+    }
+    plot := Rectangle {
+        property <length> tall: 84px;
+        height: self.tall + 20px;
+        // The value at the top, half of it, and the ground.
+        for line in 3: Rectangle {
+            y: plot.tall * line / 2;
+            height: 1px;
+            background: line == 2 ? Theme.border-control : Theme.border-subtle;
+        }
+        Text {
+            x: 0;
+            y: 2px;
+            text: root.data.top;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-caption;
+        }
+        HorizontalLayout {
+            padding-left: 52px;
+            for day[i] in root.data.days: Day {
+                data: day;
+                plot-height: plot.tall;
+                room: plot.width;
+                chosen: root.chosen == i;
+                changed pointed => {
+                    // A finger that lifts would end it at once.
+                    if Theme.touch { return; }
+                    if self.pointed { root.chosen = i; } else if root.chosen == i { root.chosen = -1; }
+                }
+                tapped => { root.chosen = i; }
+            }
+        }
+    }
+}
+
+/// Shares of a whole, largest first.
+export component Shares inherits VerticalLayout {
+    in property <[FactRow]> rows;
+    spacing: 6px;
+    for row in root.rows: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: row.label;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: row.value;
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 7px;
+            Rectangle {
+                x: 0;
+                width: max(2px, parent.width * clamp(row.level, 0, 1));
+                border-top-right-radius: 3px;
+                border-bottom-right-radius: 3px;
+                background: Theme.chart-1;
+            }
+        }
+    }
+}
+
+export component Note inherits HorizontalLayout {
+    in property <string> text;
+    in property <image> icon: @image-url("icons/info.svg");
+    in property <color> tone: Theme.text-secondary;
+    spacing: 7px;
+    Icon {
+        source: root.icon;
+        tone: root.tone;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: root.tone;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}

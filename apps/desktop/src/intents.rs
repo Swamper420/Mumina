@@ -106,6 +106,7 @@ fn open_peer_menu(app: &Rc<MainPresenter>, sid: i32, x: f32, y: f32) {
             .as_ref()
             .is_some_and(|a| a.account_id == peer.pubkey),
     );
+    m.set_out_of_reach(peer.is_superuser && !snap.is_superuser());
     m.set_channel_id(peer.channel_id.map_or(-1, i32::from));
     m.set_move_targets(crate::moderation::move_targets(&snap, peer));
     m.set_x(x);

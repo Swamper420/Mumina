@@ -4,6 +4,7 @@ import { EmojiTab } from "emoji.slint";
 import { Theme } from "theme.slint";
 import { AeroButton, AeroComboBox, ConfirmDialog, DialogFrame, Icon, ModalBackdrop, ScrollView, Separator, Banner, UiSound } from "widgets.slint";
 import { SettingsState } from "settings_state.slint";
+import { NavButton } from "settings_nav.slint";
 import { AccountState } from "account_state.slint";
 import { AccountTab } from "settings_account.slint";
 import { MembersTab } from "settings_members.slint";
@@ -12,45 +13,16 @@ import { SoundsTab } from "settings_sounds.slint";
 import { SoundsState, SoundDialog } from "sounds_state.slint";
 import { SoundDialogs } from "sounds_dialogs.slint";
 import { AudioIoTab, DpdfnetTab, VadTab, OpusTab } from "settings_advanced.slint";
+import { ServerNav, ServerPages, ServerSaveBar } from "server.slint";
+import { ServerPage, ServerState } from "server_state.slint";
 import { NetworkTab, ShareTab, IdentityTab, DiagnosticsTab } from "settings_system.slint";
 
 export { SettingsData, SettingsState } from "settings_state.slint";
 
-component TabButton inherits Rectangle {
-    in property <string> text;
+component TabButton inherits NavButton {
     in property <string> id;
-    in property <image> icon;
-    height: 24px;
-    background: SettingsState.tab == root.id ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
-    border-width: SettingsState.tab == root.id ? 1px : 0px;
-    border-color: Theme.border-accent.with-alpha(0.5);
-    border-radius: 2px;
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
-        spacing: 7px;
-        Icon {
-            source: root.icon;
-            tone: SettingsState.tab == root.id ? Theme.text-accent : Theme.text-muted;
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: root.text;
-            color: SettingsState.tab == root.id ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-size;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            if SettingsState.tab != root.id {
-                UiSound.play(6);
-            }
-            SettingsState.tab = root.id;
-        }
-    }
+    active: SettingsState.tab == root.id;
+    clicked => { SettingsState.tab = root.id; }
 }
 
 export component SettingsDialog inherits ModalBackdrop {
@@ -60,7 +32,7 @@ export component SettingsDialog inherits ModalBackdrop {
     frame := DialogFrame {
         x: (root.width - self.width) / 2;
         y: max(Theme.touch ? 4px : 8px, (root.height - self.height) / 2);
-        title: "Settings";
+        title: frame.server ? "Server Settings" : "Settings";
         icon: @image-url("icons/settings.svg");
         // Phones: (almost) the whole screen, with a narrower tab column.
         property <bool> narrow: parent.width < 640px;
@@ -71,6 +43,8 @@ export component SettingsDialog inherits ModalBackdrop {
         }
         // Phones: a tab picker above the content instead of the tab column.
         // Members & Invites comes and goes with the server's permission.
+        // The server's own pages replace the tabs.
+        property <bool> server: SettingsState.tab == "server" && ServerState.available;
         property <bool> advanced: SettingsState.draft.advanced-mode;
         property <[string]> tab-ids: AccountState.can-invite
             ? (self.advanced
@@ -98,7 +72,8 @@ export component SettingsDialog inherits ModalBackdrop {
         HorizontalLayout {
             padding: frame.narrow ? 4px : 8px;
             spacing: frame.narrow ? 4px : 8px;
-            if !frame.narrow: VerticalLayout {
+            if !frame.narrow && frame.server: ServerNav { width: 150px; }
+            if !frame.narrow && !frame.server: VerticalLayout {
                 width: 150px;
                 spacing: 2px;
                 TabButton {
@@ -115,6 +90,11 @@ export component SettingsDialog inherits ModalBackdrop {
                     text: "Members & Invites";
                     id: "members";
                     icon: @image-url("icons/people.svg");
+                }
+                if ServerState.available: TabButton {
+                    text: "Server";
+                    id: "server";
+                    icon: @image-url("icons/shield.svg");
                 }
                 TabButton {
                     text: "Audio";
@@ -178,7 +158,13 @@ export component SettingsDialog inherits ModalBackdrop {
             }
             VerticalLayout {
                 spacing: 6px;
-                if frame.narrow: AeroComboBox {
+                if frame.narrow && frame.server: ServerNav { narrow: true; }
+                if frame.narrow && !frame.server && ServerState.available: AeroButton {
+                    icon: @image-url("icons/shield.svg");
+                    text: "Server Settings";
+                    clicked => { SettingsState.tab = "server"; }
+                }
+                if frame.narrow && !frame.server: AeroComboBox {
                     controlled: true;
                     model: frame.tab-names;
                     current-index: frame.tab-index;
@@ -192,9 +178,12 @@ export component SettingsDialog inherits ModalBackdrop {
                 scroll := ScrollView {
                     property <string> current-tab: SettingsState.tab;
                     changed current-tab => { self.scroll-to-top(); }
+                    property <ServerPage> server-page: ServerState.page;
+                    changed server-page => { self.scroll-to-top(); }
                     VerticalLayout {
                         padding-right: 6px;
                         alignment: start;
+                        if frame.server: ServerPages { narrow: scroll.visible-width < 540px; }
                         if SettingsState.tab == "emoji": EmojiTab { }
                         if SettingsState.tab == "general": GeneralTab { }
                         if SettingsState.tab == "account": AccountTab { }
@@ -218,7 +207,8 @@ export component SettingsDialog inherits ModalBackdrop {
                         SettingsState.error = "";
                     }
                 }
-                HorizontalLayout {
+                if frame.server: ServerSaveBar { }
+                if !frame.server: HorizontalLayout {
                     spacing: 6px;
                     Text {
                         horizontal-stretch: 1;
@@ -249,6 +239,16 @@ export component SettingsDialog inherits ModalBackdrop {
         cancel => {
             AccountState.cancel-confirm();
         }
+    }
+    if ServerState.confirm-open: ConfirmDialog {
+        width: 100%;
+        height: 100%;
+        title: ServerState.confirm-title;
+        body: ServerState.confirm-body;
+        confirm-text: ServerState.confirm-text;
+        danger: ServerState.confirm-danger;
+        confirm => { ServerState.confirm(); }
+        cancel => { ServerState.cancel-confirm(); }
     }
     if SoundsState.dialog != SoundDialog.none: SoundDialogs {
         width: 100%;

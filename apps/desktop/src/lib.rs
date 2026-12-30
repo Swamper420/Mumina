@@ -42,6 +42,7 @@ mod pages;
 mod pixels;
 #[cfg(feature = "games")]
 mod racing;
+mod server;
 mod settings_map;
 mod settings_ui;
 mod share;

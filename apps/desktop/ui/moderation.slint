@@ -40,7 +40,7 @@ export component ModerationDialog inherits ConfirmDialog {
 export component AdminMenu inherits VerticalLayout {
     spacing: 1px;
     Separator { }
-    ContextMenuItem {
+    if !MenuState.out-of-reach: ContextMenuItem {
         icon: MenuState.server-muted ? @image-url("icons/mic.svg") : @image-url("icons/mic-off.svg");
         text: MenuState.server-muted ? "Unmute for everyone" : "Mute for everyone";
         clicked => {
@@ -71,7 +71,7 @@ export component AdminMenu inherits VerticalLayout {
             Store.stop-peer-share(MenuState.session-id);
         }
     }
-    ContextMenuItem {
+    if !MenuState.out-of-reach: ContextMenuItem {
         icon: @image-url("icons/exit.svg");
         text: "Kick...";
         danger: true;
@@ -81,7 +81,7 @@ export component AdminMenu inherits VerticalLayout {
         }
     }
     // The other devices of one's own account.
-    if !MenuState.own-account: ContextMenuItem {
+    if !MenuState.own-account && !MenuState.out-of-reach: ContextMenuItem {
         icon: @image-url("icons/ban.svg");
         text: "Ban...";
         danger: true;

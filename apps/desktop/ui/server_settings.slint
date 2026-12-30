@@ -1,0 +1,186 @@
+// Settings → Server: what the server offers, its limits, and how much memory it may use.
+
+import { Theme } from "theme.slint";
+import { GroupBox, Muted } from "widgets.slint";
+import { ServerState } from "server_state.slint";
+import { Fact, Note, ServerCheckBox, TextRow } from "server_widgets.slint";
+
+export component ReadOnlyNote inherits VerticalLayout {
+    if ServerState.read-only != "": Note {
+        icon: @image-url("icons/lock.svg");
+        tone: Theme.text-warn;
+        text: "These settings cannot be saved. " + ServerState.read-only;
+    }
+}
+
+export component ServerSettingsPage inherits VerticalLayout {
+    spacing: 8px;
+    if !ServerState.settings-ready: Muted { text: "Asking the server…"; }
+    if ServerState.settings-ready: VerticalLayout {
+        spacing: 8px;
+        ReadOnlyNote { }
+        GroupBox {
+            title: "Server";
+            TextRow {
+                label: "Name";
+                value: ServerState.draft.name;
+                edited(t) => { ServerState.draft.name = t; ServerState.edited(); }
+            }
+            TextRow {
+                label: "Public address";
+                tip: "Invite links point here. A name or an IP address, without a port";
+                placeholder: "chat.example.org";
+                value: ServerState.draft.public-host;
+                edited(t) => { ServerState.draft.public-host = t; ServerState.edited(); }
+            }
+            TextRow {
+                label: "Most people at once";
+                placeholder: "No limit";
+                value: ServerState.draft.max-users;
+                edited(t) => { ServerState.draft.max-users = t; ServerState.edited(); }
+            }
+            ServerCheckBox {
+                text: "Members may invite new members";
+                checked: ServerState.draft.member-invites;
+                toggled(v) => { ServerState.draft.member-invites = v; ServerState.edited(); }
+            }
+            ServerCheckBox {
+                text: "Bots may connect";
+                checked: ServerState.draft.allow-bots;
+                toggled(v) => { ServerState.draft.allow-bots = v; ServerState.edited(); }
+            }
+        }
+        GroupBox {
+            title: "Limits";
+            TextRow {
+                label: "Largest upload";
+                placeholder: "500 MB or 4 GB";
+                value: ServerState.draft.upload-limit;
+                edited(t) => { ServerState.draft.upload-limit = t; ServerState.edited(); }
+            }
+            TextRow {
+                label: "All uploads together";
+                placeholder: "100 GB";
+                value: ServerState.draft.storage-limit;
+                edited(t) => { ServerState.draft.storage-limit = t; ServerState.edited(); }
+            }
+            TextRow {
+                label: "One screen share (Mbit/s)";
+                tip: "The most one shared screen may send to the server";
+                placeholder: "No limit";
+                value: ServerState.draft.share-limit;
+                edited(t) => { ServerState.draft.share-limit = t; ServerState.edited(); }
+            }
+        }
+        if ServerState.games-built: GroupBox {
+            title: "Games";
+            Muted { text: "Changes count after a restart."; }
+            ServerCheckBox {
+                text: "Games are offered";
+                checked: ServerState.draft.games;
+                toggled(v) => { ServerState.draft.games = v; ServerState.edited(); }
+            }
+            ServerCheckBox {
+                text: "Racing";
+                enabled: ServerState.draft.games;
+                checked: ServerState.draft.racing;
+                toggled(v) => { ServerState.draft.racing = v; ServerState.edited(); }
+            }
+            ServerCheckBox {
+                text: "Draw & Guess";
+                enabled: ServerState.draft.games;
+                checked: ServerState.draft.draw;
+                toggled(v) => { ServerState.draft.draw = v; ServerState.edited(); }
+            }
+            ServerCheckBox {
+                text: "Pet chickens";
+                enabled: ServerState.draft.games;
+                checked: ServerState.draft.chickens;
+                toggled(v) => { ServerState.draft.chickens = v; ServerState.edited(); }
+            }
+            Muted { text: "While they are off, no chicken can die of neglect."; }
+        }
+        if ServerState.web-built: GroupBox {
+            title: "Web Client";
+            Muted { text: "For browsers and iPhones. Changes count after a restart."; }
+            ServerCheckBox {
+                text: "The server hosts the web client";
+                checked: ServerState.draft.web;
+                toggled(v) => { ServerState.draft.web = v; ServerState.edited(); }
+            }
+            TextRow {
+                label: "Web address";
+                tip: "Invite links for browsers begin with this";
+                placeholder: "Made from the public address";
+                enabled: ServerState.draft.web;
+                value: ServerState.draft.web-url;
+                edited(t) => { ServerState.draft.web-url = t; ServerState.edited(); }
+            }
+        }
+        GroupBox {
+            title: "Only on the Server Itself";
+            Muted { text: "A mistake here would lock everybody out, so these are changed in the configuration file."; }
+            for fact in ServerState.fixed: Fact { data: fact; }
+        }
+    }
+}
+
+export component MemoryPage inherits VerticalLayout {
+    spacing: 8px;
+    if !ServerState.settings-ready: Muted { text: "Asking the server…"; }
+    if ServerState.settings-ready: VerticalLayout {
+        spacing: 8px;
+        ReadOnlyNote { }
+        GroupBox {
+            title: "Memory for Caches";
+            Muted { text: "What people open again is kept in memory, so it need not be read and decrypted again. Room that nothing needs stays free."; }
+            TextRow {
+                label: "All caches together";
+                placeholder: "128 MB or 4 GB";
+                value: ServerState.draft.memory;
+                edited(t) => { ServerState.draft.memory = t; ServerState.edited(); }
+            }
+            if ServerState.memory-hint != "": Muted { text: ServerState.memory-hint; }
+            ServerCheckBox {
+                text: "Choose a limit for each cache";
+                checked: ServerState.draft.own-caches;
+                toggled(v) => { ServerState.draft.own-caches = v; ServerState.edited(); }
+            }
+            if !ServerState.draft.own-caches: Muted { text: ServerState.memory-shares; }
+            if ServerState.draft.own-caches: VerticalLayout {
+                spacing: 6px;
+                Muted { text: "The ones left empty share the rest."; }
+                TextRow {
+                    label: "Messages";
+                    tip: "Makes searching the chat fast";
+                    placeholder: "Automatic";
+                    value: ServerState.draft.cache-messages;
+                    edited(t) => { ServerState.draft.cache-messages = t; ServerState.edited(); }
+                }
+                TextRow {
+                    label: "Files";
+                    tip: "Pieces of files and videos that several people open";
+                    placeholder: "Automatic";
+                    value: ServerState.draft.cache-files;
+                    edited(t) => { ServerState.draft.cache-files = t; ServerState.edited(); }
+                }
+                TextRow {
+                    label: "Preview pictures";
+                    placeholder: "Automatic";
+                    value: ServerState.draft.cache-thumbnails;
+                    edited(t) => { ServerState.draft.cache-thumbnails = t; ServerState.edited(); }
+                }
+                TextRow {
+                    label: "Database";
+                    placeholder: "Automatic";
+                    value: ServerState.draft.cache-database;
+                    edited(t) => { ServerState.draft.cache-database = t; ServerState.edited(); }
+                }
+            }
+        }
+        if ServerState.caches.length > 0: GroupBox {
+            title: "In Use Now";
+            for cache in ServerState.caches: Fact { data: cache; }
+        }
+    }
+}

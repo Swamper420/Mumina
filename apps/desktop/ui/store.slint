@@ -28,6 +28,7 @@ export struct TreeRow {
     self-deafened: bool,
     server-muted: bool,
     is-admin: bool,
+    is-superuser: bool,
     is-bot: bool,
     local-muted: bool,
     local-volume: int,
@@ -241,6 +242,9 @@ export global Store {
     in property <bool> update-installing;
     in-out property <bool> update-dismissed;
     in property <bool> server-requires-update;
+    // Something the server tells everyone, and the seconds until it happens (-1 = unknown).
+    in property <string> server-notice;
+    in-out property <int> server-notice-seconds: -1;
     in property <string> server-update-text;
 
     // --- Errors / notices ---
@@ -482,6 +486,8 @@ export global MenuState {
     in property <string> username;
     // Another device of the account signed in here.
     in property <bool> own-account;
+    // A SuperUser, and we are only an admin.
+    in property <bool> out-of-reach;
     in property <[MoveTarget]> move-targets;
     // Of the channel, or the one the peer is in (-1 = none).
     in property <int> channel-id;

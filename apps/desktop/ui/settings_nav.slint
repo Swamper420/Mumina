@@ -1,0 +1,40 @@
+// A tab in the column on the left of the Settings dialog.
+
+import { Theme } from "theme.slint";
+import { Icon, UiSound } from "widgets.slint";
+
+export component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active;
+    callback clicked();
+    height: 24px;
+    background: root.active ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.border-accent.with-alpha(0.5);
+    border-radius: 2px;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 7px;
+        Icon {
+            source: root.icon;
+            tone: root.active ? Theme.text-accent : Theme.text-muted;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if !root.active { UiSound.play(6); }
+            root.clicked();
+        }
+    }
+}

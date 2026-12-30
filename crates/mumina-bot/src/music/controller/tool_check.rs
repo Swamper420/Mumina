@@ -20,6 +20,10 @@ const TICK: Duration = Duration::from_secs(10);
 /// `yt-dlp` itself calls a version old after this many days.
 const OLD_AFTER_DAYS: u64 = 90;
 
+/// `yt-dlp` runs YouTube's own scripts with it.
+const NO_DENO: &str =
+    "Deno is not installed on the bot's computer, so some songs from YouTube may not load.";
+
 /// What the last look at `yt-dlp` found.
 #[derive(Debug, Default)]
 pub(super) struct ToolState {
@@ -65,15 +69,16 @@ impl MusicBotCore {
             self.resolver.use_tool(old);
             version = self.resolver.version().await;
         }
+        let has_js_runtime = has_js_runtime().await;
         let warning = match &version {
             Ok(version) => version
                 .as_deref()
-                .and_then(|v| age_warning(v, today, self.manager.is_some())),
+                .and_then(|v| age_warning(v, today, self.manager.is_some()))
+                .or_else(|| (!has_js_runtime).then(|| NO_DENO.to_string())),
             Err(err) => Some(clip_panel_text(&format!(
                 "New songs can't be loaded, because yt-dlp does not run on the bot's computer: {err}"
             ))),
         };
-        let has_js_runtime = has_js_runtime().await;
 
         let mut tool = self.tool.lock().await;
         if let Some(text) = warning

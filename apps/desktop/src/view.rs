@@ -131,6 +131,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     crate::settings_ui::on_snapshot(&app.model.settings, &snap);
     crate::connect::on_snapshot(app, &snap);
     crate::account::on_snapshot(&app.model.account, &snap);
+    crate::server::on_snapshot(&app.model.server, &snap);
     crate::files::on_snapshot(&app.model.files, &snap);
     crate::music::on_snapshot(&app.model.music, &snap);
     #[cfg(feature = "games")]
@@ -352,6 +353,7 @@ fn peer_row(
         self_deafened: p.self_deafened,
         server_muted: p.server_muted,
         is_admin: p.is_admin,
+        is_superuser: p.is_superuser,
         is_bot: p.is_bot,
         local_muted: p.local_muted,
         local_volume: i32::from(p.local_volume_pct),

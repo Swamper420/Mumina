@@ -9,6 +9,7 @@ import { ConnectKind, ConnectState } from "connect_state.slint";
 import { ConnectDialog } from "connect_dialog.slint";
 import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
+import { ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart } from "server_state.slint";
 import { SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase } from "sounds_state.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
@@ -22,7 +23,7 @@ import { FullVideo, FullVideoPlayer, FullVideoSource, FullVideoVoice, FullView }
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music.slint";
-export { FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
+export { FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -159,6 +160,14 @@ export component AppWindow inherits Window {
         }
         if SettingsState.open && AccountState.confirm-open {
             AccountState.cancel-confirm();
+            return true;
+        }
+        if SettingsState.open && ServerState.confirm-open {
+            ServerState.cancel-confirm();
+            return true;
+        }
+        if SettingsState.open && SettingsState.tab == "server" && Theme.touch {
+            SettingsState.tab = "general";
             return true;
         }
         if SettingsState.open && !SettingsState.capturing-hotkey {
@@ -385,6 +394,19 @@ export component AppWindow inherits Window {
                     text: Store.server-update-text;
                     tone: Theme.text-warn;
                     closable: false;
+                }
+                if Store.connected && Store.server-notice != "": Banner {
+                    text: Store.server-notice + (Store.server-notice-seconds < 0 ? ""
+                        : Store.server-notice-seconds >= 120 ? " " + ceil(Store.server-notice-seconds / 60) + " minutes left."
+                        : " " + Store.server-notice-seconds + " seconds left.")
+                        + " Mumina connects again by itself.";
+                    tone: Theme.text-warn;
+                    closable: false;
+                    Timer {
+                        interval: 1s;
+                        running: Store.server-notice-seconds > 0;
+                        triggered => { Store.server-notice-seconds -= 1; }
+                    }
                 }
                 HorizontalLayout {
                     vertical-stretch: 1;

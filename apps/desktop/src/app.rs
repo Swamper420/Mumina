@@ -179,6 +179,7 @@ pub struct Main {
     pub chat: Rc<ChatPresenter>,
     pub account: Rc<AccountInvitesPresenter>,
     pub settings: Rc<SettingsPresenter>,
+    pub server: Rc<ServerPresenter>,
     pub music: Rc<MusicPresenter>,
     pub files: Rc<FilesPresenter>,
     pub viewers: Rc<crate::video::Viewers>,
@@ -190,6 +191,7 @@ pub type MainPresenter = Presenter<Main>;
 pub type ChatPresenter = Presenter<crate::chat::ChatModel>;
 pub type AccountInvitesPresenter = Presenter<RefCell<crate::account::AccountUi>>;
 pub type SettingsPresenter = Presenter<RefCell<crate::settings_ui::SettingsUi>>;
+pub type ServerPresenter = Presenter<RefCell<crate::server::ServerUi>>;
 pub type MusicPresenter = Presenter<crate::music::MusicUi>;
 pub type FilesPresenter = Presenter<RefCell<Option<Rc<crate::files::FilesUi>>>>;
 #[cfg(feature = "games")]
@@ -215,6 +217,7 @@ impl MainPresenter {
                 chat: ChatPresenter::bind(&context, Default::default()),
                 settings: SettingsPresenter::bind(&context, Default::default()),
                 account: AccountInvitesPresenter::bind(&context, Default::default()),
+                server: ServerPresenter::bind(&context, Default::default()),
                 music: MusicPresenter::bind(&context, Default::default()),
                 files: FilesPresenter::bind(&context, Default::default()),
                 viewers: crate::video::Viewers::new(context.ctrl.video_hub(), context.rt.clone()),
@@ -254,6 +257,7 @@ pub fn install(app: &Rc<MainPresenter>) {
     crate::connect::install(app);
     crate::account::install(&app.model.account);
     crate::settings_ui::install(&app.model.settings);
+    crate::server::install(&app.model.server);
     crate::media::install(app);
     crate::files::install(&app.model.files);
     crate::music::install(&app.model.music);
@@ -317,7 +321,10 @@ fn on_event(app: &Rc<MainPresenter>, event: ControllerEvent) {
         ControllerEvent::Account(event) => crate::account::on_event(&app.model.account, event),
         ControllerEvent::ShareSetupChanged(setup) => crate::share::on_setup(app, *setup),
         ControllerEvent::SharedFilesChanged => crate::files::on_changed(&app.model.files),
-        ControllerEvent::BotPanelsChanged => crate::music::on_changed(&app.model.music),
+        ControllerEvent::BotPanelsChanged => {
+            crate::music::on_changed(&app.model.music);
+            crate::server::on_panels_changed(&app.model.server);
+        }
     }
 }
 

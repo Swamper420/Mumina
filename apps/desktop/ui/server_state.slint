@@ -1,0 +1,244 @@
+// Running the server from the app, for SuperUsers (`src/server/`). Settings are typed here and
+// sent only with Save; everything else happens at once.
+
+import { AeroLineEdit } from "widgets.slint";
+
+export enum ServerPage { overview, settings, memory, storage, backups, updates, bot, statistics, changes }
+
+// Follows the draft, also after Discard.
+export component ServerLineEdit inherits AeroLineEdit {
+    in property <string> value;
+    text: root.value;
+    changed value => {
+        if root.text != root.value { root.text = root.value; }
+    }
+}
+
+// What a SuperUser can change. Amounts are typed with their unit ("4 GB").
+export struct ServerData {
+    name: string,
+    // Empty = no limit.
+    max-users: string,
+    upload-limit: string,
+    storage-limit: string,
+    // Mbit/s, empty = no limit.
+    share-limit: string,
+    allow-bots: bool,
+    member-invites: bool,
+    public-host: string,
+    games: bool,
+    racing: bool,
+    draw: bool,
+    chickens: bool,
+    web: bool,
+    web-url: string,
+    memory: string,
+    // Each cache has its own limit, instead of sharing the total by itself.
+    own-caches: bool,
+    cache-messages: string,
+    cache-files: string,
+    cache-thumbnails: string,
+    cache-database: string,
+    // Index into `ServerState.backup-periods`.
+    backup-period: int,
+    backup-keep: int,
+    backup-first: bool,
+    updates-by-hand: bool,
+}
+
+export struct BotData {
+    // Index into `ServerState.bot-channels`.
+    channel: int,
+    nickname: string,
+    prefix: string,
+    bitrate: int,
+    // Empty = no limit.
+    cache-limit: string,
+    max-playlist: int,
+    normalize: bool,
+    autostop: bool,
+    announce: bool,
+    thumbnails: bool,
+    update-ytdlp: bool,
+}
+
+export struct ProblemRow {
+    text: string,
+    detail: string,
+    severe: bool,
+}
+
+// A label with a value, and what fills up when `level` is not negative (0..1).
+export struct FactRow {
+    label: string,
+    value: string,
+    detail: string,
+    level: float,
+}
+
+export struct BackupRow {
+    name: string,
+    title: string,
+    detail: string,
+}
+
+export struct UnlistedRow {
+    id: string,
+    name: string,
+    detail: string,
+    chosen: bool,
+}
+
+export struct ChangeRow {
+    what: string,
+    detail: string,
+}
+
+// One day. `a` and `b` (stacked on it) are parts of the chart's height.
+export struct DayBar {
+    a: float,
+    b: float,
+    // Under the bar, where there is room for one.
+    label: string,
+    // The numbers, for the pointer.
+    tip: string,
+}
+
+export struct DayChart {
+    title: string,
+    // What the whole time adds up to.
+    summary: string,
+    // The value at the top of the chart.
+    top: string,
+    // Names of `a` and `b`; empty for a chart of one thing.
+    legend-a: string,
+    legend-b: string,
+    days: [DayBar],
+}
+
+export global ServerState {
+    // The connected server lets this account run it. Stays while the server restarts.
+    in property <bool> available;
+    in property <bool> connected;
+    in-out property <ServerPage> page;
+    in-out property <string> error;
+    // What was done last.
+    in property <string> message;
+    // An action is on its way to the server.
+    in property <bool> busy;
+
+    // --- Settings, on several pages ---
+    in-out property <ServerData> draft;
+    in property <bool> settings-ready;
+    in property <bool> dirty;
+    // Why the draft cannot be saved, empty when it can.
+    in property <string> problem;
+    // Why nothing can be saved on this server.
+    in property <string> read-only;
+    in property <bool> games-built;
+    in property <bool> web-built;
+    // Settings that are only changed on the server itself.
+    in property <[FactRow]> fixed;
+    in property <[string]> backup-periods;
+    // What the memory settings of the draft come down to.
+    in property <string> memory-shares;
+    in property <string> memory-hint;
+
+    // --- Overview ---
+    in property <[ProblemRow]> problems;
+    in property <[FactRow]> facts;
+    in property <[FactRow]> meters;
+    in property <[FactRow]> caches;
+    in property <bool> overview-ready;
+    // Seconds until the restart somebody asked for, or -1.
+    in-out property <int> restart-in: -1;
+    in property <bool> restart-needed;
+    in-out property <int> restart-delay: 1;
+    in property <[string]> restart-delays;
+
+    // --- Storage ---
+    in property <string> storage-text;
+    in property <float> storage-level;
+    in property <[UnlistedRow]> unlisted;
+    in property <bool> unlisted-ready;
+    in property <string> unlisted-text;
+    in property <int> unlisted-chosen;
+    in property <string> chosen-text;
+
+    // --- Backups ---
+    in property <[BackupRow]> backups;
+    in property <bool> backups-ready;
+    in property <bool> backing-up;
+
+    // --- Updates ---
+    in property <[FactRow]> versions;
+    in property <string> update-text;
+    in property <bool> updater-found;
+    in property <bool> can-update;
+    in property <bool> updating;
+
+    // --- Music bot ---
+    in property <[string]> bots;
+    in-out property <int> bot-index;
+    in-out property <BotData> bot;
+    in property <bool> bot-ready;
+    in property <bool> bot-dirty;
+    in property <string> bot-problem;
+    in property <[string]> bot-channels;
+    // From one playlist link.
+    in property <int> most-songs: 1000;
+    in property <string> bot-text;
+    in property <bool> has-cookies;
+    in property <string> ytdlp-text;
+    in property <bool> ytdlp-warn;
+    in property <string> ytdlp-error;
+    in property <bool> ytdlp-new;
+    in property <bool> bot-busy;
+
+    // --- Statistics ---
+    in-out property <int> period;
+    in property <[string]> periods;
+    in property <[DayChart]> charts;
+    in property <[FactRow]> by-person;
+    in property <[FactRow]> by-type;
+    in property <bool> statistics-ready;
+
+    // --- Changes ---
+    in property <[ChangeRow]> changes;
+    in property <bool> changes-ready;
+    in property <bool> more-changes;
+
+    // --- Question before something that cannot be undone ---
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+    in property <bool> confirm-danger;
+
+    // Read what the page shows.
+    callback page-changed();
+    // The overview is on screen: read it again.
+    callback refresh();
+    callback edited();
+    callback save();
+    callback discard();
+    callback restart();
+    callback cancel-restart();
+    callback choose-unlisted(int, bool);
+    callback choose-all-unlisted(bool);
+    callback ask-delete-unlisted();
+    callback back-up();
+    callback ask-delete-backup(string);
+    callback check-updates();
+    callback ask-install();
+    callback bot-chosen();
+    callback bot-edited();
+    callback pick-cookies();
+    callback remove-cookies();
+    callback check-ytdlp();
+    callback update-ytdlp();
+    callback period-chosen();
+    callback load-more-changes();
+    callback confirm();
+    callback cancel-confirm();
+}

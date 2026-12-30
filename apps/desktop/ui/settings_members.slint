@@ -155,12 +155,24 @@ component MemberActions inherits VerticalLayout {
                 AccountState.set-muted(root.data.id, !root.data.muted);
             }
         }
-        if !root.data.bot && !root.data.disabled: AeroButton {
+        if !root.data.bot && !root.data.disabled && !root.data.superuser: AeroButton {
             compact: true;
             icon: @image-url("icons/shield.svg");
             text: root.data.admin ? "Remove Admin..." : "Make Admin...";
             clicked => {
                 AccountState.ask-set-admin(root.data.id, !root.data.admin);
+            }
+        }
+    }
+    if AccountState.can-make-superusers && root.data.admin && !root.data.disabled: HorizontalLayout {
+        alignment: end;
+        AeroButton {
+            compact: true;
+            icon: @image-url("icons/key.svg");
+            text: root.data.superuser ? "Remove SuperUser..." : "Make SuperUser...";
+            tip: "SuperUsers run the whole server: settings, updates, backups";
+            clicked => {
+                AccountState.ask-set-superuser(root.data.id, !root.data.superuser);
             }
         }
     }
@@ -224,8 +236,8 @@ component AccountView inherits VerticalLayout {
             }
         }
         if root.data.admin: Tag {
-            text: "ADMIN";
-            tone: Theme.led-warn;
+            text: root.data.superuser ? "SUPERUSER" : "ADMIN";
+            tone: root.data.superuser ? Theme.accent-party : Theme.led-warn;
         }
         if root.data.bot: Tag {
             text: "BOT";
@@ -239,7 +251,7 @@ component AccountView inherits VerticalLayout {
             text: "BANNED";
             tone: Theme.led-danger;
         }
-        if !root.data.is-self: VerticalLayout {
+        if !root.data.is-self && !root.data.out-of-reach: VerticalLayout {
             alignment: center;
             AeroButton {
                 compact: true;
@@ -252,7 +264,7 @@ component AccountView inherits VerticalLayout {
             }
         }
     }
-    if !root.data.is-self && AccountState.managed == root.data.id: MemberActions {
+    if !root.data.is-self && !root.data.out-of-reach && AccountState.managed == root.data.id: MemberActions {
         data: root.data;
     }
 }

@@ -186,9 +186,9 @@ component PeerRowView inherits Rectangle {
             tip: "Automated bot account";
         }
         if root.data.is-admin: Tag {
-            text: "A";
-            tone: Theme.led-warn;
-            tip: "Server admin";
+            text: root.data.is-superuser ? "S" : "A";
+            tone: root.data.is-superuser ? Theme.accent-party : Theme.led-warn;
+            tip: root.data.is-superuser ? "SuperUser: runs the server" : "Server admin";
         }
         if root.data.server-muted: Tag {
             text: "SM";

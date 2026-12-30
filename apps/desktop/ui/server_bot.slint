@@ -1,0 +1,161 @@
+// Settings → Server → Music Bot: its settings, YouTube cookies and yt-dlp.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroComboBox, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
+import { ServerState } from "server_state.slint";
+import { Note, ServerCheckBox, TextRow } from "server_widgets.slint";
+
+component DownloadBox inherits GroupBox {
+    title: "yt-dlp";
+    Muted { text: "The bot loads songs with this program. When YouTube changes, an old version stops working."; }
+    Note {
+        icon: ServerState.ytdlp-warn ? @image-url("icons/warn.svg") : @image-url("icons/info.svg");
+        tone: ServerState.ytdlp-warn ? Theme.text-warn : Theme.text;
+        text: ServerState.ytdlp-text;
+    }
+    if ServerState.ytdlp-error != "": Note {
+        icon: @image-url("icons/warn.svg");
+        tone: Theme.text-danger;
+        text: ServerState.ytdlp-error;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        AeroButton {
+            icon: @image-url("icons/refresh.svg");
+            text: "Check";
+            tip: "Ask which release is the newest";
+            enabled: ServerState.connected && !ServerState.bot-busy;
+            clicked => { ServerState.check-ytdlp(); }
+        }
+        AeroButton {
+            icon: @image-url("icons/download.svg");
+            text: ServerState.bot-busy ? "Working…" : "Update yt-dlp";
+            tip: "The bot downloads the official program, checks it, and uses it from then on";
+            primary: ServerState.ytdlp-new;
+            enabled: ServerState.connected && !ServerState.bot-busy;
+            clicked => { ServerState.update-ytdlp(); }
+        }
+    }
+    ServerCheckBox {
+        text: "Look for a new one every day and install it";
+        checked: ServerState.bot.update-ytdlp;
+        toggled(v) => { ServerState.bot.update-ytdlp = v; ServerState.bot-edited(); }
+    }
+}
+
+component CookiesBox inherits GroupBox {
+    title: "YouTube Cookies";
+    Muted { text: "Only needed when YouTube asks the bot to sign in. Use the cookies.txt of an account made for the bot: whoever has this file is signed in as that account."; }
+    Text {
+        text: ServerState.has-cookies ? "The bot has cookies." : "The bot has no cookies from the app.";
+        color: Theme.text;
+        font-size: Theme.font-size;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        AeroButton {
+            icon: @image-url("icons/upload.svg");
+            text: "Choose cookies.txt...";
+            enabled: ServerState.connected && !ServerState.bot-busy;
+            clicked => { ServerState.pick-cookies(); }
+        }
+        if ServerState.has-cookies: AeroButton {
+            icon: @image-url("icons/trash.svg");
+            danger: true;
+            text: "Remove";
+            enabled: ServerState.connected && !ServerState.bot-busy;
+            clicked => { ServerState.remove-cookies(); }
+        }
+    }
+}
+
+export component BotPage inherits VerticalLayout {
+    spacing: 8px;
+    if ServerState.bots.length > 1: FieldRow {
+        label: "Bot";
+        AeroComboBox {
+            horizontal-stretch: 1;
+            model: ServerState.bots;
+            current-index <=> ServerState.bot-index;
+            selected => { ServerState.bot-chosen(); }
+        }
+    }
+    if ServerState.bot-text != "": Muted { text: ServerState.bot-text; }
+    if ServerState.bot-ready: GroupBox {
+        title: "Music Bot";
+        TextRow {
+            label: "Name";
+            value: ServerState.bot.nickname;
+            edited(t) => { ServerState.bot.nickname = t; ServerState.bot-edited(); }
+        }
+        FieldRow {
+            label: "Voice channel";
+            AeroComboBox {
+                horizontal-stretch: 1;
+                controlled: true;
+                model: ServerState.bot-channels;
+                current-index: ServerState.bot.channel;
+                selected(i) => { ServerState.bot.channel = i; ServerState.bot-edited(); }
+            }
+        }
+        TextRow {
+            label: "Chat commands begin with";
+            value: ServerState.bot.prefix;
+            edited(t) => { ServerState.bot.prefix = t; ServerState.bot-edited(); }
+        }
+        NumberRow {
+            label: "Sound quality";
+            unit: "kbps";
+            minimum: 32;
+            maximum: 256;
+            step: 8;
+            value: ServerState.bot.bitrate;
+            changed(v) => { ServerState.bot.bitrate = round(v); ServerState.bot-edited(); }
+        }
+        ServerCheckBox {
+            text: "Make all songs equally loud";
+            checked: ServerState.bot.normalize;
+            toggled(v) => { ServerState.bot.normalize = v; ServerState.bot-edited(); }
+        }
+        ServerCheckBox {
+            text: "Stop when everyone has left the channel";
+            checked: ServerState.bot.autostop;
+            toggled(v) => { ServerState.bot.autostop = v; ServerState.bot-edited(); }
+        }
+        ServerCheckBox {
+            text: "Write in the chat when a song starts";
+            checked: ServerState.bot.announce;
+            toggled(v) => { ServerState.bot.announce = v; ServerState.bot-edited(); }
+        }
+        ServerCheckBox {
+            text: "Add the cover to those messages";
+            enabled: ServerState.bot.announce;
+            checked: ServerState.bot.thumbnails;
+            toggled(v) => { ServerState.bot.thumbnails = v; ServerState.bot-edited(); }
+        }
+    }
+    if ServerState.bot-ready: GroupBox {
+        title: "Saved Songs";
+        TextRow {
+            label: "Most disk space";
+            tip: "The songs nobody played for the longest time go first";
+            placeholder: "No limit";
+            value: ServerState.bot.cache-limit;
+            edited(t) => { ServerState.bot.cache-limit = t; ServerState.bot-edited(); }
+        }
+        Muted { text: "A smaller limit deletes songs as soon as it is saved. They are downloaded again when somebody plays them."; }
+        NumberRow {
+            label: "Songs from one playlist link";
+            minimum: 50;
+            maximum: ServerState.most-songs;
+            step: 50;
+            value: ServerState.bot.max-playlist;
+            changed(v) => { ServerState.bot.max-playlist = round(v); ServerState.bot-edited(); }
+        }
+    }
+    if ServerState.bot-ready: DownloadBox { }
+    if ServerState.bot-ready: CookiesBox { }
+}
