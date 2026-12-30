@@ -39,7 +39,8 @@ pub(super) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
              role INTEGER NOT NULL,
              created_at_ms INTEGER NOT NULL,
              disabled_at_ms INTEGER,
-             muted_at_ms INTEGER
+             muted_at_ms INTEGER,
+             superuser INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS account_devices (
              device_pubkey BLOB PRIMARY KEY,
@@ -67,15 +68,20 @@ pub(super) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     add_columns(conn)
 }
 
-/// Columns that databases from before v9.3 lack.
+/// Columns that older databases lack: `muted_at_ms` before v9.3, `superuser` before v10.2.
 pub(crate) fn add_columns(conn: &Connection) -> rusqlite::Result<()> {
-    let has_muted: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'muted_at_ms')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has_muted {
-        conn.execute_batch("ALTER TABLE accounts ADD COLUMN muted_at_ms INTEGER;")?;
+    for (name, kind) in [
+        ("muted_at_ms", "INTEGER"),
+        ("superuser", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('accounts') WHERE name = ?1)",
+            [name],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            conn.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {name} {kind};"))?;
+        }
     }
     Ok(())
 }
@@ -88,6 +94,8 @@ pub(crate) struct Account {
     pub(crate) role: Role,
     pub(crate) disabled: bool,
     pub(crate) muted: bool,
+    /// Runs the server itself. Always an admin too, so an older server treats it as one.
+    pub(crate) superuser: bool,
 }
 
 /// A device that proved which account it belongs to.
@@ -210,16 +218,19 @@ pub(crate) fn clean_device_label(raw: &str) -> String {
 }
 
 const ACCOUNT_COLUMNS: &str =
-    "account_id, username, display_name, role, disabled_at_ms, muted_at_ms";
+    "account_id, username, display_name, role, disabled_at_ms, muted_at_ms, superuser";
 
 fn read_account(row: &Row<'_>) -> rusqlite::Result<Account> {
+    let role = role_from_db(row.get(3)?);
     Ok(Account {
         id: row.get(0)?,
         username: row.get(1)?,
         display_name: row.get(2)?,
-        role: role_from_db(row.get(3)?),
+        role,
         disabled: row.get::<_, Option<i64>>(4)?.is_some(),
         muted: row.get::<_, Option<i64>>(5)?.is_some(),
+        // An older server may have changed the role without knowing about this.
+        superuser: role == Role::Admin && row.get(6)?,
     })
 }
 
@@ -496,21 +507,24 @@ pub(crate) fn list_accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountIn
                   WHERE d.account_id = a.account_id AND d.revoked_at_ms IS NULL),
                 a.muted_at_ms,
                 (SELECT MAX(last_seen_ms) FROM account_devices d
-                  WHERE d.account_id = a.account_id)
+                  WHERE d.account_id = a.account_id),
+                a.superuser
          FROM accounts a ORDER BY a.username",
     )?
     .query_map([], |r| {
+        let role = role_from_db(r.get(3)?);
         Ok(AccountInfo {
             account_id: r.get(0)?,
             username: r.get(1)?,
             display_name: r.get(2)?,
-            role: role_from_db(r.get(3)?),
+            role,
             created_at_ms: millis(r.get(4)?),
             disabled: r.get::<_, Option<i64>>(5)?.is_some(),
             device_count: r.get(6)?,
             online: false,
             muted: r.get::<_, Option<i64>>(7)?.is_some(),
             last_seen_ms: millis(r.get::<_, Option<i64>>(8)?.unwrap_or(0)),
+            superuser: role == Role::Admin && r.get(9)?,
         })
     })?
     .collect()
@@ -550,14 +564,62 @@ pub(crate) fn set_role(
         keep_an_admin(&tx, target)?;
     }
     tx.execute(
-        "UPDATE accounts SET role = ?2 WHERE account_id = ?1",
-        params![target, role_to_db(role)],
+        "UPDATE accounts SET role = ?2, superuser = superuser AND ?2 = ?3 WHERE account_id = ?1",
+        params![target, role_to_db(role), ROLE_ADMIN],
     )?;
     if before.role == Role::Admin && role != Role::Admin {
         revoke_invites_of_account(&tx, target, now_ms)?;
     }
     tx.commit()?;
     Ok(())
+}
+
+/// Let an account run the server, which makes it an admin too, or not anymore.
+pub(crate) fn set_superuser(
+    conn: &Connection,
+    target: &AccountId,
+    on: bool,
+    now_ms: i64,
+) -> Result<(), ServerError> {
+    let refuse = |message: &str| Err(ServerError::Store(message.to_string()));
+    let tx = immediate(conn)?;
+    let Some(before) = account(&tx, target)? else {
+        return found(0, "account");
+    };
+    if on && before.role == Role::Bot {
+        return refuse("A bot cannot be a SuperUser.");
+    }
+    if on && before.disabled {
+        return refuse("This account is banned.");
+    }
+    if on && !before.superuser {
+        // Any admin could make these. Whoever holds one could still sign in as this account.
+        tx.execute(
+            "UPDATE invites SET revoked_at_ms = ?1
+             WHERE target_account = ?2 AND revoked_at_ms IS NULL",
+            params![now_ms, target],
+        )?;
+        tx.execute(
+            "UPDATE accounts SET role = ?2 WHERE account_id = ?1",
+            params![target, ROLE_ADMIN],
+        )?;
+    }
+    tx.execute(
+        "UPDATE accounts SET superuser = ?2 WHERE account_id = ?1",
+        params![target, on],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Whether another enabled account than `target` is a SuperUser.
+pub(crate) fn has_other_superuser(conn: &Connection, target: &AccountId) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE superuser AND role = ?2
+                       AND disabled_at_ms IS NULL AND account_id != ?1)",
+        params![target, ROLE_ADMIN],
+        |r| r.get(0),
+    )
 }
 
 /// Disable an account and revoke the invites it made, or enable it again.
@@ -683,14 +745,25 @@ impl ServerStore {
         .map_err(|e| ServerError::Store(format!("account task failed: {e}")))?
     }
 
-    /// Number of accounts, and whether one of them is an enabled admin. Blocking.
-    pub(crate) fn account_overview_sync(&self) -> Result<(u32, bool), ServerError> {
+    /// Number of accounts, whether one of them is an enabled admin, and whether one is a
+    /// SuperUser. Blocking.
+    pub(crate) fn account_overview_sync(&self) -> Result<(u32, bool, bool), ServerError> {
         let conn = self
             .inner
             .conn
             .lock()
             .map_err(|_| ServerError::Store("sqlite mutex poisoned".into()))?;
         let count = conn.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0))?;
-        Ok((count, has_admin(&conn)?))
+        let has_superuser = has_other_superuser(&conn, &[0; 32])?;
+        Ok((count, has_admin(&conn)?, has_superuser))
+    }
+
+    /// Accounts that can sign in.
+    pub(crate) async fn account_count(&self) -> Result<u32, ServerError> {
+        self.accounts_db(|conn, _| {
+            let sql = "SELECT COUNT(*) FROM accounts WHERE disabled_at_ms IS NULL";
+            Ok(conn.query_row(sql, [], |r| r.get(0))?)
+        })
+        .await
     }
 }

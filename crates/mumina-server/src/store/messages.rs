@@ -34,6 +34,7 @@ fn clear(
     let (nonce, ciphertext) = inner
         .storage_key
         .encrypt_message(channel_id, message_id, sender, b"")?;
+    inner.caches.messages.remove(&message_id);
     tx.execute(
         "UPDATE messages
          SET body_nonce = ?1, body_ciphertext = ?2, deleted_at_ms = ?3, attachment_id = NULL

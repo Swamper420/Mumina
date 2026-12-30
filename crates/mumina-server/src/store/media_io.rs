@@ -21,10 +21,10 @@ impl ServerStore {
         if byte_len == 0 {
             return Err(ServerError::Store("cannot upload empty file".into()));
         }
-        if byte_len > self.inner.max_upload_bytes {
+        if byte_len > self.inner.max_upload_bytes() {
             return Err(ServerError::Store(format!(
                 "file size ({byte_len} bytes) exceeds max_upload_bytes ({})",
-                self.inner.max_upload_bytes
+                self.inner.max_upload_bytes()
             )));
         }
 
@@ -37,7 +37,7 @@ impl ServerStore {
             let used_u64 = blobs::total_unique_storage_bytes(&conn)?;
             inner
                 .uploads
-                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes)
+                .check_quota(used_u64, byte_len, inner.max_media_storage_bytes())
                 .map_err(ServerError::Store)
         })
         .await
@@ -56,7 +56,7 @@ impl ServerStore {
         expected_sha256: [u8; 32],
         mut chunk_rx: mpsc::Receiver<Vec<u8>>,
     ) -> Result<AttachmentMetaDto, ServerError> {
-        if expected_byte_len == 0 || expected_byte_len > self.inner.max_upload_bytes {
+        if expected_byte_len == 0 || expected_byte_len > self.inner.max_upload_bytes() {
             return Err(ServerError::Store(format!(
                 "invalid upload byte_len {expected_byte_len}"
             )));
@@ -149,7 +149,7 @@ impl ServerStore {
                     .reserve(
                         blobs::total_unique_storage_bytes(&conn)?,
                         expected_byte_len,
-                        inner.max_media_storage_bytes,
+                        inner.max_media_storage_bytes(),
                     )
                     .map_err(ServerError::Store)?
             };

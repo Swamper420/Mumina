@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
+use mumina_update::control::{self, Action, Request, Status};
 use mumina_update::release::{DEFAULT_REPO, Http};
 use mumina_update::signature::MAX_SIGNATURE_BYTES;
 use mumina_update::state::default_state_dir;
@@ -60,6 +61,10 @@ struct Cli {
     /// Where to keep the update state (default: `$STATE_DIRECTORY` or /var/lib/mumina-update).
     #[arg(long)]
     state_dir: Option<PathBuf>,
+    /// File in which the server says when its updates may be installed. While that server runs,
+    /// they wait until it asks for them.
+    #[arg(long, default_value = "/var/lib/mumina/update/request")]
+    control_file: PathBuf,
     /// Seconds restarted services must stay up before an update counts as good.
     #[arg(long, default_value_t = 10)]
     health_wait_secs: u64,
@@ -145,15 +150,80 @@ fn run(cli: &Cli) -> Result<(), UpdateError> {
 
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
     let mut state = UpdateState::load(&state_dir);
+    let request = server_request(cli, &targets);
+    let asked = request.is_some_and(|r| r.action != Action::None && r.id > state.handled_request);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let since = now.saturating_sub(state.last_check_unix);
-    if !cli.force && !cli.check && since < MIN_CHECK_INTERVAL_SECS {
+    if !cli.force && !cli.check && !asked && since < MIN_CHECK_INTERVAL_SECS {
         info!("last checked {since} s ago; skipping (use --force to check now)");
         return Ok(());
     }
 
+    let mut latest = None;
+    let result = update_all(cli, &targets, arch, &mut state, request, now, &mut latest);
+    if cli.check {
+        return result;
+    }
+    if let Some(request) = request {
+        state.handled_request = request.id;
+    }
+    save_state(&state, &state_dir);
+    let installed = |bundle| {
+        let target = targets.iter().find(|t| t.bundle == bundle)?;
+        Some(target.layout.installed_version()?.to_string())
+    };
+    let bad = latest.iter().filter(|v| {
+        let is_bad = |t: &Target| state.is_bad(t.bundle, v);
+        targets.iter().any(is_bad)
+    });
+    let status = Status {
+        checked_ms: now * 1000,
+        bad: bad.map(ToString::to_string).collect(),
+        latest: latest.as_ref().map(ToString::to_string),
+        server: installed(Bundle::Server),
+        bot: installed(Bundle::Bot),
+        handled: state.handled_request,
+        managed: request.is_some(),
+        error: result.as_ref().err().map(ToString::to_string),
+    };
+    if let Err(err) = status.save(&state_dir) {
+        warn!("could not write the report for the server: {err}");
+    }
+    result
+}
+
+/// What the server asks for, if one is running here that wants to decide.
+fn server_request(cli: &Cli, targets: &[Target]) -> Option<Request> {
+    let request = Request::read(&cli.control_file)?;
+    let server = targets.iter().find(|t| t.bundle == Bundle::Server);
+    let units = match server {
+        Some(target) => target.units.clone(),
+        // Only the bots come from a release here.
+        None => cli
+            .server_units
+            .clone()
+            .unwrap_or_else(|| Bundle::Server.default_units()),
+    };
+    if units.iter().any(|unit| systemd::is_active(unit)) {
+        Some(request)
+    } else {
+        info!("the server is not running, so it is updated without asking");
+        None
+    }
+}
+
+/// Check for a release, set `latest` to it, and install it where that is allowed.
+fn update_all(
+    cli: &Cli,
+    targets: &[Target],
+    arch: &'static str,
+    state: &mut UpdateState,
+    request: Option<Request>,
+    now: u64,
+    latest: &mut Option<Version>,
+) -> Result<(), UpdateError> {
     let source = cli.release_url.as_deref().map_or_else(
         || ReleaseSource::github(&cli.repo),
         ReleaseSource::from_base_url,
@@ -163,11 +233,11 @@ fn run(cli: &Cli) -> Result<(), UpdateError> {
         .build()
         .map_err(|e| UpdateError::Http(format!("cannot start the async runtime: {e}")))?;
     let http = Http::new()?;
-    let latest = rt.block_on(http.latest_version(&source))?;
-    info!(%latest, "latest release");
+    let newest = rt.block_on(http.latest_version(&source))?;
+    info!(latest = %newest, "latest release");
+    *latest = Some(newest.clone());
     if !cli.check {
         state.last_check_unix = now;
-        save_state(&state, &state_dir);
     }
 
     let ctx = Context {
@@ -176,18 +246,37 @@ fn run(cli: &Cli) -> Result<(), UpdateError> {
         http,
         source,
         verifier: Verifier::release()?,
-        latest,
+        latest: newest,
         arch,
     };
+    let handled = state.handled_request;
     let mut failed = Vec::new();
-    for target in &targets {
-        if let Err(err) = update_bundle(&ctx, &mut state, target) {
+    for target in targets {
+        // The server goes first, so this is its version after its own update.
+        let server = targets
+            .iter()
+            .find(|t| t.bundle == Bundle::Server)
+            .and_then(|t| t.layout.installed_version());
+        let wait = !cli.check
+            && !cli.force
+            && !control::may_install(
+                target.bundle,
+                request,
+                handled,
+                server.as_ref(),
+                &ctx.latest,
+            );
+        if wait {
+            info!(
+                bundle = target.bundle.label(),
+                "the server decides when updates are installed"
+            );
+            continue;
+        }
+        if let Err(err) = update_bundle(&ctx, state, target) {
             error!(bundle = target.bundle.label(), "{err}");
             failed.push(target.bundle.label());
         }
-    }
-    if !cli.check {
-        save_state(&state, &state_dir);
     }
     if failed.is_empty() {
         Ok(())

@@ -12,6 +12,7 @@
 pub mod assets;
 pub mod ca;
 pub mod media;
+pub(crate) mod traffic;
 pub mod ws;
 pub mod wt;
 
@@ -66,15 +67,16 @@ pub(crate) struct WebGateway {
 
 impl WebGateway {
     pub(crate) async fn bind(shared: Shared) -> Result<Self, ServerError> {
-        let listen_addr = shared.config.web.listen_addr;
+        let config = shared.config.get();
+        let listen_addr = config.web.listen_addr;
         let tcp_listener = TcpListener::bind(listen_addr).await?;
         let bound_addr = tcp_listener.local_addr()?;
 
         let (tls_acceptor, wt_endpoint, local_ca_pem, local_ca_der) =
-            if shared.config.web.behind_reverse_proxy {
+            if config.web.behind_reverse_proxy {
                 (None, None, None, None)
             } else {
-                let tls: WebTlsMaterial = load_or_create_web_tls(&shared.config)?;
+                let tls: WebTlsMaterial = load_or_create_web_tls(&config)?;
                 let https_cfg = tls.build_https_rustls_config()?;
                 let acceptor = TlsAcceptor::from(Arc::new(https_cfg));
                 let wt_ep = match wt::bind_webtransport(bound_addr, &tls) {
@@ -181,7 +183,7 @@ fn build_router(state: WebAppState) -> Router {
 
 async fn get_server_info(State(app): State<WebAppState>) -> Json<ServerInfoResponse> {
     Json(ServerInfoResponse {
-        server_name: app.shared.config.server_name.clone(),
+        server_name: app.shared.config.get().server_name.clone(),
         protocol_version: PROTOCOL_VERSION,
         cert_sha256: hex::encode(app.shared.cert_sha256),
         webtransport: app.webtransport_enabled,
@@ -195,6 +197,7 @@ async fn serve_tcp_conn(
     acceptor: Option<TlsAcceptor>,
     router: Router,
 ) {
+    let stream = traffic::Counted(stream);
     let hyper_service =
         hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
             req.extensions_mut()

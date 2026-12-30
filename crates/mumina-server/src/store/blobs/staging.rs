@@ -160,11 +160,12 @@ impl ServerStore {
                 reason: "cannot upload empty file".into(),
             });
         }
-        if req.byte_len > self.inner.max_upload_bytes {
+        if req.byte_len > self.inner.max_upload_bytes() {
             return Ok(ChunkedUploadInitResponse::Err {
                 reason: format!(
                     "file size ({} bytes) exceeds max_upload_bytes ({})",
-                    req.byte_len, self.inner.max_upload_bytes
+                    req.byte_len,
+                    self.inner.max_upload_bytes()
                 ),
             });
         }
@@ -259,7 +260,7 @@ impl ServerStore {
                 let used = total_unique_storage_bytes(&conn)?;
                 match inner
                     .uploads
-                    .reserve(used, req.byte_len, inner.max_media_storage_bytes)
+                    .reserve(used, req.byte_len, inner.max_media_storage_bytes())
                 {
                     Ok(guard) => guard,
                     Err(reason) => return Ok(ChunkedUploadInitResponse::Err { reason }),

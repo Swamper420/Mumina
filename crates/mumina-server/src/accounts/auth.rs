@@ -44,7 +44,7 @@ impl Accounts {
     }
 
     async fn log_in(&self, device: PublicKeyBytes) -> Result<Login, AuthFailure> {
-        let allow_bots = self.allow_bots;
+        let allow_bots = self.config.get().allow_bots;
         self.store
             .accounts_db(move |conn, now| db::log_in(conn, &device, allow_bots, now))
             .await
@@ -58,7 +58,7 @@ impl Accounts {
         if !self.guesses().attempts.begin(address, Instant::now()) {
             return Err(AuthFailure::refused(AuthErrorCode::TooManyAttempts));
         }
-        let allow_bots = self.allow_bots;
+        let allow_bots = self.config.get().allow_bots;
         let result = self
             .store
             .accounts_db(move |conn, now| db::redeem_invite(conn, &request, allow_bots, now))
@@ -93,7 +93,7 @@ impl Accounts {
                 other => other,
             };
         };
-        let allow_bots = self.allow_bots;
+        let allow_bots = self.config.get().allow_bots;
         self.store
             .accounts_db(move |conn, now| {
                 db::pair_device(conn, &account, &device, &label, allow_bots, now)

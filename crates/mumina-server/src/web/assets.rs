@@ -83,7 +83,7 @@ pub(crate) async fn get_ca_mobileconfig(State(app): State<WebAppState>) -> Respo
         )
             .into_response();
     };
-    let plist = build_ios_mobileconfig(&app.shared.config.server_name, der);
+    let plist = build_ios_mobileconfig(&app.shared.config.get().server_name, der);
     Response::builder()
         .status(StatusCode::OK)
         .header(
@@ -100,7 +100,7 @@ pub(crate) async fn get_ca_mobileconfig(State(app): State<WebAppState>) -> Respo
 
 /// `GET /setup`: Dark Aero raw-IP certificate & iOS Home Screen installation guide.
 pub(crate) async fn get_setup_page(State(app): State<WebAppState>) -> Html<String> {
-    let name = escape_html(&app.shared.config.server_name);
+    let name = escape_html(&app.shared.config.get().server_name);
     let has_ca = app.local_ca_der.is_some();
     let ca_section = if has_ca {
         r#"<div class="card">

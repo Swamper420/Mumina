@@ -641,7 +641,10 @@ async fn a_v8_store_opens_with_its_messages_and_owners() {
     }
     let admins = [mumina_crypto::format_pubkey_fingerprint(&ann)];
     let store = ServerStore::open_with_v8_admins(&dir, 1 << 20, 1 << 24, &admins).expect("upgrade");
-    assert_eq!(store.account_overview_sync().expect("overview"), (1, true));
+    assert_eq!(
+        store.account_overview_sync().expect("overview"),
+        (1, true, false)
+    );
     let edited = store
         .edit_message(sent.id, ann, "still mine".into())
         .await

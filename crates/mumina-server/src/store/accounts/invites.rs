@@ -255,6 +255,12 @@ pub(crate) fn redeem_invite(
             if account_by_username(&tx, username)?.is_some() {
                 return Err(AuthFailure::refused(AuthErrorCode::UsernameTaken));
             }
+            // The invite that `mumina-server init` prints is for whoever sets the server up.
+            let first: bool =
+                tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM accounts)", [], |r| {
+                    r.get(0)
+                })?;
+            let by_command_line = invite.as_ref().is_some_and(|i| i.created_by.is_none());
             let id = random_bytes();
             let account = Account {
                 id,
@@ -263,16 +269,19 @@ pub(crate) fn redeem_invite(
                 role: *role,
                 disabled: false,
                 muted: false,
+                superuser: first && by_command_line && *role == Role::Admin,
             };
             tx.execute(
-                "INSERT INTO accounts (account_id, username, display_name, role, created_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO accounts
+                     (account_id, username, display_name, role, created_at_ms, superuser)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     account.id,
                     account.username,
                     account.display_name,
                     role_to_db(account.role),
-                    now_ms
+                    now_ms,
+                    account.superuser
                 ],
             )?;
             account

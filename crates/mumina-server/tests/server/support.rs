@@ -14,7 +14,7 @@ use mumina_protocol::{
     AccountEvent, AccountId, AccountRequest, AuthCredential, AuthErrorCode, ControlMessage,
     InviteKind, PeerInfo, Role, ServerCapabilities, SessionId, StreamKind,
 };
-use mumina_server::{MuminaServer, ServerConfig, ServerError, ServerStore};
+use mumina_server::{MuminaServer, ServerConfig, ServerError, ServerStore, Stopped};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -24,10 +24,10 @@ const WAIT: Duration = Duration::from_secs(40);
 pub struct Server {
     pub dir: PathBuf,
     pub store: ServerStore,
-    port: u16,
+    pub port: u16,
     pub fingerprint: [u8; 32],
-    shutdown: watch::Sender<bool>,
-    handle: JoinHandle<Result<(), ServerError>>,
+    pub shutdown: watch::Sender<bool>,
+    pub handle: JoinHandle<Result<Stopped, ServerError>>,
 }
 
 impl Server {
@@ -39,7 +39,12 @@ impl Server {
         configure(&mut cfg);
         let dir = cfg.data_dir.clone();
         let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
-        let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+        std::fs::create_dir_all(&dir).expect("data dir");
+        let config_path = dir.join("mumina-server.toml");
+        cfg.save(&config_path).expect("config");
+        let (cert_der, key) = (cert.cert_der, cert.key_pkcs8_der);
+        let server = MuminaServer::bind_with_file(cfg, Some(config_path), cert_der, key);
+        let server = server.expect("bind");
         let store = ServerStore::open(&dir, 1 << 20, 1 << 24).expect("store");
         let port = server.local_addr().expect("addr").port();
         let (shutdown, stop) = watch::channel(false);
@@ -49,7 +54,7 @@ impl Server {
             port,
             fingerprint: cert.fingerprint_sha256,
             shutdown,
-            handle: tokio::spawn(server.run(stop)),
+            handle: tokio::spawn(server.run_until_stopped(stop)),
         }
     }
 
@@ -58,6 +63,13 @@ impl Server {
         let _ = self.shutdown.send(true);
         self.handle.await.expect("server task").expect("server");
         self.dir
+    }
+
+    /// Wait until it stops by itself.
+    pub async fn stopped(self) -> (PathBuf, Stopped) {
+        let stopped = tokio::time::timeout(WAIT, self.handle).await;
+        let stopped = stopped.expect("the server stops").expect("server task");
+        (self.dir, stopped.expect("server"))
     }
 
     /// The token of a new invite that works once.
@@ -90,6 +102,22 @@ impl Server {
 
     /// A connection that has not said anything yet.
     pub async fn dial(&self) -> (quinn::Endpoint, quinn::Connection) {
+        self.try_dial().await.expect("connection")
+    }
+
+    /// Wait until the server answers, while it is starting or restarting.
+    pub async fn wait_until_up(&self) {
+        let up = async {
+            while self.try_dial().await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, up).await.expect("no answer");
+    }
+
+    async fn try_dial(
+        &self,
+    ) -> Result<(quinn::Endpoint, quinn::Connection), quinn::ConnectionError> {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
         let policy = Arc::new(PinnedFingerprintPolicy {
             expected_sha256: self.fingerprint,
@@ -97,8 +125,8 @@ impl Server {
         let config = build_tofu_client_config(policy).expect("client config");
         let endpoint = bind_client_endpoint_for(addr, config).expect("endpoint");
         let connecting = endpoint.connect(addr, "localhost").expect("connect");
-        let conn = connecting.await.expect("connection");
-        (endpoint, conn)
+        let conn = connecting.await?;
+        Ok((endpoint, conn))
     }
 
     /// Sign the challenge for the certificate `signed_for`, which should be this server's.

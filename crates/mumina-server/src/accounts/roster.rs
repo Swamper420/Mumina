@@ -73,6 +73,7 @@ impl ServerState {
                 Err(reason) => {
                     // Its connection closes in a moment. Until then it is nobody special.
                     session.peer.is_admin = false;
+                    session.peer.is_superuser = false;
                     applied.kicked.push(Kicked {
                         session_id: *id,
                         conn: session.conn.clone(),
@@ -88,6 +89,7 @@ impl ServerState {
                 device_label: label.clone(),
                 is_admin: account.role == Role::Admin,
                 is_bot: account.role == Role::Bot,
+                is_superuser: account.superuser,
                 server_muted: account.muted,
                 ..session.peer.clone()
             };

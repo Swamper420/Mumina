@@ -12,8 +12,11 @@
 //!    the version we asked for (so an old, validly signed bundle cannot be replayed).
 //! 4. Atomically point the `<install_dir>` symlink at the new release, restart the bundle's
 //!    running services, and point it back if any of them fails to stay up.
+//!
+//! A server may say when that happens ([`control`]). It can never say what is installed.
 
 pub mod bundle;
+pub mod control;
 pub mod install;
 pub mod release;
 pub mod signature;

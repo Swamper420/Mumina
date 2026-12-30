@@ -197,18 +197,18 @@ fn read_rows(
         let id = row.get(0)?;
         let sender_pubkey: PublicKeyBytes = row.get(1)?;
         let deleted_at_unix_ms: Option<i64> = row.get(5)?;
-        let body = decrypt(
-            inner,
-            channel_id,
-            id,
-            &sender_pubkey,
-            &row.get(6)?,
-            &row.get::<_, Vec<u8>>(7)?,
-        )?;
         let body = if deleted_at_unix_ms.is_some() {
             String::new()
         } else {
-            body
+            decrypt(
+                inner,
+                channel_id,
+                id,
+                &sender_pubkey,
+                &row.get(6)?,
+                &row.get::<_, Vec<u8>>(7)?,
+            )?
+            .to_string()
         };
         let attachments = if deleted_at_unix_ms.is_some() {
             Vec::new()
@@ -245,11 +245,21 @@ fn decrypt(
     sender: &PublicKeyBytes,
     nonce: &[u8; 24],
     ciphertext: &[u8],
-) -> Result<String, ServerError> {
+) -> Result<Arc<str>, ServerError> {
+    let cache = &inner.caches.messages;
+    if let Some((of, body)) = cache.get(&id)
+        && of == *nonce
+    {
+        return Ok(body);
+    }
     let body = inner
         .storage_key
         .decrypt_message(channel, id, sender, nonce, ciphertext)?;
-    String::from_utf8(body).map_err(|_| ServerError::Store("corrupt UTF-8 message body".into()))
+    let body: Arc<str> = String::from_utf8(body)
+        .map_err(|_| ServerError::Store("corrupt UTF-8 message body".into()))?
+        .into();
+    cache.insert(id, (*nonce, Arc::clone(&body)), body.len());
+    Ok(body)
 }
 
 struct Candidate {

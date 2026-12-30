@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use mumina_crypto::StorageKey;
 use mumina_net::{DEFAULT_PORT, generate_self_signed_cert};
-use mumina_protocol::{InviteKind, Role};
+use mumina_protocol::{BackupSettings, InviteKind, MemorySettings, Role, UpdateMode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -70,6 +70,33 @@ pub struct ServerConfig {
     /// Self-hosted Web / iOS PWA gateway (`feature = "web"`).
     #[serde(default)]
     pub web: WebConfig,
+    /// How much RAM the caches may take.
+    #[serde(default)]
+    pub memory: MemorySettings,
+    /// Automatic backups of the database and the keys.
+    #[serde(default)]
+    pub backups: BackupSettings,
+    /// When new releases are installed (needs `mumina-update` on the same machine).
+    #[serde(default)]
+    pub updates: UpdatesConfig,
+}
+
+/// The `[updates]` section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    pub mode: UpdateMode,
+    /// Where `mumina-update` keeps its `status.json`.
+    pub status_dir: PathBuf,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            mode: UpdateMode::default(),
+            status_dir: PathBuf::from("/var/lib/mumina-update"),
+        }
+    }
 }
 
 /// Default HTTPS / WebTransport port for the self-hosted Web / iOS PWA gateway.
@@ -168,6 +195,9 @@ impl ServerConfig {
             public_host: None,
             games: GamesConfig::default(),
             web: WebConfig::default(),
+            memory: MemorySettings::default(),
+            backups: BackupSettings::default(),
+            updates: UpdatesConfig::default(),
         }
     }
 

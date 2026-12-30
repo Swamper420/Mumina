@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MusicReleaseInfo, SessionId};
+use crate::{MusicReleaseInfo, MusicSettingsReply, MusicSettingsRequest, SessionId};
 
 /// Longest queue a music panel carries (`MusicPanel::queue_total` counts the rest).
 pub const MAX_PANEL_QUEUE: usize = 16;
@@ -45,6 +45,8 @@ pub enum BotPanel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BotPanelRequest {
     Music(MusicRequest),
+    /// Only for bots whose panel has [`MusicPanel::settings`]; older ones do not know it.
+    Settings(MusicSettingsRequest),
 }
 
 /// A bot's answer to one request.
@@ -59,6 +61,7 @@ pub enum BotPanelResponse {
         message: String,
     },
     Music(MusicResponse),
+    Settings(Box<MusicSettingsReply>),
 }
 
 /// One bot's published panel as the server hands it out.
@@ -193,6 +196,10 @@ pub struct MusicPanel {
     pub warning: Option<String>,
     /// Chat command prefix (`!`), for help texts.
     pub command_prefix: String,
+    /// SuperUsers can change this bot's settings ([`BotPanelRequest::Settings`]). An older server
+    /// drops this field, and could not pass on the requests either.
+    #[serde(default)]
+    pub settings: bool,
 }
 
 impl MusicPanel {
@@ -758,6 +765,7 @@ mod tests {
             notice: Some("Skipped a track".into()),
             warning: Some("Update something".into()),
             command_prefix: "!".into(),
+            settings: true,
         });
         let frames = [
             BotPanelFrame::Publish(panel.clone()),

@@ -3,6 +3,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod restart;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -11,9 +12,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mumina_protocol::{InviteInfo, InviteKind, Role};
 use mumina_server::admin::{AccountAdmin, invite_uri, server_fingerprint};
-use mumina_server::{MuminaServer, ServerConfig, ServerError, init_data_dir, load_cert_and_key};
+use mumina_server::{
+    MuminaServer, ProblemLayer, ServerConfig, ServerError, Stopped, admin, init_data_dir,
+    load_cert_and_key,
+};
 use tokio::sync::watch;
 use tracing::info;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// Stands in a printed link when nobody said how the server is reached.
 const UNKNOWN_HOST: &str = "<your-host-or-ip>";
@@ -52,6 +58,32 @@ enum Command {
     /// List accounts, change their roles, ban them or sign them out. The server may be running.
     #[command(subcommand)]
     Account(AccountCommand),
+    /// Back up the database, the keys and the configuration, or restore them.
+    #[command(subcommand)]
+    Backup(BackupCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum BackupCommand {
+    /// Make a backup in `backups/` of the data directory. The server may be running. Uploaded
+    /// files are not in it: copy `media/` yourself.
+    Create {
+        #[command(flatten)]
+        config: ConfigArg,
+    },
+    /// List the backups, newest first.
+    List {
+        #[command(flatten)]
+        config: ConfigArg,
+    },
+    /// Put the database of a backup back. Stop the server first. The current database is kept
+    /// next to it.
+    Restore {
+        #[command(flatten)]
+        config: ConfigArg,
+        /// The name that `backup list` shows.
+        name: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -110,6 +142,16 @@ enum AccountCommand {
         username: String,
         #[arg(value_enum)]
         role: RoleArg,
+    },
+    /// Let somebody run the whole server from the app: settings, updates, backups and other
+    /// admins. Give it to yourself. An account that has it is an admin too.
+    SetSuperuser {
+        #[command(flatten)]
+        config: ConfigArg,
+        username: String,
+        /// Take it away instead. The account stays an admin.
+        #[arg(long)]
+        remove: bool,
     },
     /// Disconnect an account and keep it out. Its messages stay.
     Ban {
@@ -171,36 +213,61 @@ fn parse_lifetime(text: &str) -> Result<Lifetime, String> {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<(), ServerError> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
+fn main() -> Result<(), ServerError> {
+    tracing_subscriber::registry()
+        .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        .with(tracing_subscriber::fmt::layer())
+        .with(ProblemLayer)
         .init();
 
-    match Cli::parse().command {
-        Command::Run { config } => run(&config).await,
-        command => tokio::task::spawn_blocking(move || manage(command))
-            .await
-            .expect("command task panicked"),
+    let runtime = tokio::runtime::Runtime::new()?;
+    let stopped = match Cli::parse().command {
+        Command::Run { config } => runtime.block_on(run(&config))?,
+        command => {
+            manage(command)?;
+            Stopped::Shutdown
+        }
+    };
+    // Whatever still uses the database or a port has to end before the server starts again.
+    runtime.shutdown_timeout(Duration::from_secs(10));
+    match stopped {
+        Stopped::Shutdown => Ok(()),
+        Stopped::Restart => Err(restart::restart()),
     }
 }
 
-async fn run(config: &Path) -> Result<(), ServerError> {
+async fn run(config: &Path) -> Result<Stopped, ServerError> {
     let cfg = ServerConfig::load(config)?;
     let (cert_der, key_pkcs8_der) = load_cert_and_key(&cfg)?;
-    let server = MuminaServer::bind(cfg, cert_der, key_pkcs8_der)?;
+    let path = Some(config.to_path_buf());
+    let server = MuminaServer::bind_with_file(cfg, path, cert_der, key_pkcs8_der)?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = shutdown_tx.send(true);
-        }
+        stop_signal().await;
+        let _ = shutdown_tx.send(true);
     });
 
-    server.run(shutdown_rx).await
+    server.run_until_stopped(shutdown_rx).await
+}
+
+/// Ctrl+C, or systemd or a container stopping the server.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Every command except `run`. Blocking.
@@ -255,9 +322,13 @@ fn manage(command: Command) -> Result<(), ServerError> {
             }
             for account in accounts {
                 println!(
-                    "{:<32}  {:<6}  {} device(s)  {}{}{}",
+                    "{:<32}  {:<9}  {} device(s)  {}{}{}",
                     account.username,
-                    role_name(account.role),
+                    if account.superuser {
+                        "superuser"
+                    } else {
+                        role_name(account.role)
+                    },
                     account.device_count,
                     account.display_name,
                     if account.disabled { "  (banned)" } else { "" },
@@ -276,6 +347,19 @@ fn manage(command: Command) -> Result<(), ServerError> {
             println!("The role of {username} is now {}.", role_name(role));
             Ok(())
         }
+        Command::Account(AccountCommand::SetSuperuser {
+            config,
+            username,
+            remove,
+        }) => {
+            open(&config)?.1.set_superuser(&username, !remove)?;
+            if remove {
+                println!("{username} is not a SuperUser anymore.");
+            } else {
+                println!("{username} is a SuperUser now and can run the server from the app.");
+            }
+            Ok(())
+        }
         Command::Account(AccountCommand::Ban { config, username }) => {
             open(&config)?.1.set_banned(&username, true)?;
             println!("{username} is banned.");
@@ -291,6 +375,34 @@ fn manage(command: Command) -> Result<(), ServerError> {
             println!("Removed {devices} device(s) of {username}.");
             Ok(())
         }
+        Command::Backup(BackupCommand::Create { config }) => {
+            let (cfg, _) = open(&config)?;
+            let made = admin::create_backup(&cfg, &config.config)?;
+            println!("Made backup {} ({}).", made.name, mebibytes(made.bytes));
+            println!("The uploaded files are not in it. Copy the media/ folder yourself.");
+            Ok(())
+        }
+        Command::Backup(BackupCommand::List { config }) => {
+            let backups = admin::backups(&ServerConfig::load(&config.config)?)?;
+            if backups.is_empty() {
+                println!("No backups.");
+            }
+            for backup in backups {
+                println!("{}  {}", backup.name, mebibytes(backup.bytes));
+            }
+            Ok(())
+        }
+        Command::Backup(BackupCommand::Restore { config, name }) => {
+            let cfg = ServerConfig::load(&config.config)?;
+            warn_if_not_owner(&cfg.data_dir);
+            let replaced = admin::restore_backup(&cfg, &name)?;
+            println!(
+                "Restored {name}. The database before it is now {}.",
+                replaced.display()
+            );
+            println!("Start the server again.");
+            Ok(())
+        }
     }
 }
 
@@ -300,7 +412,7 @@ fn init(data_dir: &Path, san: Vec<String>) -> Result<(), ServerError> {
     info!("Initialized Mumina server data directory");
     println!("Server TOFU fingerprint: {}", done.fingerprint);
     println!();
-    println!("Start the server, then open this in Mumina to become its admin.");
+    println!("Start the server, then open this in Mumina to become its admin and SuperUser.");
     println!("It works once, within 7 days:");
     print_link(
         cfg.public_host.as_deref(),
@@ -354,6 +466,10 @@ fn warn_if_not_owner(data_dir: &Path) {
 
 #[cfg(not(target_os = "linux"))]
 fn warn_if_not_owner(_data_dir: &Path) {}
+
+fn mebibytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
 
 const fn role_name(role: Role) -> &'static str {
     match role {
@@ -416,7 +532,11 @@ mod tests {
         assert!(parse("mumina-server invite create --recover ann --role admin").is_err());
         assert!(parse("mumina-server invite revoke 0a1b2c3d").is_ok());
         assert!(parse("mumina-server account set-role ann admin").is_ok());
+        assert!(parse("mumina-server account set-role ann superuser").is_err());
+        assert!(parse("mumina-server account set-superuser ann").is_ok());
+        assert!(parse("mumina-server account set-superuser ann --remove").is_ok());
         assert!(parse("mumina-server account ban ann").is_ok());
+        assert!(parse("mumina-server backup restore 20270101-120000").is_ok());
         assert!(parse("mumina-server account unban ann").is_ok());
         assert!(parse("mumina-server account sign-out ann").is_ok());
     }

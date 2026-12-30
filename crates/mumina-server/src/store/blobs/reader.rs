@@ -1,10 +1,11 @@
 //! O(1)-seek ranged AEAD decryption of stored blobs.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::{BufReader, Read, Seek};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use mumina_crypto::{AEAD_TAG_LEN, MEDIA_CHUNK_PLAINTEXT_LEN, StorageKey};
 use mumina_protocol::{AttachmentMetaDto, DownloadChunkHeader, normalize_transfer_chunk_bytes};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,6 +13,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::config::ServerError;
+use crate::store::caches::Caches;
 use crate::store::{ServerStore, ServerStoreInner, decode_attachment_meta, is_valid_media_id};
 
 /// Fixed ciphertext stride per full 64 KiB plaintext chunk on disk.
@@ -28,6 +30,51 @@ pub struct OpenedMediaBlob {
     dek: Arc<StorageKey>,
     file_nonce_prefix: [u8; 15],
     blob_path: PathBuf,
+    store: Arc<ServerStoreInner>,
+}
+
+/// A stored file and how to decrypt it.
+struct Blob {
+    id: Arc<str>,
+    path: PathBuf,
+    dek: Arc<StorageKey>,
+    nonce_prefix: [u8; 15],
+    plain_len: u64,
+}
+
+impl Blob {
+    /// Decrypt block `idx`, reading it from `file`. Only a missing cache entry needs the file, so
+    /// it is opened then.
+    fn read_block(
+        &self,
+        file: &mut Option<BufReader<File>>,
+        idx: u64,
+    ) -> Result<Vec<u8>, ServerError> {
+        let block_plain = MEDIA_CHUNK_PLAINTEXT_LEN as u64;
+        let at = idx * AEAD_BLOCK_CIPHERTEXT_LEN;
+        let reader = match file {
+            Some(reader) => reader,
+            None => file.insert(BufReader::new(File::open(&self.path)?)),
+        };
+        // Blocks from the cache were skipped. Reading on keeps what is buffered.
+        let behind = i64::try_from(at).unwrap_or(i64::MAX)
+            - i64::try_from(reader.stream_position()?).unwrap_or(i64::MAX);
+        if behind != 0 {
+            reader.seek_relative(behind)?;
+        }
+        let left = self.plain_len - idx * block_plain;
+        let plain_len = usize::try_from(left.min(block_plain)).unwrap_or(0);
+        let is_final = left <= block_plain;
+        let mut ct = vec![0u8; plain_len + AEAD_TAG_LEN];
+        reader.read_exact(&mut ct)?;
+        let plaintext =
+            self.dek
+                .decrypt_media_chunk(&self.id, &self.nonce_prefix, idx, is_final, &ct)?;
+        if plaintext.len() != plain_len {
+            return Err(ServerError::Store("decrypted chunk length mismatch".into()));
+        }
+        Ok(plaintext)
+    }
 }
 
 impl OpenedMediaBlob {
@@ -54,23 +101,21 @@ impl OpenedMediaBlob {
             return Ok((0, chunk_size, rx));
         }
 
-        let blob_path = self.blob_path.clone();
-        let blob_id = self.blob_id.clone();
-        let dek = Arc::clone(&self.dek);
-        let file_nonce_prefix = self.file_nonce_prefix;
+        let blob = Blob {
+            id: self.blob_id.as_str().into(),
+            path: self.blob_path.clone(),
+            dek: Arc::clone(&self.dek),
+            nonce_prefix: self.file_nonce_prefix,
+            plain_len: total_plain_len,
+        };
+        let store = Arc::clone(&self.store);
 
         tokio::task::spawn_blocking(move || {
-            let res = read_decrypted_range(
-                &blob_path,
-                &blob_id,
-                &dek,
-                &file_nonce_prefix,
-                total_plain_len,
-                offset,
-                length,
-                chunk_size as usize,
-                &tx,
-            );
+            let caches = store
+                .caches
+                .takes_file(total_plain_len)
+                .then_some(&store.caches);
+            let res = read_decrypted_range(&blob, caches, offset, length, chunk_size as usize, &tx);
             if let Err(err) = res {
                 let _ = tx.blocking_send(Err(err));
             }
@@ -80,45 +125,40 @@ impl OpenedMediaBlob {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_decrypted_range(
-    blob_path: &Path,
-    blob_id: &str,
-    dek: &StorageKey,
-    file_nonce_prefix: &[u8; 15],
-    total_plain_len: u64,
+    blob: &Blob,
+    caches: Option<&Caches>,
     start_offset: u64,
     length: u64,
     transfer_chunk_size: usize,
     tx: &mpsc::Sender<Result<(DownloadChunkHeader, Vec<u8>), ServerError>>,
 ) -> Result<(), ServerError> {
     let block_plain = MEDIA_CHUNK_PLAINTEXT_LEN as u64;
-    let total_blocks = total_plain_len.div_ceil(block_plain);
-    let mut file = File::open(blob_path)?;
-
-    let start_block = start_offset / block_plain;
-    file.seek(SeekFrom::Start(start_block * AEAD_BLOCK_CIPHERTEXT_LEN))?;
-    let mut reader = BufReader::new(file);
+    let total_blocks = blob.plain_len.div_ceil(block_plain);
+    let mut file = None;
 
     let end_offset = start_offset + length;
-    let mut block_idx = start_block;
+    let mut block_idx = start_offset / block_plain;
     let mut cursor = start_offset;
     let mut out = Vec::with_capacity(transfer_chunk_size.min(length as usize));
     let mut out_offset = start_offset;
 
     while cursor < end_offset && block_idx < total_blocks {
         let block_start = block_idx * block_plain;
-        let block_end = (block_start + block_plain).min(total_plain_len);
-        let plain_len = usize::try_from(block_end - block_start).unwrap_or(0);
-        let is_final = block_idx + 1 == total_blocks;
-
-        let mut ct = vec![0u8; plain_len + AEAD_TAG_LEN];
-        reader.read_exact(&mut ct)?;
-        let plaintext =
-            dek.decrypt_media_chunk(blob_id, file_nonce_prefix, block_idx, is_final, &ct)?;
-        if plaintext.len() != plain_len {
-            return Err(ServerError::Store("decrypted chunk length mismatch".into()));
-        }
+        let block_end = (block_start + block_plain).min(blob.plain_len);
+        let key = (Arc::clone(&blob.id), block_idx);
+        let plaintext = match caches.and_then(|c| c.blocks.get(&key)) {
+            Some(plaintext) => plaintext,
+            None => {
+                let plaintext = Bytes::from(blob.read_block(&mut file, block_idx)?);
+                if let Some(caches) = caches {
+                    caches
+                        .blocks
+                        .insert(key, plaintext.clone(), plaintext.len());
+                }
+                plaintext
+            }
+        };
 
         let slice_start = usize::try_from(cursor - block_start).unwrap_or(0);
         let slice_end = usize::try_from(end_offset.min(block_end) - block_start).unwrap_or(0);
@@ -157,7 +197,7 @@ fn read_decrypted_range(
 
 /// Load decrypted attachment metadata and the physical blob's DEK / nonce prefix / path.
 fn load_blob_access(
-    inner: &ServerStoreInner,
+    inner: &Arc<ServerStoreInner>,
     conn: &Connection,
     media_id: &str,
 ) -> Result<OpenedMediaBlob, ServerError> {
@@ -212,6 +252,7 @@ fn load_blob_access(
         dek: Arc::new(dek),
         file_nonce_prefix,
         blob_path,
+        store: Arc::clone(inner),
     })
 }
 

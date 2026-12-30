@@ -2,24 +2,18 @@
 //! AEAD-encrypted in `media_thumbnails` (bound to `media_id`) so restarts never regenerate them.
 //! Rows cascade away with their attachment.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use bytes::Bytes;
 use mumina_protocol::{MAX_MEDIA_THUMBNAIL_BYTES, MediaDownloadRequest, MediaThumbnailResponse};
 use rusqlite::{Connection, OptionalExtension, params};
-use tokio::sync::Mutex;
 
 use super::ServerStore;
 use crate::ServerError;
 use crate::transport::{PeerRecv, PeerSend};
 
 const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_CACHED: usize = 128;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Holding the cache lock while filling it coalesces requests and limits FFmpeg to one job.
-pub(super) type ThumbnailCache = Mutex<VecDeque<(String, Option<Bytes>)>>;
 
 pub(super) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -65,7 +59,7 @@ impl ServerStore {
         &self,
         media_id: String,
     ) -> Result<Option<Bytes>, ServerError> {
-        let mut cache = self.inner.thumbnails.lock().await;
+        let cache = &self.inner.caches.thumbnails;
         // Check the attachment still exists even when its JPEG is cached.
         let meta = self.attachment_meta(media_id.clone()).await?;
         if meta.byte_len == 0
@@ -74,11 +68,21 @@ impl ServerStore {
         {
             return Ok(None);
         }
-        if let Some((_, jpeg)) = cache.iter().find(|(id, _)| id == &media_id) {
-            return Ok(jpeg.clone());
+        if let Some(jpeg) = cache.get(&media_id) {
+            return Ok(jpeg);
         }
 
-        let jpeg = match self.stored_thumbnail(media_id.clone()).await {
+        let mut stored = self.stored_thumbnail(media_id.clone()).await;
+        let mut job = None;
+        if !matches!(stored, Ok(Some(_))) {
+            job = Some(self.inner.thumbnail_job.lock().await);
+            // Somebody else may have waited for the same one.
+            if let Some(jpeg) = cache.get(&media_id) {
+                return Ok(jpeg);
+            }
+            stored = self.stored_thumbnail(media_id.clone()).await;
+        }
+        let jpeg = match stored {
             Ok(Some(jpeg)) => Some(jpeg),
             stored => {
                 if let Err(err) = stored {
@@ -99,10 +103,9 @@ impl ServerStore {
                 jpeg
             }
         };
-        cache.push_back((media_id, jpeg.clone()));
-        if cache.len() > MAX_CACHED {
-            cache.pop_front();
-        }
+        let bytes = jpeg.as_ref().map_or(0, Bytes::len);
+        cache.insert(media_id, jpeg.clone(), bytes);
+        drop(job);
         Ok(jpeg)
     }
 

@@ -38,6 +38,9 @@ pub struct PeerInfo {
     /// The account has the bot role (shown with a BOT badge).
     #[serde(default)]
     pub is_bot: bool,
+    /// Runs the server itself, on top of being an admin (`is_admin` is set too).
+    #[serde(default)]
+    pub is_superuser: bool,
 }
 
 /// Control messages exchanged on `StreamKind::Control`.

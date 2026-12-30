@@ -318,6 +318,7 @@ mod tests {
             is_admin: false,
             screen_sharing: false,
             is_bot: false,
+            is_superuser: false,
         });
         let json = serde_json::to_value(peer).expect("json");
         assert_eq!(json["account_id"], "ab".repeat(32));
