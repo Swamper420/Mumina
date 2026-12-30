@@ -5,11 +5,14 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::io::{Read, Seek, SeekFrom};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::io::{Read, Seek};
 use std::path::PathBuf;
 use std::ptr;
 
+use super::io::{
+    ERR_LEN, MfmCloseFn, MfmReadFn, MfmSeekFn, ReadOnly, boxed, err_message, rust_io_close,
+    rust_io_read, rust_io_seek,
+};
 use super::{MAX_MEDIA_PLAYBACK_BYTES, MediaDecoderConfig, MediaInfo, MediaItem};
 use crate::hw::ffmpeg::decoder::{RawDecoder, SurfaceExporter};
 use crate::{DecodeTarget, DecodedPixelFormat, VideoError};
@@ -30,6 +33,28 @@ struct MediaInfoRaw {
     src_height: i32,
     video_codec: [c_char; 32],
     audio_codec: [c_char; 32],
+    fps_milli: i32,
+    video_kbps: i32,
+    audio_kbps: i32,
+    hdr: i32,
+}
+
+impl MediaInfoRaw {
+    const EMPTY: Self = Self {
+        duration_ms: -1,
+        has_video: 0,
+        has_audio: 0,
+        width: 0,
+        height: 0,
+        src_width: 0,
+        src_height: 0,
+        video_codec: [0; 32],
+        audio_codec: [0; 32],
+        fps_milli: 0,
+        video_kbps: 0,
+        audio_kbps: 0,
+        hdr: 0,
+    };
 }
 
 #[repr(C)]
@@ -42,10 +67,6 @@ struct MediaItemRaw {
     audio: *const f32,
     audio_frames: i32,
 }
-
-type MfmReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int;
-type MfmSeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
-type MfmCloseFn = unsafe extern "C" fn(*mut c_void);
 
 unsafe extern "C" {
     fn mfm_available() -> c_int;
@@ -98,21 +119,6 @@ unsafe extern "C" {
     fn mfm_close(p: *mut RawPlayer);
 }
 
-const ERR_LEN: usize = 320;
-
-fn err_message(buf: &[c_char; ERR_LEN]) -> String {
-    // SAFETY: zero-initialised buffer that the shim NUL-terminates via snprintf.
-    let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
-        .to_string_lossy()
-        .trim()
-        .to_string();
-    if s.is_empty() {
-        "unknown FFmpeg error".to_string()
-    } else {
-        s
-    }
-}
-
 fn c_name(buf: &[c_char; 32]) -> Option<String> {
     // SAFETY: the shim writes NUL-terminated names with snprintf into a zeroed struct.
     let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
@@ -141,65 +147,6 @@ pub(super) fn load(dirs: &[PathBuf]) -> Result<(), String> {
         Ok(())
     } else {
         Err(err_message(&err))
-    }
-}
-
-trait MediaIo: Read + Seek + Send {}
-impl<T: Read + Seek + Send> MediaIo for T {}
-
-struct ReaderBox {
-    inner: Box<dyn MediaIo>,
-}
-
-unsafe extern "C" fn rust_io_read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) -> c_int {
-    if opaque.is_null() || buf.is_null() || buf_size <= 0 {
-        return -1;
-    }
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `opaque` is owned exclusively by the single-threaded FFmpeg handle.
-        let holder = unsafe { &mut *opaque.cast::<ReaderBox>() };
-        // SAFETY: FFmpeg provides a writable buffer of `buf_size` bytes.
-        let slice = unsafe { std::slice::from_raw_parts_mut(buf, buf_size as usize) };
-        match holder.inner.read(slice) {
-            Ok(n) => c_int::try_from(n).unwrap_or(buf_size),
-            Err(_) => -1,
-        }
-    }));
-    res.unwrap_or(-1)
-}
-
-unsafe extern "C" fn rust_io_seek(opaque: *mut c_void, offset: i64, origin: c_int) -> i64 {
-    if opaque.is_null() {
-        return -1;
-    }
-    let res = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `opaque` is owned exclusively by the single-threaded FFmpeg handle.
-        let holder = unsafe { &mut *opaque.cast::<ReaderBox>() };
-        let whence = match origin {
-            0 => match u64::try_from(offset) {
-                Ok(v) => SeekFrom::Start(v),
-                Err(_) => return -1,
-            },
-            1 => SeekFrom::Current(offset),
-            2 => SeekFrom::End(offset),
-            _ => return -1,
-        };
-        match holder.inner.seek(whence) {
-            Ok(pos) => i64::try_from(pos).unwrap_or(-1),
-            Err(_) => -1,
-        }
-    }));
-    res.unwrap_or(-1)
-}
-
-unsafe extern "C" fn rust_io_close(opaque: *mut c_void) {
-    if !opaque.is_null() {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: allocated with `Box::into_raw` in `MediaDecoder::open_reader` and freed once.
-            unsafe {
-                drop(Box::from_raw(opaque.cast::<ReaderBox>()));
-            }
-        }));
     }
 }
 
@@ -273,6 +220,10 @@ impl MediaDecoder {
             hardware_decoder: decoder.hardware_name(),
             video_codec: c_name(&info.video_codec),
             audio_codec: c_name(&info.audio_codec),
+            fps_milli: u32::try_from(info.fps_milli).unwrap_or(0),
+            video_kbps: u32::try_from(info.video_kbps).unwrap_or(0),
+            audio_kbps: u32::try_from(info.audio_kbps).unwrap_or(0),
+            hdr: info.hdr != 0,
         };
         (decoder, media)
     }
@@ -289,17 +240,7 @@ impl MediaDecoder {
             ));
         }
         let data = data.into_boxed_slice();
-        let mut info = MediaInfoRaw {
-            duration_ms: -1,
-            has_video: 0,
-            has_audio: 0,
-            width: 0,
-            height: 0,
-            src_width: 0,
-            src_height: 0,
-            video_codec: [0; 32],
-            audio_codec: [0; 32],
-        };
+        let mut info = MediaInfoRaw::EMPTY;
         let fmt = code(config.format);
         let audio_rate = config
             .audio_rate
@@ -339,26 +280,13 @@ impl MediaDecoder {
         if size_i64 <= 0 {
             return Err(VideoError::InvalidFrame("media file is empty".into()));
         }
-        let mut info = MediaInfoRaw {
-            duration_ms: -1,
-            has_video: 0,
-            has_audio: 0,
-            width: 0,
-            height: 0,
-            src_width: 0,
-            src_height: 0,
-            video_codec: [0; 32],
-            audio_codec: [0; 32],
-        };
+        let mut info = MediaInfoRaw::EMPTY;
         let fmt = code(config.format);
         let audio_rate = config
             .audio_rate
             .map_or(0, |r| r.clamp(8_000, 384_000) as c_int);
         let mut err = [0 as c_char; ERR_LEN];
-        let opaque = Box::into_raw(Box::new(ReaderBox {
-            inner: Box::new(reader),
-        }))
-        .cast::<c_void>();
+        let opaque = boxed(ReadOnly(reader));
         // SAFETY: `mfm_open_io` takes ownership of `opaque` and always frees it via `rust_io_close`
         // either on error or when `mfm_close` runs.
         let raw = unsafe {

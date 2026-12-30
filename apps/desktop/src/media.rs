@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mumina_client_core::{
-    AttachmentMetaDto, ClientSnapshot, MediaPlayerCommand, MediaPlayerStatus, WatchPartyAction,
+    AttachmentMetaDto, ClientError, ClientSnapshot, DecodeTarget, MediaPlayerCommand,
+    MediaPlayerInfo, MediaPlayerStatus, WatchPartyAction,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -19,6 +20,10 @@ const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 #[derive(Default)]
 pub struct MediaUi {
     pub pending: Vec<crate::staged::Pending>,
+    /// Send was pressed while a video was still being converted.
+    pub send_when_ready: bool,
+    pub photo_editor: Option<crate::photo_editor::Session>,
+    pub video_editor: Option<crate::video_editor::Session>,
     pub lightbox_media: Option<String>,
     pub share: crate::share::ShareUi,
     player: Option<MediaPump>,
@@ -280,71 +285,93 @@ fn start_pump(
 }
 
 pub fn open_player(app: &Rc<MainPresenter>, att: &AttachmentMetaDto) {
+    let ctrl = app.ctrl();
+    let id = att.media_id.clone();
+    let can_party = app
+        .snapshot()
+        .is_some_and(|s| s.current_channel_id.is_some());
+    play(
+        app,
+        &att.filename,
+        &att.mime_type,
+        can_party,
+        move |t| async move {
+            ctrl.open_media_player(&id, t.max_width, t.max_height, t.format, true)
+                .await
+        },
+    );
+    app.model.st.borrow_mut().media.player_media = Some(att.media_id.clone());
+}
+
+/// Play a file that is about to be sent.
+pub fn open_staged(app: &Rc<MainPresenter>, file: crate::staged::Upload) {
+    let ctrl = app.ctrl();
+    let (name, mime) = (file.name.clone(), file.mime.clone());
+    play(app, &name, &mime, false, move |t| async move {
+        // `file` is held until the player has opened it: an edited video goes with its last copy.
+        let path = file.source.path().map(std::path::Path::to_owned);
+        let path = path.ok_or_else(|| ClientError::MediaError("it is not a file".into()))?;
+        ctrl.open_local_media_player(path, t.max_width, t.max_height, t.format, true)
+            .await
+    });
+}
+
+fn play<F>(
+    app: &Rc<MainPresenter>,
+    name: &str,
+    mime: &str,
+    can_party: bool,
+    open: impl FnOnce(DecodeTarget) -> F,
+) where
+    F: Future<Output = Result<MediaPlayerInfo, ClientError>> + Send + 'static,
+{
     close_player(app);
     let m = app.ui.global::<MediaState>();
-    m.set_player_title(att.filename.clone().into());
+    m.set_player_title(name.into());
     m.set_player_error(SharedString::new());
     m.set_player_loading(true);
     m.set_player_has_frame(false);
-    m.set_player_has_video(att.mime_type.starts_with("video/"));
+    m.set_player_has_video(mime.starts_with("video/"));
     m.set_player_frame(slint::Image::default());
     m.set_player_playing(false);
     m.set_player_position(0.0);
     m.set_player_duration(0.0);
     m.set_player_time(SharedString::new());
-    m.set_player_can_party(
-        app.snapshot()
-            .is_some_and(|s| s.current_channel_id.is_some()),
-    );
+    m.set_player_can_party(can_party);
     m.set_player_open(true);
-    app.model.st.borrow_mut().media.player_media = Some(att.media_id.clone());
-    let ctrl = app.ctrl();
-    let media_id = att.media_id.clone();
     let volume = m.get_player_volume();
     let target = crate::media_pump::target(
         app.model.viewers.route(),
         (m.get_video_width(), m.get_video_height()),
     );
-    app.spawn(
-        async move {
-            ctrl.open_media_player(
-                &media_id,
-                target.max_width,
-                target.max_height,
-                target.format,
-                true,
-            )
-            .await
-        },
-        move |app, res| {
-            let m = app.ui.global::<MediaState>();
-            m.set_player_loading(false);
-            match res {
-                Ok(info) => {
-                    if !m.get_player_open() {
-                        app.ctrl.close_media_player(info.player_id);
-                        return;
-                    }
-                    m.set_player_has_video(info.has_video);
-                    if let Some(d) = info.duration_ms {
-                        m.set_player_duration(ms_f32(d));
-                    }
-                    if let Some(e) = info.audio_error {
-                        m.set_player_error(format!("Audio unavailable: {e}").into());
-                    }
-                    let _ = app.ctrl.media_player_control(
-                        info.player_id,
-                        MediaPlayerCommand::SetVolume {
-                            volume: volume / 100.0,
-                        },
-                    );
-                    let pump = start_pump(app, info.player_id, false, player_frame, player_status);
-                    app.model.st.borrow_mut().media.player = Some(pump);
+    app.spawn(open(target), move |app, res| {
+        let m = app.ui.global::<MediaState>();
+        m.set_player_loading(false);
+        match res {
+            Ok(info) => {
+                if !m.get_player_open() {
+                    app.ctrl.close_media_player(info.player_id);
+                    return;
                 }
-                Err(e) => m.set_player_error(format!("Cannot play this file: {e}").into()),
+                m.set_player_has_video(info.has_video);
+                if let Some(d) = info.duration_ms {
+                    m.set_player_duration(ms_f32(d));
+                }
+                if let Some(e) = info.audio_error {
+                    m.set_player_error(format!("Audio unavailable: {e}").into());
+                }
+                let _ = app.ctrl.media_player_control(
+                    info.player_id,
+                    MediaPlayerCommand::SetVolume {
+                        volume: volume / 100.0,
+                    },
+                );
+                let pump = start_pump(app, info.player_id, false, player_frame, player_status);
+                app.model.st.borrow_mut().media.player = Some(pump);
             }
-        },
-    );
+            Err(e) => m.set_player_error(format!("Cannot play this file: {e}").into()),
+        }
+    });
 }
 
 fn player_frame(app: &MainPresenter, image: slint::Image) {

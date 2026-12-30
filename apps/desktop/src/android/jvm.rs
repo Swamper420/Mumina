@@ -96,6 +96,10 @@ pub fn call_with_bool_string(name: &JNIStr, flag: bool, value: &str) -> JniResul
     })
 }
 
+pub(super) fn call_bool(name: &JNIStr) -> JniResult<bool> {
+    with_activity(|env, activity| env.call_method(activity, name, jni_sig!("()Z"), &[])?.z())
+}
+
 pub(super) fn call_string(name: &JNIStr, arg: Option<&str>) -> JniResult<Option<String>> {
     with_activity(|env, activity| {
         let value = match arg {

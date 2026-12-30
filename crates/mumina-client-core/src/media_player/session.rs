@@ -35,6 +35,8 @@ const ABANDON_AFTER: Duration = Duration::from_secs(30);
 /// How long after losing the sound device to look for another one.
 const REOPEN_AUDIO_AFTER: Duration = Duration::from_secs(1);
 const SEEK_SLACK_MS: i64 = 40;
+/// Sound (stereo samples) a paused player reads past on the way to its first picture: 20 s.
+const MAX_WAITING_SAMPLES: usize = 48_000 * 2 * 20;
 
 /// Master clock: audio frames actually played when audio drives playback, else a wall clock.
 struct PlaybackClock {
@@ -414,6 +416,7 @@ struct AudioSink {
 
 struct Decoding {
     decoder: MediaDecoder,
+    has_video: bool,
     audio: Option<AudioSink>,
     decoded_rate: Option<u32>,
     device: Option<DeviceChoice>,
@@ -498,6 +501,7 @@ fn run<F>(
     }
     let mut dec = Decoding {
         decoder,
+        has_video: media.has_video,
         audio: audio_out.map(|output| AudioSink {
             resampler: StereoResampler::new(audio_rate, output.sample_rate()),
             output,
@@ -583,7 +587,17 @@ fn decode_loop(shared: &PlayerShared, dec: &mut Decoding) {
                 flush_pending_audio(&mut st, sink, playing);
             }
         }
-        let audio_blocked = dec.audio.as_ref().is_some_and(|s| !s.pending.is_empty());
+        // Paused, the device takes no sound. There must be a picture all the same.
+        let needs_picture = dec.has_video && !playing && st.show_next && st.frames.is_empty();
+        let waiting = if needs_picture {
+            MAX_WAITING_SAMPLES
+        } else {
+            0
+        };
+        let audio_blocked = dec
+            .audio
+            .as_ref()
+            .is_some_and(|s| s.pending.len() > waiting);
         let queued_bytes: usize = st.frames.iter().map(|f| f.data.len()).sum();
         let surfaces_full = st.frames.iter().filter(|f| f.surface.is_some()).count() >= 4;
         let hard_full = st.frames.len() >= HARD_MAX_FRAMES || queued_bytes >= HARD_MAX_BYTES;
@@ -764,8 +778,10 @@ fn decode_one(shared: &PlayerShared, dec: &mut Decoding) -> bool {
             }
             dec.drop_audio_before_ms = None;
             dec.audio_gave_up = false;
+            if sink.pending.is_empty() {
+                sink.pending_pts_ms = pts;
+            }
             sink.resampler.process(&samples[start..], &mut sink.pending);
-            sink.pending_pts_ms = pts;
             let playing = st.playing;
             flush_pending_audio(&mut st, sink, playing);
             false

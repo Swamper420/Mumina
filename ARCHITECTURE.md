@@ -51,9 +51,10 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-racing/             # Pure driving simulation, circuit geometry and course/car pixel renderer (`render/`)
 │   ├── mumina-draw/               # Pure Draw & Guess: game engine, word matcher, canvas rasterizer, selection and input smoothing
 │   ├── mumina-chicken/            # Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds (`sfx/`), roaming simulation
+│   ├── mumina-photo/              # Pure photo editing: steps, painter, gestures, and removal of hidden data from photos and videos (NO tokio/GUI)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
-│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments; still-image JPEG encoder (NO net/tokio/GUI)
+│   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments, video converter (`convert/`); still-image JPEG encoder (NO net/tokio/GUI)
 │   ├── mumina-net/                # QUIC client/server endpoints, TLS/TOFU verifier, stream mux & datagram framing
 │   ├── mumina-server/             # Self-hosted Linux server binary: SFU router, auth, SQLite + AEAD store, media blobs
 │   ├── mumina-session/            # Shared headless QUIC sessions, auth, chat, files, media transfers, panels and party clocks
@@ -93,7 +94,8 @@ mumina-net → mumina-protocol, mumina-crypto
 mumina-session → mumina-net, mumina-protocol, mumina-crypto
 mumina-server → mumina-net, mumina-protocol, mumina-crypto
 mumina-audio, mumina-video → mumina-protocol
-mumina-client-core → mumina-session, mumina-audio (devices), mumina-video, net, crypto, protocol
+mumina-photo     (leaf: image, ab_glyph — NO tokio, NO Slint)
+mumina-client-core → mumina-session, mumina-audio (devices), mumina-video, mumina-photo, net, crypto, protocol
 mumina-bot → mumina-session, mumina-audio (no default features), mumina-video, net, crypto, protocol
 apps/desktop → mumina-client-core, mumina-protocol, mumina-update, mumina-desktop-ui, Slint
 apps/android → apps/desktop, Slint's android-activity backend
@@ -408,6 +410,7 @@ Attachments are played with the FFmpeg libraries Mumina already bundles, so play
 - **Decode (`mumina-video::media`):** `MediaDecoder` wraps `csrc/mumina_media.cpp`, which `dlopen`s libavformat + libswresample (alongside avcodec/avutil/swscale) and demuxes from the decrypted in-memory buffer through a custom `AVIOContext` (plaintext never touches disk). Demuxers are whitelisted (MP4/MOV/M4A, Matroska/WebM, Ogg, MP3, FLAC, AAC, AIFF, AVI, FLV, MPEG-TS/PS, WAV, Y4M). The file and live decoders share device selection, GPU export and scaling. Desktop playback follows `video_hardware_decode` and can export 8-bit VA-API and D3D11 pictures. Other pictures use aspect-fit NV12, I420 or RGBA. Android files use bundled FFmpeg software decoding. Audio is interleaved stereo at the device rate.
 - **Audio (`mumina-audio::media_output`):** `MediaAudioOutput` is a separate `cpal` output stream fed from a pre-allocated SPSC ring; the RT callback only pops samples and bumps atomics. Frames actually played are the master clock.
 - **Session (`mumina-client-core::media_player`):** `MediaPlayerHub` runs one dedicated OS decode thread per player (≤ 4 open). The clock is audio-driven and falls back to a wall clock when there is no audio, the device fails, or audio is missing within the queue hard caps. Seeking reopens the audio stream, and so does losing the device, as soon as one opens again. Players nobody polls for 30 s shut down.
+- **Editing before sending** (see `docs/adr/0026-photo-and-video-editor.md`): `mumina-photo` holds the photo editor's steps and removes hidden data (`client-core::hidden_data`, setting `remove_hidden_data`, on by default). `mumina-video::convert` (`csrc/mumina_convert*.cpp`) cuts and converts videos: `plan` chooses sizes and bitrates and predicts the file size, `working_encoders` tests hardware HEVC, hardware H.264 and software. `client-core::video_edit` runs one conversion at a time in the background and stores results in the cache folder `outgoing/` (`scratch.rs`). In `apps/desktop`, `staged.rs` keeps each attachment's original and edit, and `photo_editor.rs` / `video_editor.rs` map them onto Slint.
 - **UI** uses a shared `MediaPump` in `apps/desktop/src/media_pump.rs` for chat attachments, watch parties and Files. A blocking worker feeds the window’s `VideoGl` with surfaces or NV12, falling back to RGBA for software rendering. Each player queues at most four surfaces. Docking Files moves the feed and repaints the last frame in the destination context. A Slint timer refreshes playback status every 250 ms.
 
 ## 7. Server Persistence & "Slight" Encryption at Rest
@@ -550,7 +553,8 @@ Changing the output device reopens each watched screen share’s audio on its ne
   - Delta updates (`mumina_update::client`, `mumina-delta`, see `docs/adr/0024-delta-updates.md`): each platform in `latest.json` may list `deltas` (`from`, `url`, `size`, `signature`), signed patches from the last 5 stable releases. With one for the installed version, only the patch is downloaded, checked and applied to the installed AppImage, APK or `Mumina.exe`; any failure falls back to the full download. A patched AppImage or APK is byte for byte the released file and passes the same signature check. On Windows the new `Mumina.exe` is swapped in without the installer; the old one is renamed to `Mumina.exe.old` and deleted at the next start. Release CI makes the patches with `scripts/make_deltas.py` and keeps them in the rolling `deltas` pre-release.
 - **Android client (`apps/android`, see `docs/adr/0013-android-client.md`):**
   - The same Slint client in a `NativeActivity` (arm64-v8a, Android 8+). `apps/android/build-apk.sh` builds the `.so` with the NDK (r30 or newer), a static Opus, the Java glue (`javac` + `d8`), resources (`aapt2`), 16 KiB-aligned uncompressed native libraries, and signs with `apksigner`. No Gradle.
-  - Bundles ONNX Runtime (official `onnxruntime-android` AAR, SHA-256 pinned), the default DPDFNet weights as assets, and LGPL FFmpeg 9.1 built from the signed source tarball by `apps/android/build-ffmpeg.sh` (decoders/demuxers for media playback and software H.264 fallback). Live H.264 screen-share decoding and camera encoding use Android's hardware `MediaCodec` (NDK) with `HardwareBuffer` → GLES external textures.
+  - Bundles ONNX Runtime (official `onnxruntime-android` AAR, SHA-256 pinned), the default DPDFNet weights as assets, and LGPL FFmpeg 9.1 built from the signed source tarball by `apps/android/build-ffmpeg.sh` (decoders/demuxers for media playback and software H.264 fallback, and MediaCodec encoders, AAC and the MP4 writer for the video editor). Live H.264 screen-share decoding and camera encoding use Android's hardware `MediaCodec` (NDK) with `HardwareBuffer` → GLES external textures.
+  - `CameraActivity` takes photos and videos for the chat inside the app (Camera2 and `MediaRecorder`, ADR 0026). The file comes back like a picked one.
   - While connected a foreground service (`microphone|mediaPlayback`) with wake and Wi-Fi locks keeps voice running with the screen off. The touch layout is `Theme.touch` (one pane at a time below 720 px). Phones watch screen shares but cannot share their own screen yet.
   - The APK must always be signed with the same release key (kept outside Git); release CI publishes it only when that key is in its secrets.
 

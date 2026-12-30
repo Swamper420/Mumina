@@ -54,6 +54,8 @@ pub(super) fn send_message(app: &Rc<ChatPresenter>) {
             app.notice("Wait for the current upload to finish before sending more files.");
             return;
         }
+        // The text stays in the box until then and can still be changed.
+        SendAction::Files if app.wait_for_edits() => return,
         SendAction::Text | SendAction::Files => {}
     }
     let Some(msg) = delivery::prepare(app, channel, body) else {

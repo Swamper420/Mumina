@@ -1,5 +1,6 @@
 // File playback shares the live decoder's device selection, export and download paths.
 #include "mumina_media_internal.h"
+#include <utility>
 
 #ifndef MFM_AVAILABLE
 
@@ -32,7 +33,41 @@ extern "C" void mfm_set_target(void *, int, int, int, int) {}
 extern "C" MffDecoder *mfm_video(void *) { return nullptr; }
 extern "C" int mfm_pixels(void *, MfmItem *, char *, int) { return -1; }
 #else
+#ifdef __ANDROID__
+// The phone's own decoder, or null: old ones refuse some sizes and profiles.
+static AVCodecContext *open_mediacodec(AVStream *st) {
+    char name[48];
+    std::snprintf(name, sizeof(name), "%s_mediacodec", p_avcodec_get_name(st->codecpar->codec_id));
+    const AVCodec *codec = p_avcodec_find_decoder_by_name(name);
+    AVCodecContext *ctx = codec ? p_avcodec_alloc_context3(codec) : nullptr;
+    if (!ctx) {
+        return nullptr;
+    }
+    AVDictionary *opts = nullptr;
+    p_av_dict_set(&opts, "ndk_codec", "1", 0);
+    int ret = p_avcodec_parameters_to_context(ctx, st->codecpar);
+    if (ret >= 0) {
+        ctx->pkt_timebase = st->time_base;
+        ret = p_avcodec_open2(ctx, codec, &opts);
+    }
+    p_av_dict_free(&opts);
+    if (ret < 0) {
+        p_avcodec_free_context(&ctx);
+    }
+    return ctx;
+}
+#endif
+
 AVCodecContext *open_stream_decoder(AVStream *st, MffDecoder *video, char *err, int errlen) {
+#ifdef __ANDROID__
+    if (video) {
+        if (AVCodecContext *ctx = open_mediacodec(st)) {
+            video->ctx = ctx;
+            video->mediacodec = true;
+            return ctx;
+        }
+    }
+#endif
     const AVCodec *codec = p_avcodec_find_decoder(st->codecpar->codec_id);
     if (!codec) {
         char msg[96];
@@ -52,9 +87,9 @@ AVCodecContext *open_stream_decoder(AVStream *st, MffDecoder *video, char *err, 
             video->ctx = ctx;
             ctx->extra_hw_frames = 10;
             attach_decoder_device(video, codec);
-            if (video->hw_device)
-                ctx->thread_count = 1;
         }
+        // Software decoders use every core; with hardware there is nothing to share out.
+        ctx->thread_count = video && video->hw_device ? 1 : 0;
         ret = p_avcodec_open2(ctx, codec, nullptr);
     }
     if (ret < 0) {
@@ -96,17 +131,23 @@ bool setup_video(MfmPlayer *p, MfmInfo *info, int max_w, int max_h) {
     AVStream *st = p->fmt->streams[p->vidx];
     int sw = p->vctx->width;
     int sh = p->vctx->height;
+    int sh_stored = sh;
     AVRational sar = st->sample_aspect_ratio.num ? st->sample_aspect_ratio : p->vctx->sample_aspect_ratio;
     int display_w = sw;
     if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) {
         display_w = static_cast<int>(static_cast<int64_t>(sw) * sar.num / sar.den);
+    }
+    p->turn = stream_turn(st);
+    if (p->turn.swap) {
+        std::swap(display_w, sh);
+        std::swap(sw, sh_stored);
     }
     fit_even(display_w, sh, max_w, max_h, &p->out_w, &p->out_h);
     info->has_video = 1;
     info->width = p->out_w;
     info->height = p->out_h;
     info->src_width = sw;
-    info->src_height = sh;
+    info->src_height = sh_stored;
 
     std::snprintf(info->video_codec, sizeof(info->video_codec), "%s",
                   p_avcodec_get_name(st->codecpar->codec_id));
@@ -131,6 +172,14 @@ extern "C" MffDecoder *mfm_video(MfmPlayer *p) { return p->vctx ? &p->video : nu
 int emit_video(MfmPlayer *p, MfmItem *item) {
     AVFrame *f = p->frame;
     p->video.frame = f;
+    MfmTurn turn;
+    if (frame_turn(f, &turn) && turn.swap != p->turn.swap) {
+        std::swap(p->display_w, p->display_h);
+        std::swap(p->out_w, p->out_h);
+    }
+    if (frame_turn(f, &turn)) {
+        p->turn = turn;
+    }
 
     int64_t pts = frame_ms(p, p->vidx, f->best_effort_timestamp, p->next_video_ms);
     int64_t dur = 0;
@@ -144,7 +193,7 @@ int emit_video(MfmPlayer *p, MfmItem *item) {
     item->height = f->height;
     // The Rust exporter can retain this frame without a download. Skip exotic
     // formats, non-square pixels and ranges the NV12 shader cannot represent.
-    if (p->allow_gpu && f->hw_frames_ctx && f->width == p->display_w && f->height == p->display_h &&
+    if (p->allow_gpu && !p->turn.any() && f->hw_frames_ctx && f->width == p->display_w && f->height == p->display_h &&
         f->color_range != AVCOL_RANGE_JPEG &&
         (f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_UNSPECIFIED) &&
         reinterpret_cast<AVHWFramesContext *>(f->hw_frames_ctx->data)->sw_format == AV_PIX_FMT_NV12)
@@ -152,14 +201,42 @@ int emit_video(MfmPlayer *p, MfmItem *item) {
     return 1;
 }
 
+// A tightly packed picture of `w` x `h` as `mff_decoder_convert` makes it.
+static void turn_packed(const MfmTurn &turn, int fmt, uint8_t *dst, const uint8_t *src, int w, int h) {
+    const int out_w = turn.swap ? h : w;
+    if (fmt == MFM_OUT_RGBA) {
+        turn_plane(turn, dst, out_w * 4, src, w * 4, w, h, 4);
+        return;
+    }
+    turn_plane(turn, dst, out_w, src, w, w, h, 1);
+    dst += w * h;
+    src += w * h;
+    if (fmt == MFM_OUT_NV12) {
+        turn_plane(turn, dst, out_w, src, w, w / 2, h / 2, 2);
+        return;
+    }
+    const int chroma = (w / 2) * (h / 2);
+    turn_plane(turn, dst, out_w / 2, src, w / 2, w / 2, h / 2, 1);
+    turn_plane(turn, dst + chroma, out_w / 2, src + chroma, w / 2, w / 2, h / 2, 1);
+}
+
 extern "C" int mfm_pixels(MfmPlayer *p, MfmItem *item, char *err, int errlen) {
     const int size = p->out_w * p->out_h;
     const int len = p->out_fmt == MFM_OUT_RGBA ? size * 4 : size * 3 / 2;
     p->picture.resize(len + AV_INPUT_BUFFER_PADDING_SIZE);
-    int rc =
-        mff_decoder_convert(&p->video, p->picture.data(), len, p->out_w, p->out_h, p->out_fmt, err, errlen);
+    const int w = p->turn.swap ? p->out_h : p->out_w;
+    const int h = p->turn.swap ? p->out_w : p->out_h;
+    uint8_t *into = p->picture.data();
+    if (p->turn.any()) {
+        p->unturned.resize(len + AV_INPUT_BUFFER_PADDING_SIZE);
+        into = p->unturned.data();
+    }
+    int rc = mff_decoder_convert(&p->video, into, len, w, h, p->out_fmt, err, errlen);
     if (rc < 0)
         return rc;
+    if (p->turn.any()) {
+        turn_packed(p->turn, p->out_fmt, p->picture.data(), into, w, h);
+    }
     item->video = p->picture.data();
     item->video_len = static_cast<int32_t>(len);
     item->width = p->out_w;

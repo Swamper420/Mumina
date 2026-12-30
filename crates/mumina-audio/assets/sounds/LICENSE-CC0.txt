@@ -1,7 +1,8 @@
 CC0 1.0 Universal (Public Domain Dedication)
 
-All audio files in this directory (`*.opus`) are homemade, license-free sound
-effects recorded for Mumina, trimmed/normalized to 48 kHz stereo Ogg Opus, and
-dedicated to the public domain under CC0 1.0 Universal.
+The source effects in foley.flac were generated with OpenAI Sound for Mumina,
+then trimmed and filtered. render.py layers them into the 48 kHz stereo Ogg
+Opus clips in dial_up/. The source effects and rendered clips are dedicated
+to the public domain under CC0 1.0 Universal.
 
 License: CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)

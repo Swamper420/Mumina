@@ -8,14 +8,17 @@ pub use mumina_crypto::new_message_id;
 pub mod clipboard;
 pub mod controller;
 pub mod diagnostics;
+mod hidden_data;
 pub mod hotkeys;
 pub mod media_player;
 pub mod models;
+mod scratch;
 pub mod settings;
 pub mod share;
 pub mod sound_pack;
 pub mod vad_calibration;
 pub mod video;
+pub mod video_edit;
 
 use std::path::{Path, PathBuf};
 
@@ -77,6 +80,9 @@ pub use mumina_protocol::{
     AccountEvent, AccountId, AccountInfo, AccountRequest, AttachmentMetaDto, AuthCredential,
     AuthErrorCode, DeviceInfo, FilesPlace, FolderId, InviteInfo, InviteKind, Role, ScreenShareInfo,
     ServerCapabilities, SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
+};
+pub use mumina_video::convert::{
+    Codec as VideoFormat, Fidelity, Plan, PlanError, Size, VideoPlan, Wish,
 };
 pub use mumina_video::{
     CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderInfo,

@@ -350,9 +350,10 @@ int scaler_run(MffScaler *s, AVFrame *dst, const AVFrame *src, char *err, int er
         s->sws->dst_h = dst->height;
         s->sws->dst_format = dst->format;
         s->sws->flags = same                 ? SWS_POINT
+                        : s->fine            ? SWS_BICUBIC
                         : is_rgb(src->format) ? SWS_FAST_BILINEAR
                                               : SWS_BILINEAR;
-        s->sws->threads = 4;
+        s->sws->threads = s->fine ? 0 : 4; // 0: one per core
         int ret = p_sws_init_context(s->sws, nullptr, nullptr);
         if (ret < 0) {
             av_err(err, errlen, "sws_init_context failed", ret);

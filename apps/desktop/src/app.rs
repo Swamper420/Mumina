@@ -254,6 +254,8 @@ pub fn install(app: &Rc<MainPresenter>) {
     crate::video::install(app);
     crate::chat::install(&app.model.chat);
     crate::attach::install(app);
+    crate::photo_editor::install(app);
+    crate::video_editor::install(app);
     crate::connect::install(app);
     crate::account::install(&app.model.account);
     crate::settings_ui::install(&app.model.settings);
@@ -343,7 +345,11 @@ impl ChatPresenter {
         let Some(main) = self.main.upgrade() else {
             return Vec::new();
         };
-        let old = std::mem::replace(&mut main.model.st.borrow_mut().media.pending, files);
+        let old = {
+            let mut st = main.model.st.borrow_mut();
+            st.media.send_when_ready = false;
+            std::mem::replace(&mut st.media.pending, files)
+        };
         crate::staged::sync(&main);
         old
     }
@@ -352,6 +358,13 @@ impl ChatPresenter {
         self.main
             .upgrade()
             .is_some_and(|main| crate::staged::has_pending(&main.model.st.borrow()))
+    }
+
+    /// Whether the post has to wait for a video that is being converted.
+    pub fn wait_for_edits(&self) -> bool {
+        self.main
+            .upgrade()
+            .is_some_and(|main| crate::staged::wait_for_edits(&main))
     }
 
     pub fn send_attached(&self, message: crate::chat::delivery::Outgoing) {

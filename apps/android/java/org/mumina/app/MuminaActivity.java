@@ -95,6 +95,8 @@ public class MuminaActivity extends NativeActivity {
 
     private static final int REQUEST_PICK = 4101;
     private static final int REQUEST_PERMISSIONS = 4102;
+    // 4104 is ScreenCapture.REQUEST_PROJECTION.
+    private static final int REQUEST_CAMERA = 4105;
     private static final String MESSAGES_CHANNEL = "messages";
 
     private final List<String[]> pendingIntents = new ArrayList<>();
@@ -162,6 +164,8 @@ public class MuminaActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         deleteRecursively(new File(getCacheDir(), "picked"));
+        // Not when Android brings the app back from behind its own camera.
+        if (savedInstanceState == null) deleteRecursively(CameraActivity.folder(this));
         handleIntent(getIntent());
         // Back goes to the UI whatever has focus. Slint's own callback (default priority)
         // finishes the activity when no focused element takes the key, which would drop the
@@ -300,6 +304,15 @@ public class MuminaActivity extends NativeActivity {
                 nativeFilesPicked(new String[0]);
             }
         });
+    }
+
+    public boolean hasCamera() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
+    }
+
+    /** Open the camera; the photo or video arrives via {@link #nativeFilesPicked}. */
+    public void takePicture() {
+        runOnUiThread(() -> startActivityForResult(new Intent(this, CameraActivity.class), REQUEST_CAMERA));
     }
 
     public void openUrl(String url) {
@@ -464,6 +477,16 @@ public class MuminaActivity extends NativeActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == ScreenCapture.REQUEST_PROJECTION) {
             ScreenCapture.result(this, resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_CAMERA) {
+            String path = resultCode == RESULT_OK && data != null
+                    ? data.getStringExtra(CameraActivity.PATH) : null;
+            if (nativeReady) {
+                nativeFilesPicked(path == null ? new String[0] : new String[]{path});
+            } else if (path != null) {
+                deliver("file", path);
+            }
             return;
         }
         if (requestCode != REQUEST_PICK) {

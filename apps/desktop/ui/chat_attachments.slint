@@ -2,13 +2,15 @@
 // video frame, else a file icon), the upload progress, and any size/compatibility warning.
 
 import { Theme } from "theme.slint";
-import { FlatIconButton, TipArea } from "widgets.slint";
+import { AeroButton, FlatIconButton, ProgressBar, TipArea } from "widgets.slint";
 import { Store, PendingAttachment } from "store.slint";
 
 component AttachmentTile inherits Rectangle {
     in property <PendingAttachment> item;
     in property <int> index;
     in property <length> picture-height;
+    property <bool> can-edit: root.item.can-edit && !Store.uploading;
+    property <bool> can-look: root.item.kind >= 1 && root.item.kind <= 3 && !Store.uploading;
     border-radius: 3px;
     border-width: 1px;
     border-color: root.item.warning ? Theme.text-warn : Theme.border-control;
@@ -36,7 +38,7 @@ component AttachmentTile inherits Rectangle {
             colorize: Theme.text-accent;
         }
         // Play badge marks videos and audio, previewed or not.
-        if root.item.kind == 2 && root.item.has-preview: Rectangle {
+        if root.item.kind == 2 && root.item.has-preview && !root.item.busy: Rectangle {
             width: Theme.touch ? 30px : 24px;
             height: self.width;
             border-radius: self.width / 2;
@@ -71,7 +73,49 @@ component AttachmentTile inherits Rectangle {
         overflow: elide;
     }
     TipArea {
-        tip: root.item.name + " (" + root.item.size + ")";
+        tip: root.item.name + " (" + root.item.size + ")" + (root.can-look ? "\nClick to view" : "");
+        mouse-cursor: root.can-look ? pointer : default;
+        clicked => {
+            if root.can-look { Store.preview-attachment(root.index); }
+        }
+    }
+    if root.can-edit: Rectangle {
+        x: parent.width - self.width - 3px;
+        y: root.picture-height - self.height - 3px;
+        width: Theme.touch ? 32px : 20px;
+        height: self.width;
+        border-radius: Theme.radius-xs;
+        background: Theme.overlay-scrim;
+        FlatIconButton {
+            width: 100%;
+            height: 100%;
+            icon: @image-url("icons/edit.svg");
+            icon-size: Theme.touch ? 15px : 11px;
+            active: root.item.edited;
+            tip: "Edit " + root.item.name;
+            clicked => { Store.edit-attachment(root.index, false); }
+        }
+    }
+    if root.item.busy: Rectangle {
+        height: root.picture-height;
+        y: 0;
+        background: Theme.overlay-scrim;
+        FlatIconButton {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Theme.touch ? 40px : 30px;
+            height: self.width;
+            icon: @image-url("icons/stop.svg");
+            icon-size: Theme.touch ? 18px : 14px;
+            tip: "Stop converting and keep the original";
+            clicked => { Store.stop-attachment-edit(root.index); }
+        }
+        ProgressBar {
+            x: 3px;
+            y: parent.height - self.height - 3px;
+            width: parent.width - 6px;
+            progress: root.item.progress;
+        }
     }
     // Keep the close button readable over bright pictures.
     Rectangle {
@@ -120,11 +164,11 @@ export component ComposerAttachments inherits VerticalLayout {
             picture-height: root.picture-height;
         }
     }
-    if Store.uploading || Store.attachment-warning != "" || Store.pending-attachments.length > 1: HorizontalLayout {
+    if Store.uploading || Store.attachment-warning != "" || Store.attachment-status != "" || Store.pending-attachments.length > 1: HorizontalLayout {
         spacing: 6px;
         Text {
-            text: Store.uploading ? Store.upload-text : Store.attachment-name;
-            color: Store.uploading ? Theme.text-accent : Theme.text-secondary;
+            text: Store.uploading ? Store.upload-text : Store.attachment-status != "" ? Store.attachment-status : Store.attachment-name;
+            color: Store.uploading || Store.attachment-status != "" ? Theme.text-accent : Theme.text-secondary;
             font-size: Theme.font-size-small;
             vertical-alignment: center;
             horizontal-stretch: Store.attachment-warning == "" ? 1 : 0;
@@ -138,6 +182,12 @@ export component ComposerAttachments inherits VerticalLayout {
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+        }
+        if !Store.uploading && Store.attachment-offer >= 0: AeroButton {
+            compact: true;
+            text: "Make it smaller...";
+            tip: "Cut the video or choose a smaller size before you send it";
+            clicked => { Store.edit-attachment(Store.attachment-offer, true); }
         }
         if !Store.uploading && Store.pending-attachments.length > 1: FlatIconButton {
             icon: @image-url("icons/trash.svg");

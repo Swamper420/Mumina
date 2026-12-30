@@ -25,6 +25,14 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
     }
+    GroupBox {
+        title: "Photos and videos";
+        SettingsCheckBox {
+            text: "Remove the location and camera details before sending";
+            checked: SettingsState.draft.remove-hidden-data;
+            toggled(v) => { SettingsState.draft.remove-hidden-data = v; }
+        }
+    }
     if !Theme.touch: GroupBox {
         title: "Startup and system tray";
         SettingsCheckBox {

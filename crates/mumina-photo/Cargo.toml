@@ -1,0 +1,14 @@
+[package]
+name = "mumina-photo"
+description = "Pure photo editing: crop, turn, draw and hide parts of a picture, and remove hidden data (location, camera) from pictures and videos. No files, no tokio, no UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }

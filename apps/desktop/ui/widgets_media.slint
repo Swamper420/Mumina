@@ -150,6 +150,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
     in property <bool> has-prev;
     in property <bool> has-next;
     in property <bool> can-jump;
+    in property <bool> can-save: true;
     callback prev();
     callback next();
     callback jump();
@@ -353,7 +354,7 @@ export component ImageViewerOverlay inherits ModalBackdrop {
                     root.jump();
                 }
             }
-            AeroButton {
+            if root.can-save: AeroButton {
                 compact: true;
                 icon: @image-url("icons/download.svg");
                 text: Theme.touch ? "" : "Save";

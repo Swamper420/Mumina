@@ -78,6 +78,11 @@ export struct PendingAttachment {
     has-preview: bool,
     // Over the server's upload limit or not playable (see `attachment-warning`).
     warning: bool,
+    can-edit: bool,
+    edited: bool,
+    // A video being converted, 0 to 1.
+    busy: bool,
+    progress: float,
 }
 
 /// An `@username` completion offered while typing a mention.
@@ -262,6 +267,10 @@ export global Store {
     in-out property <int> editing-index: -1;
     in property <string> attachment-name;
     in property <string> attachment-warning;
+    // What is being converted.
+    in property <string> attachment-status;
+    // The attachment that could be much smaller, -1: none.
+    in property <int> attachment-offer: -1;
     in property <[PendingAttachment]> pending-attachments;
     in property <bool> uploading;
     in property <string> upload-text;
@@ -372,9 +381,17 @@ export global Store {
     in property <bool> context-window;
     in property <bool> remote-results;
     callback attach-file();
+    // A phone with a camera: the attach button asks whether to use it.
+    in property <bool> has-camera;
+    callback take-picture();
     callback paste-attachment() -> bool;
     callback clear-attachment();
     callback remove-attachment(int);
+    // The second is true to start with a smaller size.
+    callback edit-attachment(int, bool);
+    // Show it full size, as it would be sent.
+    callback preview-attachment(int);
+    callback stop-attachment-edit(int);
     in property <string> reply-label;
     in property <bool> showing-pins;
     in-out property <int> composer-focus;
@@ -473,7 +490,8 @@ export struct MoveTarget {
 }
 
 export global MenuState {
-    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 the Arcade, 5 where to move the peer
+    // 0 closed, 1 peer, 2 channel, 3 channel area, 4 the Arcade, 5 where to move the peer,
+    // 6 what to attach
     in-out property <int> kind;
     in-out property <length> x;
     in-out property <length> y;
@@ -569,6 +587,8 @@ export global MediaState {
     in property <string> lightbox-title;
     in property <bool> lightbox-loading;
     in property <string> lightbox-error;
+    // Not for a file from this device.
+    in property <bool> lightbox-can-save: true;
     in-out property <bool> player-open;
     in property <string> player-title;
     in property <image> player-frame;

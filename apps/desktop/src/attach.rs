@@ -15,20 +15,26 @@ use tokio::sync::watch;
 use crate::app::MainPresenter;
 use crate::chat::{delivery, format_bytes};
 use crate::clipboard::paste_kind;
-use crate::staged::{self, Pending, Source};
+use crate::staged::{self, Pending};
 use crate::{MediaState, pixels};
 
 /// Inline preview bounds (physical pixels of the decoded thumbnail).
 const THUMB_W: u32 = 480;
 const THUMB_H: u32 = 360;
 /// Lightbox decode bounds.
-const FULL_W: u32 = 2560;
-const FULL_H: u32 = 1600;
+pub const FULL_W: u32 = 2560;
+pub const FULL_H: u32 = 1600;
 
 pub fn install(app: &Rc<MainPresenter>) {
     let store = app.store();
     let a = Rc::clone(app);
-    store.on_attach_file(move || pick_file(&a));
+    store.on_attach_file(move || pick(&a, crate::dialogs::pick_files("Attach files")));
+    #[cfg(target_os = "android")]
+    {
+        store.set_has_camera(crate::android::has_camera());
+        let a = Rc::clone(app);
+        store.on_take_picture(move || pick(&a, crate::android::take_picture()));
+    }
     let a = Rc::clone(app);
     store.on_paste_attachment(move || {
         let kind = paste_kind();
@@ -127,17 +133,14 @@ fn open_media_by_id(app: &Rc<MainPresenter>, media_id: &str, kind: i32) {
     }
 }
 
-fn pick_file(app: &Rc<MainPresenter>) {
+fn pick(app: &Rc<MainPresenter>, files: impl Future<Output = Vec<PathBuf>> + Send + 'static) {
     let key = app.model.chat.conversation().chat.draft_key().cloned();
-    app.spawn(
-        crate::dialogs::pick_files("Attach files"),
-        move |app, paths| {
-            if app.model.chat.conversation().chat.draft_key() != key.as_ref() {
-                return;
-            }
-            attach_paths(app, paths);
-        },
-    );
+    app.spawn(files, move |app, paths| {
+        if app.model.chat.conversation().chat.draft_key() != key.as_ref() {
+            return;
+        }
+        attach_paths(app, paths);
+    });
 }
 
 /// Stage local files (from the picker, a drop, or the clipboard) in their order.
@@ -297,8 +300,8 @@ pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outg
                             let _ = tx.send(Some((idx, item_name.clone(), p)));
                         })),
                     };
-                    let meta = match &item.source {
-                        Source::File(path) => {
+                    let meta = match (&item.source, item.source.path()) {
+                        (_, Some(path)) => {
                             batch
                                 .upload_media_file_with_progress(
                                     channel,
@@ -309,13 +312,16 @@ pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outg
                                 .await?
                                 .meta
                         }
-                        Source::Bytes(bytes) => {
+                        (source, None) => {
+                            let bytes = source
+                                .read()
+                                .map_err(mumina_client_core::ClientError::MediaError)?;
                             batch
                                 .upload_media_bytes(
                                     channel,
                                     item.name.clone(),
                                     item.mime.clone(),
-                                    bytes.clone(),
+                                    bytes.to_vec(),
                                 )
                                 .await?
                         }
@@ -430,6 +436,7 @@ pub fn open_lightbox(app: &Rc<MainPresenter>, att: AttachmentMetaDto) {
     media.set_lightbox_error(SharedString::new());
     media.set_lightbox_loading(true);
     media.set_lightbox_image(slint::Image::default());
+    media.set_lightbox_can_save(true);
     media.set_lightbox_open(true);
     app.model.st.borrow_mut().media.lightbox_media = Some(att.media_id.clone());
     let ctrl = app.ctrl();

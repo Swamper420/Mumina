@@ -71,13 +71,17 @@ extern "C" {
     X(av_hwdevice_ctx_alloc)                                                             \
     X(av_hwdevice_ctx_init)                                                              \
     X(av_hwdevice_ctx_create_derived)                                                    \
-    X(av_hwframe_ctx_create_derived)
+    X(av_hwframe_ctx_create_derived)                                                     \
+    X(av_frame_get_side_data)                                                            \
+    X(av_frame_move_ref)                                                                 \
+    X(av_channel_layout_copy)
 
 #define MFF_AVCODEC(X)                                                                   \
     X(avcodec_parameters_to_context)                                                     \
     X(avcodec_get_name)                                                                  \
     X(avcodec_version)                                                                   \
     X(avcodec_find_encoder_by_name)                                                      \
+    X(avcodec_find_decoder_by_name)                                                      \
     X(avcodec_find_decoder)                                                              \
     X(avcodec_alloc_context3)                                                            \
     X(avcodec_free_context)                                                              \
@@ -91,7 +95,11 @@ extern "C" {
     X(av_packet_alloc)                                                                   \
     X(av_packet_free)                                                                    \
     X(av_packet_unref)                                                                   \
-    X(av_new_packet)
+    X(av_new_packet)                                                                     \
+    X(av_packet_rescale_ts)                                                              \
+    X(av_packet_side_data_get)                                                           \
+    X(avcodec_parameters_copy)                                                           \
+    X(avcodec_parameters_from_context)
 
 #define MFF_SWSCALE(X)                                                                   \
     X(swscale_version)                                                                   \
@@ -129,6 +137,7 @@ bool qsv_runtime_safe();
 struct MffScaler {
     SwsContext *sws = nullptr;
     int key[8] = {0};
+    bool fine = false; // sharper and slower, for files instead of live pictures
 };
 void scaler_free(MffScaler *s);
 // `src` and `dst` must be reference-counted (see `wrap_pixels`). Returns 0 or a negative error.
@@ -195,6 +204,7 @@ struct MffDecoder {
     MffScaler scaler;
     char hw_name[32] = {0};
     bool hw_failed = false;
+    bool mediacodec = false; // Android's hardware, which hands out pictures in memory
 };
 
 #ifndef _WIN32

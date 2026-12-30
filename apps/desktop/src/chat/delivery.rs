@@ -240,7 +240,7 @@ mod tests {
         let remaining = ["a", "b"]
             .into_iter()
             .map(|name| Upload {
-                source: Source::Bytes(vec![1]),
+                source: Source::Bytes(std::sync::Arc::new(vec![1])),
                 name: name.into(),
                 mime: "image/png".into(),
                 size: 1,

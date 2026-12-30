@@ -5,6 +5,7 @@
 //! dependencies. `mumina-server` must NEVER depend on `mumina-video`.
 
 pub mod capture;
+pub mod convert;
 #[cfg(target_os = "windows")]
 pub mod d3d11;
 pub mod encode_trial;

@@ -75,7 +75,7 @@ Ship the same Slint client as an Android app.
   Android fresh-install default) ship as APK assets, copied to private storage on first launch.
   Across all platforms, `CaptureProcessor` skips DPDFNet inference and resets its state whenever
   muted, deafened, or Push-to-Talk idle. FFmpeg 9.1 is built from the signed source tarball
-  for Android (`apps/android/build-ffmpeg.sh`, LGPL only, decoders/demuxers, no encoders); on
+  for Android (`apps/android/build-ffmpeg.sh`, LGPL only; since [ADR 0026](0026-photo-and-video-editor.md) with MediaCodec encoders); on
   Android the shim loads unversioned `lib*.so` names, still checking the major versions.
 - **Updates.** `latest.json` gains `android-aarch64`. The in-app updater downloads the APK,
   verifies its Minisign signature with the release key, and hands it to the system installer

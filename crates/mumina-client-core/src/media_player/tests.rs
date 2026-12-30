@@ -155,6 +155,52 @@ fn caps_open_players_and_closes_on_request() {
 
 /// Real H.264 + AAC clip through the audio-master clock (muted), when both the `ffmpeg` CLI
 /// and an output device exist.
+/// Phones start the sound first. A paused player takes no sound off the device's queue, and must
+/// still get to the first picture.
+#[test]
+fn paused_player_shows_a_picture_that_comes_after_much_sound() {
+    if !playback_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("late.mkv");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=48000:duration=6")
+        .args(["-itsoffset", "4", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x240:rate=25:duration=2")
+        .args(["-c:v", "mpeg4", "-c:a", "aac"])
+        .arg(&path)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !made {
+        eprintln!("skipping: ffmpeg CLI unavailable");
+        return;
+    }
+    let hub = MediaPlayerHub::new();
+    let options = MediaPlayerOptions {
+        volume: 0.0,
+        autoplay: false,
+        ..MediaPlayerOptions::default()
+    };
+    let info = hub.open(std::fs::read(&path).unwrap(), &options).unwrap();
+    if info.audio_device.is_none() {
+        eprintln!("skipping: {:?}", info.audio_error);
+        return;
+    }
+    let first = pull_frame(&hub, info.player_id, 0, 3_000).expect("a picture while paused");
+    assert_eq!(first.pts_ms / 100, 40);
+    // Nothing of the sound is lost: it starts at the beginning.
+    hub.control(info.player_id, MediaPlayerCommand::Play)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let status = hub.status(info.player_id).unwrap();
+    assert!(
+        status.playing && (200..1_500).contains(&status.position_ms),
+        "{status:?}"
+    );
+}
+
 #[test]
 fn audio_clock_drives_real_mp4_playback() {
     if !playback_available() {

@@ -278,10 +278,12 @@ pub fn inspect_local_file(
             "Cannot attach an empty (0-byte) file.".into(),
         ));
     }
+    let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
     if let Some(limit) = max_upload_bytes
         && byte_len > limit
+        // The video editor can still make it small enough.
+        && !guess_mime_from_filename(filename).starts_with("video/")
     {
-        let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
         return Err(ClientError::MediaError(format!(
             "File \"{filename}\" ({byte_len} bytes) exceeds server upload limit ({limit} bytes)."
         )));

@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Badge, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, ModalBackdrop, ScrollView, Separator } from "widgets.slint";
 import { ChannelDialogState, EditHistoryState, MenuState, Store } from "store.slint";
 import { ArcadeMenu } from "arcade.slint";
+import { AttachMenu } from "attach_menu.slint";
 import { AdminMenu, MoveMenu } from "moderation.slint";
 
 export component ChannelDialog inherits ModalBackdrop {
@@ -97,7 +98,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         MenuState.kind = 0;
     }
     ContextMenuHeader {
-        text: MenuState.title;
+        text: MenuState.kind == 6 ? "Attach" : MenuState.title;
     }
     if MenuState.kind == 1 && MenuState.role-badges.length + MenuState.state-badges.length > 0: VerticalLayout {
         padding-left: Theme.touch ? 10px : 8px;
@@ -324,6 +325,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 4: ArcadeMenu { }
+    if MenuState.kind == 6: AttachMenu { }
 }
 
 export component EditHistoryDialog inherits ModalBackdrop {

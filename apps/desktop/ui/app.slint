@@ -17,13 +17,15 @@ import { WelcomeCard } from "chat_welcome.slint";
 import { ChannelDialog, ContextMenuLayer, EditHistoryDialog } from "dialogs.slint";
 import { ModerationDialog, ModerationState } from "moderation.slint";
 import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
+import { PhotoEditor, PhotoEditState, PhotoTool } from "photo_editor.slint";
+import { VideoEditor, VideoEditState } from "video_editor.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
 import { FullVideo, FullVideoPlayer, FullVideoSource, FullVideoVoice, FullView } from "full_video.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music.slint";
-export { FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
+export { PhotoEditState, PhotoTool, VideoEditState, FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -118,7 +120,7 @@ export component AppWindow inherits Window {
 
     // Something is open over the chat or a page.
     public pure function overlay-open() -> bool {
-        MenuState.kind != 0 || ModerationState.open || MediaState.lightbox-open || MediaState.player-open
+        MenuState.kind != 0 || PhotoEditState.open || VideoEditState.open || ModerationState.open || MediaState.lightbox-open || MediaState.player-open
             || Store.share-fullscreen || FullVideo.open || SettingsState.open || ShareDialogState.open || EditHistoryState.open
             || Store.emoji-picker-open || ChannelDialogState.mode != 0 || ConnectState.open
     }
@@ -136,6 +138,20 @@ export component AppWindow inherits Window {
     function close-overlay() -> bool {
         if MenuState.kind != 0 {
             MenuState.kind = 0;
+            return true;
+        }
+        if PhotoEditState.open {
+            if PhotoEditState.confirm-open {
+                PhotoEditState.confirm-open = false;
+            } else if PhotoEditState.typing {
+                PhotoEditState.end-text();
+            } else {
+                PhotoEditState.cancel();
+            }
+            return true;
+        }
+        if VideoEditState.open {
+            VideoEditState.cancel();
             return true;
         }
         if ModerationState.open {
@@ -238,7 +254,7 @@ export component AppWindow inherits Window {
     }
 
     property <bool> block-shortcuts: Store.focused && (SettingsState.open || ConnectState.open || ChannelDialogState.mode != 0 || UpdateState.notes-open);
-    property <bool> typing-shortcuts: Store.focused && (chat.typing || Store.page != PageId.none || Store.search-open);
+    property <bool> typing-shortcuts: Store.focused && (chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none || Store.search-open);
     changed block-shortcuts => { Store.shortcut-context(root.block-shortcuts, root.typing-shortcuts); }
     changed typing-shortcuts => { Store.shortcut-context(root.block-shortcuts, root.typing-shortcuts); }
 
@@ -267,6 +283,26 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
+            if PhotoEditState.open && !PhotoEditState.typing && e.modifiers.control {
+                if e.text == "y" || e.text == "Y" || ((e.text == "z" || e.text == "Z") && e.modifiers.shift) {
+                    PhotoEditState.redo();
+                    return accept;
+                }
+                if e.text == "z" || e.text == "Z" {
+                    PhotoEditState.undo();
+                    return accept;
+                }
+            }
+            if VideoEditState.open && !VideoEditState.typing {
+                if e.text == " " {
+                    VideoEditState.play-pause();
+                    return accept;
+                }
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    VideoEditState.seek(clamp(VideoEditState.position + (e.text == Key.LeftArrow ? -1000 : 1000), VideoEditState.start, VideoEditState.end));
+                    return accept;
+                }
+            }
             if MediaState.player-open && !MediaState.player-loading && MenuState.kind == 0 {
                 if e.text == " " {
                     MediaState.play-pause();
@@ -285,13 +321,13 @@ export component AppWindow inherits Window {
                 return accept;
             }
             // Pages have their own text fields: printable PTT keys stay off while one is shown.
-            if Store.key-event(e.text, true, e.repeat, chat.typing || Store.page != PageId.none) {
+            if Store.key-event(e.text, true, e.repeat, chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject
         }
         capture-key-released(e) => {
-            if Store.key-event(e.text, false, false, chat.typing || Store.page != PageId.none) {
+            if Store.key-event(e.text, false, false, chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject
@@ -572,6 +608,16 @@ export component AppWindow inherits Window {
             if MediaState.lightbox-open: Lightbox { }
             if ModerationState.open: ModerationDialog { }
             if UpdateState.notes-open: WhatsNew { }
+        }
+        // The editors need all the room there is, and nobody should leave them by accident: they
+        // cover a phone's dock as well.
+        Rectangle {
+            x: root.inset-left;
+            y: root.inset-top;
+            width: root.width - root.inset-left - root.inset-right;
+            height: root.height - root.inset-top - root.inset-bottom;
+            if PhotoEditState.open: PhotoEditor { }
+            if VideoEditState.open: VideoEditor { }
         }
 
         // Frameless window resize handles (hidden while maximized).

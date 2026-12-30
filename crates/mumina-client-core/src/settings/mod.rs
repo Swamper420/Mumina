@@ -50,6 +50,9 @@ pub struct ClientSettings {
     /// Check GitHub Releases for signed client updates on startup.
     pub auto_check_updates: bool,
     pub desktop_notifications: bool,
+    /// Take the location, camera details and other hidden data out of photos, and the location
+    /// out of videos, before they are sent.
+    pub remove_hidden_data: bool,
     pub sound_cues: bool,
     pub minimize_to_tray: bool,
     pub close_to_tray: bool,
@@ -153,6 +156,7 @@ impl Default for ClientSettings {
             auto_install_models: true,
             auto_check_updates: true,
             desktop_notifications: true,
+            remove_hidden_data: true,
             sound_cues: true,
             minimize_to_tray: bool::default(),
             close_to_tray: bool::default(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-compile the LGPL FFmpeg shared libraries Mumina's shims load at runtime (H.264 screen
-# share decoding, chat attachment & watch party playback) for one Android ABI.
+# share decoding, chat attachment & watch party playback, the video editor) for one Android ABI.
 #
 # Usage: apps/android/build-ffmpeg.sh <arm64-v8a|x86_64> <out-dir>
 #   -> <out-dir>/<abi>/lib{avutil,avcodec,avformat,swscale,swresample}.so
@@ -31,7 +31,9 @@ case "$ABI" in
 esac
 
 PREFIX="$OUT/$ABI"
-if [ -f "$PREFIX/libavcodec.so" ] && [ -f "$PREFIX/include/libavcodec/avcodec.h" ]; then
+# What was built with other options is built again.
+BUILT_BY="$(sha256sum "$0" | cut -d' ' -f1)"
+if [ "$(cat "$PREFIX/built-by" 2>/dev/null)" = "$BUILT_BY" ]; then
     echo "FFmpeg $FFMPEG_VERSION for $ABI already built in $PREFIX"
     exit 0
 fi
@@ -65,8 +67,11 @@ cd "$WORK"
     --disable-programs --disable-doc --disable-debug \
     --disable-avdevice --disable-avfilter --disable-network \
     --disable-encoders --disable-muxers --disable-devices --disable-filters \
+    --enable-jni --enable-mediacodec \
+    --enable-encoder=aac,h264_mediacodec,hevc_mediacodec --enable-muxer=mp4 \
     --disable-protocols --enable-protocol=file --enable-protocol=pipe \
-    --disable-bsfs --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc \
+    --disable-bsfs --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata \
+    --enable-bsf=h264_metadata,hevc_metadata,vp9_superframe,vp9_superframe_split,av1_frame_split \
     "${EXTRA[@]}"
 make -j"${FFMPEG_JOBS:-4}"
 make install
@@ -78,6 +83,7 @@ done
 rm -rf "$PREFIX/include"
 cp -r "$WORK/install/include" "$PREFIX/include"
 cp "$WORK/COPYING.LGPLv2.1" "$PREFIX/FFMPEG-LICENSE.txt"
+echo "$BUILT_BY" > "$PREFIX/built-by"
 cd "$OUT"
 rm -rf "$WORK"
 echo "FFmpeg $FFMPEG_VERSION for $ABI: $PREFIX"

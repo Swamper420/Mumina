@@ -12,6 +12,7 @@ use crate::chat::{
     ChatHistoryPageView, DownloadedMedia, LocalFileInspection, SavedMediaInfo,
     inspect_local_file as core_inspect_local_file, to_chat_message_view,
 };
+use crate::hidden_data;
 use crate::session::ClientSession;
 
 impl ClientController {
@@ -401,6 +402,7 @@ impl ClientController {
         bytes: Vec<u8>,
     ) -> Result<AttachmentMetaDto, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
+        let bytes = hidden_data::clean_bytes(bytes, self.removes_hidden_data().await).await?;
         session
             .upload_media_bytes(channel_id, filename, mime_type, bytes)
             .await
@@ -432,8 +434,9 @@ impl ClientController {
     ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
+        let clean = hidden_data::clean_file(path, self.removes_hidden_data().await).await?;
         session
-            .upload_media_file_with_progress(channel_id, path, mime_type, &obs)
+            .upload_media_file_with_progress(channel_id, clean.path(), mime_type, &obs)
             .await
     }
 

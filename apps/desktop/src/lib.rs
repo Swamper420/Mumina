@@ -29,6 +29,7 @@ mod draw;
 mod files;
 #[cfg(test)]
 mod fit;
+mod fonts;
 mod fuzzy;
 mod intents;
 mod links;
@@ -39,6 +40,7 @@ mod moderation;
 mod music;
 mod notify;
 mod pages;
+mod photo_editor;
 mod pixels;
 #[cfg(feature = "games")]
 mod racing;
@@ -58,6 +60,7 @@ mod tray;
 mod ui_util;
 mod updater;
 mod video;
+mod video_editor;
 mod video_gl;
 mod view;
 mod window;

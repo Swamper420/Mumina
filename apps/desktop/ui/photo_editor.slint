@@ -1,0 +1,341 @@
+// The photo editor: crop, turn, draw, write and hide things before a photo is sent. What the
+// tools do is in `mumina-photo`; this shows its picture and passes on where it is touched.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroLineEdit, ConfirmDialog, Label, SegmentedButtons } from "widgets.slint";
+
+export enum PhotoTool { crop, pen, arrow, text, blur, black-out }
+
+export global PhotoEditState {
+    in-out property <bool> open;
+    in property <string> name;
+    in property <bool> loading;
+    in property <bool> saving;
+    in property <string> error;
+    in property <image> picture;
+    in property <PhotoTool> tool: PhotoTool.pen;
+    in property <[color]> colors;
+    in property <int> color-index;
+    in property <int> thickness: 1;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    // Without a font there is nothing to write with.
+    in property <bool> can-write: true;
+    in property <string> size-text;
+    // Everything below in fractions of the picture on screen.
+    in property <float> frame-x;
+    in property <float> frame-y;
+    in property <float> frame-w: 1;
+    in property <float> frame-h: 1;
+    in property <bool> typing;
+    in-out property <string> text;
+    in-out property <bool> confirm-open;
+
+    callback view-sized(int, int);
+    callback press(float, float, float, float);
+    callback drag(float, float);
+    callback release();
+    callback pick-tool(PhotoTool);
+    callback pick-color(int);
+    callback pick-thickness(int);
+    callback turn();
+    callback undo();
+    callback redo();
+    callback text-edited(string);
+    callback end-text();
+    callback remove-text();
+    callback done();
+    // Asks first if there are changes.
+    callback cancel();
+    callback discard();
+}
+
+component ToolButton inherits AeroButton {
+    in property <string> name;
+    in property <PhotoTool> tool;
+    in property <bool> labelled;
+    text: root.labelled ? root.name : "";
+    active: PhotoEditState.tool == root.tool;
+    enabled: !PhotoEditState.loading && !PhotoEditState.saving && PhotoEditState.error == "";
+    min-width: Theme.touch ? 44px : Theme.button-height;
+    clicked => { PhotoEditState.pick-tool(root.tool); }
+}
+
+/// The part that stays, with everything else darkened.
+component CropFrame inherits Rectangle {
+    in property <length> fx: PhotoEditState.frame-x * root.width;
+    in property <length> fy: PhotoEditState.frame-y * root.height;
+    in property <length> fw: PhotoEditState.frame-w * root.width;
+    in property <length> fh: PhotoEditState.frame-h * root.height;
+    property <length> grip: Theme.touch ? 20px : 14px;
+    Rectangle { x: 0; y: 0; width: root.width; height: root.fy; background: Theme.backdrop; }
+    Rectangle { x: 0; y: root.fy + root.fh; width: root.width; height: max(0px, root.height - self.y); background: Theme.backdrop; }
+    Rectangle { x: 0; y: root.fy; width: root.fx; height: root.fh; background: Theme.backdrop; }
+    Rectangle { x: root.fx + root.fw; y: root.fy; width: max(0px, root.width - self.x); height: root.fh; background: Theme.backdrop; }
+    for i in 2: Rectangle {
+        x: root.fx + root.fw * (i + 1) / 3;
+        y: root.fy;
+        width: 1px;
+        height: root.fh;
+        background: #ffffff50;
+    }
+    for i in 2: Rectangle {
+        x: root.fx;
+        y: root.fy + root.fh * (i + 1) / 3;
+        width: root.fw;
+        height: 1px;
+        background: #ffffff50;
+    }
+    Rectangle {
+        x: root.fx;
+        y: root.fy;
+        width: root.fw;
+        height: root.fh;
+        border-width: 1px;
+        border-color: white;
+    }
+    for i in 4: Rectangle {
+        property <bool> right: i == 1 || i == 3;
+        property <bool> low: i >= 2;
+        x: root.fx + (self.right ? root.fw - self.width + 2px : -2px);
+        y: root.fy + (self.low ? root.fh - self.height + 2px : -2px);
+        width: min(root.grip, root.fw / 2);
+        height: min(root.grip, root.fh / 2);
+        Rectangle { x: 0; y: parent.low ? parent.height - 3px : 0px; width: parent.width; height: 3px; background: white; }
+        Rectangle { x: parent.right ? parent.width - 3px : 0px; y: 0; width: 3px; height: parent.height; background: white; }
+    }
+}
+
+component PhotoCanvas inherits Rectangle {
+    // Room for the crop handles, which stick out.
+    property <length> margin: Theme.touch ? 14px : 10px;
+    property <length> area-w: max(16px, root.width - 2 * root.margin);
+    property <length> area-h: max(16px, root.height - 2 * root.margin);
+    property <length> pic-w: max(1, PhotoEditState.picture.width) * 1px;
+    property <length> pic-h: max(1, PhotoEditState.picture.height) * 1px;
+    property <float> fit: min(root.area-w / root.pic-w, root.area-h / root.pic-h);
+
+    function report() {
+        PhotoEditState.view-sized(root.area-w / 1phx, root.area-h / 1phx);
+    }
+    init => { root.report(); }
+    changed area-w => { root.report(); }
+    changed area-h => { root.report(); }
+
+    clip: true;
+    if PhotoEditState.error == "" && !PhotoEditState.loading: picture := Image {
+        width: root.pic-w * root.fit;
+        height: root.pic-h * root.fit;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: PhotoEditState.picture;
+        image-fit: fill;
+        if PhotoEditState.tool == PhotoTool.crop: CropFrame { }
+        if PhotoEditState.tool == PhotoTool.text && PhotoEditState.typing: Rectangle {
+            x: PhotoEditState.frame-x * parent.width - 5px;
+            y: PhotoEditState.frame-y * parent.height - 3px;
+            width: PhotoEditState.frame-w * parent.width + 10px;
+            height: PhotoEditState.frame-h * parent.height + 6px;
+            border-width: 1px;
+            border-radius: Theme.radius-xs;
+            border-color: Theme.border-accent;
+            background: Theme.row-hover;
+        }
+    }
+    if PhotoEditState.error == "" && !PhotoEditState.loading: TouchArea {
+        property <length> pic-x: (root.width - self.pic-width) / 2;
+        property <length> pic-y: (root.height - self.pic-height) / 2;
+        property <length> pic-width: root.pic-w * root.fit;
+        property <length> pic-height: root.pic-h * root.fit;
+        property <length> slack: Theme.touch ? 26px : 12px;
+        enabled: !PhotoEditState.saving;
+        mouse-cursor: PhotoEditState.tool == PhotoTool.crop ? move : PhotoEditState.tool == PhotoTool.text ? text : crosshair;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                PhotoEditState.press(
+                    (self.mouse-x - self.pic-x) / self.pic-width,
+                    (self.mouse-y - self.pic-y) / self.pic-height,
+                    self.slack / self.pic-width,
+                    self.slack / self.pic-height,
+                );
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
+                PhotoEditState.release();
+            }
+        }
+        moved => {
+            if self.pressed {
+                PhotoEditState.drag((self.mouse-x - self.pic-x) / self.pic-width, (self.mouse-y - self.pic-y) / self.pic-height);
+            }
+        }
+        scroll-event(e) => { accept }
+    }
+    if PhotoEditState.loading || PhotoEditState.error != "": Label {
+        width: parent.width - 24px;
+        text: PhotoEditState.loading ? "Opening..." : PhotoEditState.error;
+        color: PhotoEditState.loading ? Theme.text-muted : Theme.text-danger;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+export component PhotoEditor inherits Rectangle {
+    background: Theme.carbon;
+    // Everything under it is out of reach.
+    TouchArea { scroll-event(e) => { accept } }
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.touch ? 48px : 38px;
+            background: Theme.toolbar;
+            HorizontalLayout {
+                padding: Theme.touch ? 6px : 7px;
+                spacing: 6px;
+                AeroButton {
+                    text: "Cancel";
+                    sound: 7;
+                    enabled: !PhotoEditState.saving;
+                    clicked => { PhotoEditState.cancel(); }
+                }
+                Label {
+                    text: PhotoEditState.name;
+                    font-size: Theme.font-size-title;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if root.width > 560px: Label {
+                    text: PhotoEditState.size-text;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                }
+                AeroButton {
+                    icon: @image-url("icons/undo.svg");
+                    tip: "Undo (Ctrl+Z)";
+                    enabled: PhotoEditState.can-undo && !PhotoEditState.saving;
+                    clicked => { PhotoEditState.undo(); }
+                }
+                AeroButton {
+                    icon: @image-url("icons/redo.svg");
+                    tip: "Redo (Ctrl+Y)";
+                    enabled: PhotoEditState.can-redo && !PhotoEditState.saving;
+                    clicked => { PhotoEditState.redo(); }
+                }
+                AeroButton {
+                    text: PhotoEditState.saving ? "Saving..." : "Done";
+                    primary: true;
+                    enabled: !PhotoEditState.saving && !PhotoEditState.loading && PhotoEditState.error == "";
+                    clicked => { PhotoEditState.done(); }
+                }
+            }
+        }
+        PhotoCanvas { vertical-stretch: 1; }
+        if PhotoEditState.typing: Rectangle {
+            height: Theme.control-height + 10px;
+            HorizontalLayout {
+                padding: 5px;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                line := AeroLineEdit {
+                    placeholder: "Write something";
+                    text <=> PhotoEditState.text;
+                    edited(t) => { PhotoEditState.text-edited(t); }
+                    accepted(t) => { PhotoEditState.end-text(); }
+                    init => { self.focus-input(); }
+                }
+                AeroButton {
+                    icon: @image-url("icons/trash.svg");
+                    tip: "Remove this text";
+                    clicked => { PhotoEditState.remove-text(); }
+                }
+                AeroButton {
+                    icon: @image-url("icons/check.svg");
+                    tip: "Finish this text (Enter)";
+                    clicked => { PhotoEditState.end-text(); }
+                }
+            }
+        }
+        Rectangle {
+            background: Theme.toolbar;
+            VerticalLayout {
+                padding: Theme.touch ? 6px : 7px;
+                spacing: 6px;
+                // What the tool needs. The height stays, so the picture doesn't jump.
+                HorizontalLayout {
+                    height: Theme.touch ? 34px : 24px;
+                    alignment: center;
+                    spacing: Theme.touch ? 4px : 6px;
+                    if PhotoEditState.tool == PhotoTool.pen || PhotoEditState.tool == PhotoTool.arrow || PhotoEditState.tool == PhotoTool.text: HorizontalLayout {
+                        spacing: Theme.touch ? 4px : 5px;
+                        for tint[i] in PhotoEditState.colors: Rectangle {
+                            property <bool> on: i == PhotoEditState.color-index;
+                            width: Theme.touch ? 32px : 22px;
+                            Rectangle {
+                                width: parent.width - (parent.on ? 2px : 6px);
+                                height: self.width;
+                                border-radius: Theme.radius-sm;
+                                border-width: parent.on ? 2px : 1px;
+                                border-color: parent.on ? Theme.border-accent : Theme.border-control;
+                                background: tint;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { PhotoEditState.pick-color(i); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            padding-left: 6px;
+                            SegmentedButtons {
+                                width: Theme.touch ? 110px : 130px;
+                                options: PhotoEditState.tool == PhotoTool.text ? ["Small", "Mid", "Big"] : ["Thin", "Mid", "Thick"];
+                                current-index: PhotoEditState.thickness;
+                                selected(i) => { PhotoEditState.pick-thickness(i); }
+                            }
+                        }
+                    }
+                    if PhotoEditState.tool == PhotoTool.crop: HorizontalLayout {
+                        spacing: 10px;
+                        AeroButton {
+                            icon: @image-url("icons/rotate.svg");
+                            text: "Turn";
+                            tip: "Turn it a quarter to the right";
+                            clicked => { PhotoEditState.turn(); }
+                        }
+                        Label {
+                            text: "Drag the edges to what should stay";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-size-small;
+                        }
+                    }
+                    if PhotoEditState.tool == PhotoTool.blur || PhotoEditState.tool == PhotoTool.black-out: Label {
+                        text: PhotoEditState.tool == PhotoTool.blur ? "Drag over it. For passwords and numbers, black out is safer."
+                            : "Drag over what nobody should see";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-size-small;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: Theme.touch ? 6px : 4px;
+                    property <bool> labelled: root.width > 620px;
+                    ToolButton { name: "Crop & turn"; tool: PhotoTool.crop; labelled: parent.labelled; tip: "Crop and turn"; icon: @image-url("icons/crop.svg"); }
+                    ToolButton { name: "Draw"; tool: PhotoTool.pen; labelled: parent.labelled; tip: "Draw"; icon: @image-url("icons/brush.svg"); }
+                    ToolButton { name: "Arrow"; tool: PhotoTool.arrow; labelled: parent.labelled; tip: "Arrow"; icon: @image-url("icons/tool-arrow.svg"); }
+                    if PhotoEditState.can-write: ToolButton { name: "Text"; tool: PhotoTool.text; labelled: parent.labelled; tip: "Text: click where it goes"; icon: @image-url("icons/tool-text.svg"); }
+                    ToolButton { name: "Blur"; tool: PhotoTool.blur; labelled: parent.labelled; tip: "Blur something"; icon: @image-url("icons/tool-blur.svg"); }
+                    ToolButton { name: "Black out"; tool: PhotoTool.black-out; labelled: parent.labelled; tip: "Black something out"; icon: @image-url("icons/tool-hide.svg"); }
+                }
+            }
+        }
+    }
+    if PhotoEditState.confirm-open: ConfirmDialog {
+        title: "Discard your changes?";
+        body: "The photo stays attached the way it was.";
+        confirm-text: "Discard";
+        confirm => { PhotoEditState.discard(); }
+        cancel => { PhotoEditState.confirm-open = false; }
+    }
+}

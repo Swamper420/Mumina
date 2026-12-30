@@ -17,6 +17,8 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::PathBuf;
 
 pub use decoder::H264Decoder;
+// Android encodes with MediaCodec.
+#[cfg(not(target_os = "android"))]
 pub use encoder::H264Encoder;
 
 unsafe extern "C" {
