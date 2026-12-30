@@ -7,6 +7,7 @@ pub mod controller;
 pub mod downloader;
 pub mod library;
 pub mod playlist;
+mod preview_cache;
 pub mod thumb;
 pub mod youtube_music;
 pub mod ytdlp;

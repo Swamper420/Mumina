@@ -129,3 +129,157 @@ fn chickens_fit_their_window() {
         screen.shot(&format!("coop-{tab}-end"), 760, 500);
     }
 }
+
+#[test]
+#[ignore = "refreshes the site's Draw & Guess screenshot"]
+fn site_pictures_draw() {
+    use mumina_games_ui::DrawChatRow;
+    let screen = Screen::new();
+    let ui = DrawWindow::new().unwrap();
+    ui.show().unwrap();
+    let d = ui.global::<DrawState>();
+    d.set_phase(2);
+    d.set_round_text("Round 2/3".into());
+    d.set_timer("0:38".into());
+    d.set_timer_fraction(0.475);
+    d.set_is_drawer(true);
+    d.set_drawer_name("Alice".into());
+    d.set_word_label("Draw this:".into());
+    d.set_shaped_word("rubber duck".into());
+    d.set_hint_len("6 4".into());
+    d.set_can_undo(true);
+    d.set_can_clear(true);
+    d.set_palette(model(crate::draw::PALETTE.map(|c| {
+        slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    })));
+    d.set_players(model(
+        ["Maya", "Bob", "Alice", "Sam"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| DrawPlayerRow {
+                session_id: i as i32 + 1,
+                nickname: name.into(),
+                score: [740, 685, 610, 580][i],
+                rank: i as i32 + 1,
+                drawing: i == 2,
+                is_self: i == 2,
+                host: i == 0,
+                ..Default::default()
+            }),
+    ));
+    d.set_chat(model(
+        [
+            ("Sam", "lemon"),
+            ("Bob", "chicken"),
+            ("Maya", "duck"),
+            ("Sam", "bath toy"),
+        ]
+        .map(|(name, guess)| DrawChatRow {
+            kind: 1,
+            nickname: name.into(),
+            text: guess.into(),
+        }),
+    ));
+    d.set_canvas(duck());
+    save_game("draw", &screen.shot("draw", 1024, 640), 1024, 640);
+}
+
+/// Replay the sketch through the game's brush and bucket.
+fn duck() -> Image {
+    use mumina_draw::surface::{DrawingSurface, H, W, q};
+    use mumina_draw::wire::DrawOp;
+    let mut board = DrawingSurface::new();
+    let stroke = |color, width: u16, path: &[(u16, u16)]| DrawOp::Stroke {
+        color,
+        points: path
+            .iter()
+            .flat_map(|&(x, y)| [x, y, width].map(|v| q(f64::from(v))))
+            .collect(),
+    };
+    let ink = 0x312331;
+    let blue = 0x00b2ff;
+    board.load(&[
+        stroke(
+            ink,
+            18,
+            &[
+                (215, 390),
+                (270, 460),
+                (385, 458),
+                (506, 405),
+                (598, 410),
+                (540, 330),
+                (562, 182),
+                (704, 110),
+                (851, 147),
+                (914, 288),
+                (842, 435),
+                (949, 550),
+                (891, 678),
+                (692, 716),
+                (403, 691),
+                (260, 599),
+                (215, 390),
+                (215, 390),
+            ],
+        ),
+        DrawOp::Fill {
+            x: 700,
+            y: 300,
+            color: 0xffe400,
+        },
+        stroke(
+            ink,
+            15,
+            &[
+                (859, 304),
+                (938, 323),
+                (1040, 282),
+                (1017, 366),
+                (908, 403),
+                (860, 372),
+                (859, 304),
+                (859, 304),
+            ],
+        ),
+        DrawOp::Fill {
+            x: 923,
+            y: 350,
+            color: 0xff7100,
+        },
+        stroke(ink, 57, &[(768, 257)]),
+        stroke(0xffffff, 16, &[(778, 245)]),
+        stroke(0xffac8e, 34, &[(713, 326), (752, 325)]),
+        stroke(
+            0xe8a200,
+            17,
+            &[(375, 508), (479, 591), (637, 548), (673, 457)],
+        ),
+        stroke(0xffffff, 19, &[(608, 241), (627, 198), (682, 178)]),
+        stroke(
+            blue,
+            14,
+            &[(0, 620), (120, 570), (226, 665), (304, 626), (304, 626)],
+        ),
+        stroke(
+            blue,
+            14,
+            &[
+                (917, 613),
+                (964, 660),
+                (1070, 560),
+                (1200, 625),
+                (1200, 625),
+            ],
+        ),
+        DrawOp::Fill {
+            x: 50,
+            y: 800,
+            color: 0x89e2ff,
+        },
+        stroke(blue, 13, &[(132, 725), (230, 709), (354, 749)]),
+        stroke(blue, 14, &[(819, 754), (945, 701), (1083, 716)]),
+        stroke(0xffffff, 15, &[(435, 795), (563, 764), (710, 790)]),
+    ]);
+    Image::from_rgba8(crate::pixels::rgba_from_bytes(board.pixels(), W as u32, H as u32).unwrap())
+}

@@ -193,6 +193,15 @@ impl MusicCache {
         if artist.is_empty() {
             return Ok(());
         }
+        let previous: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT picture_url FROM artist_info WHERE artist = ?1",
+                params![artist],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sqlite_err)?;
         self.conn
             .execute(
                 "INSERT INTO artist_info (artist, picture_url) VALUES (?1, ?2)
@@ -200,6 +209,9 @@ impl MusicCache {
                 params![artist, url],
             )
             .map_err(sqlite_err)?;
+        if previous.flatten().as_deref() != Some(url) {
+            self.delete_preview_thumbs(&format!("{PICTURE_KEY}{artist}"))?;
+        }
         Ok(())
     }
 
@@ -403,5 +415,38 @@ mod tests {
         );
         assert_eq!(cache.artist_picture("Air").expect("read"), None);
         assert_eq!(picture_key_artist("youtube:abc"), None);
+    }
+
+    #[test]
+    fn changing_artist_picture_url_invalidates_saved_preview() {
+        let (_dir, cache) = open("artist-preview-invalidation");
+        cache
+            .set_artist_picture("Daft Punk", "https://yt3.googleusercontent.com/old")
+            .expect("set old");
+        cache
+            .store_preview_thumb("artist:daftpunk", 96, &[1u8; 16])
+            .expect("store preview");
+
+        // Same URL keeps the saved thumbnail.
+        cache
+            .set_artist_picture("Daft Punk", "https://yt3.googleusercontent.com/old")
+            .expect("set same");
+        assert_eq!(
+            cache
+                .load_preview_thumb("artist:daftpunk", 96)
+                .expect("load"),
+            Some(vec![1u8; 16])
+        );
+
+        // New URL clears the stale thumbnail so it is fetched again.
+        cache
+            .set_artist_picture("Daft Punk", "https://yt3.googleusercontent.com/new")
+            .expect("set new");
+        assert_eq!(
+            cache
+                .load_preview_thumb("artist:daftpunk", 96)
+                .expect("load"),
+            None
+        );
     }
 }

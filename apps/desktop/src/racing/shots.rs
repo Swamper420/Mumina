@@ -535,3 +535,52 @@ fn a_hilly_huge_circuit_reads_as_well() {
     stage.size(1280, 720);
     stage.shot("race-huge");
 }
+
+#[test]
+#[ignore = "refreshes the site's Nordschleife screenshot"]
+fn site_pictures_race() {
+    let mut stage = Stage::new();
+    let (mut view, timing) = race(Arc::new(mumina_racing::nordschleife()));
+    for (car, name) in view.state.cars.iter_mut().zip([
+        "Maya", "Sam", "Alice", "Bob", "Otto", "Kalle", "Nina", "Tom", "Bea",
+    ]) {
+        car.name = name.into();
+        car.tires = 82.;
+        car.fuel = 64.;
+    }
+    // Hohenrain, following the surveyed bend from the straight into the left-hander.
+    let bend: [(f32, f32); 10] = [
+        (384., 745.),
+        (392., 750.),
+        (402., 757.),
+        (413., 756.),
+        (422., 759.),
+        (433., 753.),
+        (443., 755.),
+        (451., 749.),
+        (460., 746.),
+        (469., 742.),
+    ];
+    for (car, pair) in view.state.cars.iter_mut().zip(bend.windows(2)) {
+        let ((x, y), (px, py)) = (pair[0], pair[1]);
+        (car.x, car.y) = (x, y);
+        car.heading = (y - py).atan2(x - px);
+        car.speed = 36.;
+    }
+    let _course = stage.board(&view, 1, &trails::Trails::default());
+    stage.show(&view, &timing, 1, None);
+    stage
+        .state()
+        .set_track_title(view.track.name.clone().into());
+    stage.state().set_online(true);
+    stage.state().set_chase_zoom(13.);
+    stage.state().set_focus_x(409.);
+    stage.size(1200, 750);
+    let frame = stage.window.take_snapshot().unwrap();
+    crate::fit::save_game(
+        "nordschleife",
+        frame.as_bytes(),
+        frame.width(),
+        frame.height(),
+    );
+}

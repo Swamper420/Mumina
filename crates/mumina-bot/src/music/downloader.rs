@@ -133,6 +133,24 @@ impl AsyncMusicCache {
     pub async fn set_state(&self, key: String, value: String) -> Result<(), BotError> {
         self.run(move |c| c.set_state(&key, &value)).await
     }
+
+    pub async fn load_preview_thumb(
+        &self,
+        key: String,
+        max_px: u16,
+    ) -> Result<Option<Vec<u8>>, BotError> {
+        self.run(move |c| c.load_preview_thumb(&key, max_px)).await
+    }
+
+    pub async fn store_preview_thumb(
+        &self,
+        key: String,
+        max_px: u16,
+        jpeg: Vec<u8>,
+    ) -> Result<(), BotError> {
+        self.run(move |c| c.store_preview_thumb(&key, max_px, &jpeg))
+            .await
+    }
 }
 
 type DownloadOutcome = Result<CachedTrack, String>;

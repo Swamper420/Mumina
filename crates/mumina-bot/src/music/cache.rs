@@ -62,7 +62,8 @@ pub struct MusicCache {
     root_dir: PathBuf,
     tracks_dir: PathBuf,
     thumbs_dir: PathBuf,
-    tmp_dir: PathBuf,
+    pub(super) previews_dir: PathBuf,
+    pub(super) tmp_dir: PathBuf,
     max_cache_bytes: Option<u64>,
     pub(super) conn: Connection,
 }
@@ -72,9 +73,11 @@ impl MusicCache {
     pub fn open(root_dir: &Path, max_cache_bytes: Option<u64>) -> Result<Self, BotError> {
         let tracks_dir = root_dir.join("tracks");
         let thumbs_dir = root_dir.join("thumbs");
+        let previews_dir = root_dir.join(crate::music::preview_cache::PREVIEWS_DIR_NAME);
         let tmp_dir = root_dir.join("tmp");
         fs::create_dir_all(&tracks_dir)?;
         fs::create_dir_all(&thumbs_dir)?;
+        fs::create_dir_all(&previews_dir)?;
         fs::create_dir_all(&tmp_dir)?;
 
         // Clean up any abandoned partial downloads from a prior crash.
@@ -125,11 +128,13 @@ impl MusicCache {
 
         migrate_tracks_columns(&conn)?;
         crate::music::library::create_library_tables(&conn)?;
+        crate::music::preview_cache::create_table(&conn)?;
 
         Ok(Self {
             root_dir: root_dir.to_path_buf(),
             tracks_dir,
             thumbs_dir,
+            previews_dir,
             tmp_dir,
             max_cache_bytes: max_cache_bytes.filter(|&b| b > 0),
             conn,

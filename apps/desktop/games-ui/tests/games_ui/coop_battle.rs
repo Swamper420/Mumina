@@ -457,3 +457,34 @@ fn battles_play_turns_and_pay_out() {
         assert_eq!(calls.take(), ["close"]);
     }
 }
+
+#[test]
+#[ignore = "refreshes the site's chicken battle screenshot"]
+fn site_pictures_chickens() {
+    let window = crate::harness::headless();
+    let ui = CoopWindow::new().unwrap();
+    let coop = ui.global::<CoopState>();
+    coop.set_ready(true);
+    coop.set_connected(true);
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(1024, 640));
+    let mut duel = battle(Opponent::Player, [51, 29]);
+    duel.turn = 2;
+    let [mine, foe] = &mut duel.fighters;
+    mine.chicken.color = 0xffb12f;
+    mine.chicken.hat = Some(18);
+    foe.nickname = "Bob".into();
+    foe.chicken.name = "Merlin".into();
+    foe.chicken.breed = 0;
+    foe.chicken.color = 0x6ecaff;
+    foe.chicken.hat = Some(16);
+    for f in &mut duel.fighters {
+        f.level = 42;
+    }
+    let log = open(&coop, &mut Art::default(), &duel);
+    log.push("Merlin used Peck!".into());
+    log.push("Nugget used Cinder Peck!".into());
+    crate::harness::settle(&window);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../site/assets");
+    save(&dir, "chickens", &window.take_snapshot().unwrap());
+}

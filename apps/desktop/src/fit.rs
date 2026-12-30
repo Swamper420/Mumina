@@ -336,3 +336,15 @@ fn phone_share_dialog_fits() {
         screen.settle();
     }
 }
+
+#[cfg(feature = "games")]
+pub(crate) fn save_game(name: &str, bytes: &[u8], w: u32, h: u32) {
+    image::save_buffer(
+        readme::site_asset(name),
+        bytes,
+        w,
+        h,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+}

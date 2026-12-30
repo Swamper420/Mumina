@@ -275,8 +275,9 @@ impl MusicBotEngine {
         found.and_then(|t| t.thumb_path)
     }
 
-    /// A cover that is not on disk (search results, artist releases, songs never played), from the
-    /// bounded in-memory cache or fetched on first request.
+    /// A cover that is not saved with a downloaded song (artist pictures, album covers, search
+    /// results, unplayed or high-res song covers), served from the in-memory cache, the on-disk
+    /// preview store, or fetched once from the remote URL and persisted to disk.
     async fn preview_thumbnail(&self, key: &str, max_px: u16) -> Option<Vec<u8>> {
         let (ready, known_url) = {
             let thumbs = self.core.preview_thumbs.lock().await;
@@ -284,6 +285,19 @@ impl MusicBotEngine {
         };
         if ready.is_some() {
             return ready;
+        }
+        if let Ok(Some(jpeg)) = self
+            .core
+            .cache
+            .load_preview_thumb(key.to_string(), max_px)
+            .await
+        {
+            self.core.preview_thumbs.lock().await.insert_jpeg(
+                key.to_string(),
+                max_px,
+                jpeg.clone(),
+            );
+            return Some(jpeg);
         }
         let mut urls = remote_cover_urls(key, max_px);
         urls.extend(known_url.map(|url| album_cover_url(&url, max_px)));
@@ -302,6 +316,14 @@ impl MusicBotEngine {
                     max_px,
                     jpeg.clone(),
                 );
+                if let Err(err) = self
+                    .core
+                    .cache
+                    .store_preview_thumb(key.to_string(), max_px, jpeg.clone())
+                    .await
+                {
+                    tracing::warn!(error = %err, key, "could not persist preview thumbnail");
+                }
                 return Some(jpeg);
             }
         }

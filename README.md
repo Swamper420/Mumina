@@ -6,13 +6,16 @@
 
 <p align="center">
   Voice, screen sharing and chat for a small group, on your own server.<br/>
-  Clients for Linux, Windows and Android.
+  Clients for Linux, Windows and Android.<br/>
+  <a href="https://swamper420.github.io/Mumina/"><strong>Website</strong></a> &middot;
+  <a href="https://github.com/Swamper420/Mumina/releases/latest"><strong>Releases</strong></a> &middot;
+  <a href="docs/DEPLOYMENT.md"><strong>Self-Host Guide</strong></a>
 </p>
 
 <p align="center">
-  <img src="docs/images/desktop.png" alt="Mumina on the desktop: channels on the left, chat on the right" width="74%" />
+  <img src="docs/images/desktop.png" alt="Mumina on desktop with voice chat, a photo, custom reactions and a video" width="68%" />
   &nbsp;
-  <img src="docs/images/mobile.png" alt="Mumina on Android" width="22%" />
+  <img src="docs/images/mobile.png" alt="Mumina chat and voice controls on Android" width="27%" />
 </p>
 
 <p align="center">

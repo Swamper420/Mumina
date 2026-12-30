@@ -1,35 +1,54 @@
-//! The pictures in the README, drawn from the real UI with made-up people. Refresh them with
-//! `cargo test -p mumina-desktop --lib readme_pictures -- --ignored`.
+//! Made-up conversations rendered with the real UI. Refresh chat and games with
+//! `cargo test -p mumina-desktop --lib -- readme_pictures_desktop readme_pictures_mobile site_pictures --ignored`.
+//! For Chickens use `cargo test -p mumina-games-ui site_pictures_chickens -- --ignored`.
+//! Then run `cargo test -p mumina-desktop --lib sharing_picture -- --ignored` for the shared race.
 use super::*;
 use crate::files::testing::{Browser, library};
 use crate::music::testing::Player;
 use slint::{Image, Model as _, Rgba8Pixel, SharedPixelBuffer};
 
-/// A plain round avatar, light at the top.
-fn avatar(rgb: [u8; 3]) -> Image {
-    let size = 64;
-    let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(size, size);
-    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = (
-            (i as u32 % size) as f32 - 31.5,
-            (i as u32 / size) as f32 - 31.5,
-        );
-        let tone = 1.15 - (y + 32.) / 110.;
-        let alpha = (32. - x.hypot(y)).clamp(0., 1.);
-        let [r, g, b] = rgb.map(|c| (f32::from(c) * tone * alpha).min(255. * alpha) as u8);
-        *p = Rgba8Pixel::new(r, g, b, (alpha * 255.) as u8);
-    }
-    Image::from_rgba8_premultiplied(px)
+/// The sample sheet contains four portraits, a cabin photo and a still from the lake clip.
+fn photo(x: u32, y: u32, width: u32, height: u32) -> Image {
+    static SHEET: std::sync::OnceLock<image::DynamicImage> = std::sync::OnceLock::new();
+    let sheet = SHEET
+        .get_or_init(|| image::load_from_memory(include_bytes!("readme/weekend.jpg")).unwrap());
+    let part = sheet.crop_imm(x, y, width, height).into_rgba8();
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &part, width, height,
+    ))
+}
+
+fn asset(path: &str) -> Image {
+    Image::load_from_path(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
 }
 
 fn face(name: &str) -> Image {
-    avatar(match name {
-        "Alice" => [70, 160, 110],
-        "Bob" => [200, 110, 60],
-        "Maya" => [150, 95, 200],
-        "Sam" => [70, 130, 200],
-        _ => [110, 120, 135],
-    })
+    let index = match name {
+        "Alice" => 0,
+        "Bob" => 1,
+        "Maya" => 2,
+        "Sam" => 3,
+        _ => return asset("ui/icons/mascot.png"),
+    };
+    photo(index * 200 + 3, 10, 194, 194)
+}
+
+fn reactions() -> ModelRc<EmojiItem> {
+    model([
+        EmojiItem {
+            key: "heart".into(),
+            picture: asset("src/fit/readme/heart.svg"),
+            count: 4,
+            mine: true,
+            ..Default::default()
+        },
+        EmojiItem {
+            key: "happy_cat".into(),
+            picture: face("Alice"),
+            count: 2,
+            ..Default::default()
+        },
+    ])
 }
 
 fn channel(id: i32, name: &str, count: i32) -> TreeRow {
@@ -118,48 +137,42 @@ fn stage(ui: &AppWindow) {
     s.set_messages(model([
         ChatRow {
             pinned: true,
-            ..message(
-                "Bob",
-                "20:11",
-                "Backups moved to the new disk, the old one can go.",
-            )
+            ..message("Sam", "20:11", "Same cabin again next summer?")
         },
-        message(
-            "Maya",
-            "20:12",
-            "Nice. I can't hear your keyboard any more, by the way.",
-        ),
         ChatRow {
-            reply: "Maya: I can't hear your keyboard any more, by the way.".into(),
-            ..message(
-                "Bob",
-                "20:13",
-                "That's the noise cancellation. Same keyboard.",
-            )
+            att_kind: 1,
+            att_name: "sunset.jpg".into(),
+            att_size: "3.2 MiB".into(),
+            att_media_id: "sunset".into(),
+            thumb: photo(4, 219, 792, 320),
+            thumb_state: 2,
+            thumb_width: 396,
+            thumb_height: 160,
+            reactions: reactions(),
+            ..message("Maya", "20:12", "Yes please. I miss this view already.")
         },
         ChatRow {
             own: true,
             att_kind: 2,
-            att_name: "cabin-weekend.mp4".into(),
-            att_size: "148.2 MiB".into(),
+            att_name: "first-swim.mp4".into(),
+            att_size: "18.4 MiB".into(),
             att_media_id: "clip".into(),
-            ..message("Alice", "20:15", "Here's the video from the cabin:")
-        },
-        message("Maya", "20:16", "Let's watch it together when Sam is back."),
-        ChatRow {
-            att_kind: 4,
-            att_name: "floor-plan.pdf".into(),
-            att_size: "2.4 MiB".into(),
-            att_media_id: "plan".into(),
+            thumb: photo(4, 545, 660, 252),
+            thumb_state: 2,
+            thumb_width: 396,
+            thumb_height: 151,
             ..message(
-                "Bob",
-                "20:18",
-                "Sharing my screen now. The plan, if you want it bigger:",
+                "Alice",
+                "20:15",
+                "I finally got Finn’s first jump on video!",
             )
         },
+        message("Bob", "20:16", "Wait for the splash at the end."),
     ]));
     let music = ui.global::<MusicBar>();
     music.set_visible(true);
+    music.set_has_art(true);
+    music.set_art(photo(0, 232, 300, 300));
     music.set_bot_name("MusicBot".into());
     music.set_title("Evening mix".into());
     music.set_artist("Shared playlist".into());
@@ -177,17 +190,25 @@ fn sharpen(screen: &Screen) {
 
 fn save(screen: &Screen, name: &str, width: u32, height: u32) {
     let bytes = screen.shot(name, 2 * width, 2 * height);
-    let path = format!(
-        "{}/../../docs/images/{name}.png",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/images")
+        .join(format!("{name}.png"));
     let rgb: Vec<u8> = bytes
         .as_chunks::<4>()
         .0
         .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
-    image::save_buffer(path, &rgb, 2 * width, 2 * height, image::ColorType::Rgb8).unwrap();
+    image::save_buffer(&path, &rgb, 2 * width, 2 * height, image::ColorType::Rgb8).unwrap();
+    if matches!(name, "desktop" | "mobile") {
+        std::fs::copy(&path, site_asset(name)).unwrap();
+    }
+}
+
+pub(super) fn site_asset(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../site/assets")
+        .join(format!("{name}.png"))
 }
 
 fn picture(name: &str, touch: bool, width: u32, height: u32) {
@@ -197,6 +218,9 @@ fn picture(name: &str, touch: bool, width: u32, height: u32) {
     ui.show().unwrap();
     sharpen(&screen);
     stage(&ui);
+    if touch {
+        ui.global::<Store>().set_mobile_pane(1);
+    }
     ui.global::<Store>().set_arcade(!touch);
     save(&screen, name, width, height);
 }
@@ -234,13 +258,38 @@ fn readme_pictures_music() {
 }
 
 #[test]
-#[ignore = "overwrites the pictures in docs/images"]
+#[ignore = "refreshes desktop chat in docs/images and site/assets"]
 fn readme_pictures_desktop() {
-    picture("desktop", false, 1060, 660);
+    picture("desktop", false, 840, 660);
 }
 
 #[test]
-#[ignore = "overwrites the pictures in docs/images"]
+#[ignore = "refreshes mobile chat in docs/images and site/assets"]
 fn readme_pictures_mobile() {
     picture("mobile", true, 400, 780);
+}
+
+#[test]
+#[cfg(feature = "games")]
+#[ignore = "refreshes screen sharing after site_pictures_race"]
+fn sharing_picture() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    sharpen(&screen);
+    stage(&ui);
+    let s = ui.global::<Store>();
+    s.set_arcade(true);
+    s.set_stage_expanded(true);
+    s.set_shares(model([ShareTile {
+        session_id: 3,
+        name: "Bob".into(),
+        source: "Mumina Racing".into(),
+        has_audio: true,
+        audio_volume: 65,
+        has_frame: true,
+        frame: Image::load_from_path(&site_asset("nordschleife")).unwrap(),
+        ..Default::default()
+    }]));
+    save_game("sharing", &screen.shot("sharing", 2120, 1160), 2120, 1160);
 }
