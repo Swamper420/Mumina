@@ -1,0 +1,211 @@
+// Videos over the whole phone screen: nothing but the picture, and the controls after a tap.
+// Desktop windows only have this for screen shares (`Store.share-fullscreen`, `share.slint`).
+
+import { Theme } from "theme.slint";
+import { FlatIconButton, MediaTransportBar, VideoSurface } from "widgets.slint";
+import { MediaState, PartyState, Store } from "store.slint";
+import { FilesState } from "files_state.slint";
+import { TalkButton } from "talk_button.slint";
+
+/// The player whose video fills the phone.
+export enum FullVideoSource { none, chat, files, party }
+
+/// How the phone shows the app: as always, or filled by a video, which a wide one turns sideways.
+export enum FullView { off, as-held, landscape }
+
+export global FullVideo {
+    in-out property <FullVideoSource> source;
+    /// A player's video fills the phone.
+    out property <bool> open: Theme.touch
+        && ((self.source == FullVideoSource.chat && MediaState.player-open && MediaState.player-has-video)
+            || (self.source == FullVideoSource.files && FilesState.player-open && FilesState.player-is-video)
+            || (self.source == FullVideoSource.party && PartyState.active && PartyState.has-video));
+    /// A player's video or a screen share does.
+    out property <bool> on: self.open || (Theme.touch && Store.share-fullscreen);
+    /// Whose controls a tap brought up: a presenter (session id), -1 = the player, 0 = nobody's.
+    in-out property <int> controls-of;
+    /// What `FullVideoVoice` takes from the right of the top edge.
+    out property <length> voice-width: self.on && Store.current-channel >= 0 ? 214px : 0px;
+    /// The talk button is held down: nothing may hide it.
+    in-out property <bool> talking;
+    /// Shares were side by side before one of them filled the phone.
+    in-out property <bool> from-grid;
+
+    property <bool> side-by-side: Store.shares.length > 1 && Store.share-focus-index < 0;
+    out property <image> picture: self.source == FullVideoSource.chat ? MediaState.player-frame
+        : self.source == FullVideoSource.files ? FilesState.player-frame
+        : self.source == FullVideoSource.party ? PartyState.frame
+        : Store.shares[max(0, Store.share-focus-index)].frame;
+    /// 1 = better watched sideways, 2 = not, 0 = not known yet.
+    out property <int> shape: !self.on ? 0
+        : !self.open && self.side-by-side ? 1
+        : self.picture.width == 0 ? 0
+        : self.picture.width > self.picture.height * 1.05 ? 1 : 2;
+
+    callback view-changed(FullView);
+}
+
+/// Mute or talk without leaving the video.
+export component FullVideoVoice inherits Rectangle {
+    width: buttons.preferred-width;
+    height: 44px;
+    border-radius: Theme.radius-md;
+    background: #000000b8;
+    buttons := HorizontalLayout {
+        if Store.push-to-talk: TalkButton {
+            width: 150px;
+            held(on) => { FullVideo.talking = on; }
+        }
+        if !Store.push-to-talk: FlatIconButton {
+            width: 48px;
+            height: 44px;
+            icon-size: 18px;
+            icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
+            tip: Store.self-muted ? "Unmute" : "Mute";
+            active: Store.self-muted;
+            sound: 0;
+            clicked => { Store.toggle-mute(); }
+        }
+        FlatIconButton {
+            width: 48px;
+            height: 44px;
+            icon-size: 18px;
+            icon: Store.self-deafened ? @image-url("icons/headphones-off.svg") : @image-url("icons/headphones.svg");
+            tip: Store.self-deafened ? "Undeafen" : "Deafen";
+            active: Store.self-deafened;
+            sound: 0;
+            clicked => { Store.toggle-deafen(); }
+        }
+    }
+}
+
+/// The chat, Files or watch party player, filling the phone.
+export component FullVideoPlayer inherits Rectangle {
+    // Clear of the camera cut-out, the same on both sides so the picture stays in the middle.
+    in property <length> margin-x;
+    in property <length> margin-y;
+    property <bool> chat: FullVideo.source == FullVideoSource.chat;
+    property <bool> files: FullVideo.source == FullVideoSource.files;
+    property <bool> controls: FullVideo.controls-of != 0;
+    property <bool> playing: root.chat ? MediaState.player-playing : root.files ? FilesState.player-playing : PartyState.playing;
+    property <string> title: root.chat ? MediaState.player-title : root.files ? FilesState.player-title : PartyState.title;
+    property <string> error: root.chat ? MediaState.player-error : root.files ? FilesState.player-error : PartyState.error;
+
+    function wake() {
+        FullVideo.controls-of = -1;
+        hide-timer.start();
+        hide-timer.restart();
+    }
+    function sized(w: int, h: int) {
+        if root.chat {
+            MediaState.video-width = w;
+            MediaState.video-height = h;
+        } else if root.files {
+            FilesState.video-width = w;
+            FilesState.video-height = h;
+        } else {
+            PartyState.video-width = w;
+            PartyState.video-height = h;
+        }
+    }
+    init => { root.wake(); }
+    background: #000000;
+
+    hide-timer := Timer {
+        interval: 3500ms;
+        running: false;
+        triggered => {
+            // A paused video keeps its controls.
+            if root.playing && !FullVideo.talking && !bar.seeking {
+                FullVideo.controls-of = 0;
+                self.stop();
+            }
+        }
+    }
+    VideoSurface {
+        x: root.margin-x;
+        y: root.margin-y;
+        width: parent.width - 2 * root.margin-x;
+        height: parent.height - 2 * root.margin-y;
+        background: #000000;
+        has-frame: root.chat ? MediaState.player-has-frame : root.files ? FilesState.player-has-frame : PartyState.has-frame;
+        frame: FullVideo.picture;
+        loading: root.chat ? MediaState.player-loading : root.files && FilesState.player-loading;
+        placeholder: root.error != "" ? "" : "Loading...";
+        sized(w, h) => { root.sized(w, h); }
+        clicked => {
+            if root.controls { FullVideo.controls-of = 0; } else { root.wake(); }
+        }
+    }
+    if root.controls: Text {
+        x: root.margin-x + 12px;
+        y: root.margin-y + 8px;
+        width: parent.width - 2 * root.margin-x - 24px - FullVideo.voice-width;
+        height: 44px;
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.error != "": Text {
+        x: root.margin-x + 12px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * root.margin-x - 24px;
+        text: root.error;
+        color: Theme.text-danger;
+        font-size: Theme.font-size;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        visible: root.controls;
+        y: parent.height - self.height;
+        height: root.margin-y + 60px;
+        background: @linear-gradient(0deg, #000000e0 0%, #000000a0 55%, #00000000 100%);
+        // Taps between the controls do not hide them.
+        TouchArea { clicked => { root.wake(); } }
+        bar := MediaTransportBar {
+            x: root.margin-x + 12px;
+            y: 14px;
+            width: parent.width - 2 * self.x;
+            height: 36px;
+            show-shortcuts: false;
+            fullscreen-button: true;
+            fullscreen: true;
+            enabled: root.chat ? !MediaState.player-loading : !root.files || !FilesState.player-loading;
+            playing: root.playing;
+            position: root.chat ? MediaState.player-position : root.files ? FilesState.player-position : PartyState.position;
+            duration: root.chat ? MediaState.player-duration : root.files ? FilesState.player-duration : PartyState.duration;
+            time-text: root.chat ? MediaState.player-time : root.files ? FilesState.player-time : PartyState.time;
+            volume: root.chat ? MediaState.player-volume : root.files ? FilesState.player-volume : PartyState.volume;
+            play-pause => {
+                root.wake();
+                if root.chat { MediaState.play-pause(); }
+                else if root.files { FilesState.player-play-pause(); }
+                else { PartyState.play-pause(); }
+            }
+            seek(v) => {
+                root.wake();
+                if root.chat { MediaState.seek(v); }
+                else if root.files { FilesState.player-seek(v); }
+                else { PartyState.seek(v); }
+            }
+            set-volume(v) => {
+                root.wake();
+                if root.chat {
+                    MediaState.player-volume = v;
+                    MediaState.set-volume(v);
+                } else if root.files {
+                    FilesState.player-volume = v;
+                    FilesState.player-set-volume(v);
+                } else {
+                    PartyState.volume = v;
+                    PartyState.set-volume(v);
+                }
+            }
+            toggle-fullscreen => { FullVideo.source = FullVideoSource.none; }
+        }
+    }
+}

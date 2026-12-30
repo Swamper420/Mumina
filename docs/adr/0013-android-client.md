@@ -59,6 +59,14 @@ Ship the same Slint client as an Android app.
   in push-to-talk mode. An explicit touch can transmit while Settings is open. Keyboard hotkeys
   retain the dialog guard. Back closes the current overlay or page before returning from Chat
   to Channels and finally sending the app to the background without disconnecting.
+- **Fullscreen video.** Screen shares and the chat, Files and watch party players can fill the
+  phone (`FullVideo` in `full_video.slint`). The dock, the other shares and the system bars are
+  hidden and the screen stays on. A tap brings up the playback controls with mute, deafen or
+  *Hold to talk* for a few seconds, and Back returns to the player. A picture wider than tall turns
+  the activity to `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`, which also works while the rotation is
+  locked. Any other picture follows the phone. Java does this in `MuminaActivity.setFullView()`.
+  Slint's own fullscreen flag stays off on Android because it would drop the camera cut-out from
+  the safe area.
 - **TLS roots.** `reqwest` would use `rustls-platform-verifier`, which needs Java glue on
   Android. The updater and model downloads instead trust the system CA store
   (`/apex/com.android.conscrypt/cacerts`, else `/system/etc/security/cacerts`).

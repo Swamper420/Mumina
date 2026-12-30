@@ -329,6 +329,8 @@ impl H264Encoder {
             }
         };
         let buffer = self.codec.input(index)?;
+        // Some buffers lack the padding of the last row.
+        let bytes = self.layout.size(size.1).min(buffer.len());
         let filled = self.converter.fill(frame, size, self.layout, buffer);
         if let Err(err) = filled {
             // The buffer has to go back, or the encoder runs out of them.
@@ -355,8 +357,7 @@ impl H264Encoder {
             self.keyframe_asked = Some(Instant::now());
             self.codec.set_parameter("request-sync", 0)?;
         }
-        self.codec
-            .queue(index, self.layout.size(size.1), timestamp_us)?;
+        self.codec.queue(index, bytes, timestamp_us)?;
         self.collect(timestamp_us, &mut out)?;
         Ok(out)
     }

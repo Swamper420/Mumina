@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroSlider, Banner, FlatIconButton, Tag, TipArea } from "widgets.slint";
 import { ShareTile, Store } from "store.slint";
+import { FullVideo } from "full_video.slint";
 
 /// Icon button for the dark video overlays.
 component OverlayButton inherits FlatIconButton {
@@ -20,13 +21,21 @@ component ShareView inherits Rectangle {
     in property <bool> spotlit;
     in property <bool> multi;
     property <bool> idle;
-    property <bool> touch-controls;
+    property <bool> touch-controls: root.tile.session-id != 0 && FullVideo.controls-of == root.tile.session-id;
     property <bool> show-controls: !root.compact && (Theme.touch ? root.touch-controls : (ta.has-hover && !root.idle));
 
     function wake() {
         root.idle = false;
         hide-timer.start();
         hide-timer.restart();
+    }
+    function toggle-fullscreen() {
+        // On a phone the tapped screen gets all of the room.
+        if Theme.touch && !Store.share-fullscreen && root.multi {
+            FullVideo.from-grid = Store.share-focus-index < 0;
+            Store.focus-share(root.tile.session-id);
+        }
+        Store.set-share-fullscreen(!Store.share-fullscreen);
     }
 
     background: #000000;
@@ -42,6 +51,13 @@ component ShareView inherits Rectangle {
     }
     init => {
         root.report-size();
+        // Show the controls for a moment, so it is clear how to get back.
+        if Theme.touch && root.fullscreen && !root.compact && (root.spotlit || !root.multi) {
+            FullVideo.controls-of = root.tile.session-id;
+        }
+        if root.touch-controls {
+            root.wake();
+        }
     }
     property <int> session: root.tile.session-id;
     changed session => {
@@ -58,9 +74,13 @@ component ShareView inherits Rectangle {
         interval: Theme.touch ? 3000ms : 2500ms;
         running: false;
         triggered => {
-            root.idle = true;
-            root.touch-controls = false;
-            self.stop();
+            if !(root.touch-controls && FullVideo.talking) {
+                root.idle = true;
+                if root.touch-controls {
+                    FullVideo.controls-of = 0;
+                }
+                self.stop();
+            }
         }
     }
 
@@ -86,17 +106,18 @@ component ShareView inherits Rectangle {
             if root.compact {
                 Store.focus-share(root.tile.session-id);
             } else if Theme.touch {
-                root.touch-controls = !root.touch-controls;
                 if root.touch-controls {
-                    root.wake();
-                } else {
+                    FullVideo.controls-of = 0;
                     hide-timer.stop();
+                } else {
+                    FullVideo.controls-of = root.tile.session-id;
+                    root.wake();
                 }
             }
         }
         double-clicked => {
             if !root.compact {
-                Store.set-share-fullscreen(!Store.share-fullscreen);
+                root.toggle-fullscreen();
             }
         }
 
@@ -187,10 +208,10 @@ component ShareView inherits Rectangle {
         }
 
         // Who is presenting (top-left).
-        if !(root.fullscreen && root.idle): Rectangle {
+        if !(root.fullscreen && (Theme.touch ? !root.show-controls : root.idle)): Rectangle {
             x: root.compact ? 4px : 8px;
             y: root.compact ? 4px : 8px;
-            width: min(parent.width - 16px, badge.preferred-width);
+            width: min(parent.width - 16px - FullVideo.voice-width, badge.preferred-width);
             height: root.compact ? 18px : 22px;
             border-radius: 3px;
             background: #000000b8;
@@ -215,7 +236,8 @@ component ShareView inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if !root.compact && root.tile.source != "": Text {
+                // Who it is matters more next to the voice buttons of a phone.
+                if !root.compact && root.tile.source != "" && FullVideo.voice-width == 0px: Text {
                     text: root.tile.source;
                     color: Theme.text-secondary;
                     font-size: Theme.font-size-small;
@@ -294,7 +316,7 @@ component ShareView inherits Rectangle {
                     icon: Store.share-fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
                     tip: Store.share-fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen (double-click)";
                     clicked => {
-                        Store.set-share-fullscreen(!Store.share-fullscreen);
+                        root.toggle-fullscreen();
                     }
                 }
                 OverlayButton {
@@ -518,6 +540,8 @@ export component ShareStage inherits Rectangle {
             background: root.fullscreen ? #000000 : #050505;
             property <length> gap: root.fullscreen ? 0px : 4px;
             property <bool> spotlight: Store.share-focus-index >= 0 && Store.shares.length > 1;
+            // A phone filled by one screen has no room for the others.
+            property <bool> alone: self.spotlight && root.fullscreen && Theme.touch;
             // Spotlight: one big screen plus a strip of thumbnails on the right.
             property <length> strip-w: self.spotlight ? clamp(self.width * 0.2, 140px, 240px) : 0px;
             property <int> strip-count: max(1, Store.shares.length - 1);
@@ -537,6 +561,7 @@ export component ShareStage inherits Rectangle {
                 multi: Store.shares.length > 1;
                 spotlit: self.main;
                 compact: parent.spotlight && !self.main;
+                visible: !parent.alone || self.main;
                 x: !parent.spotlight ? parent.gap + mod(i, parent.cols) * (parent.cell-w + parent.gap)
                     : self.main ? parent.gap
                     : parent.width - parent.strip-w + parent.gap;
@@ -544,7 +569,7 @@ export component ShareStage inherits Rectangle {
                     : self.main ? parent.gap
                     : parent.gap + self.thumb * (parent.thumb-h + parent.gap);
                 width: !parent.spotlight ? parent.cell-w
-                    : self.main ? parent.width - parent.strip-w - parent.gap
+                    : self.main ? parent.width - (parent.alone ? parent.gap : parent.strip-w) - parent.gap
                     : parent.strip-w - 2 * parent.gap;
                 height: !parent.spotlight ? parent.cell-h
                     : self.main ? parent.height - 2 * parent.gap

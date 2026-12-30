@@ -198,7 +198,7 @@ fn round_trip(
 #[test]
 fn colours_and_orientation_survive() {
     for name in encoders() {
-        for (w, h) in [(480, 640), (640, 480), (1080, 720), (642, 362)] {
+        for (w, h) in [(480, 640), (640, 480), (1080, 720), (642, 362), (284, 638)] {
             let mut encoder =
                 H264Encoder::open_verified(&name, &config(w, h, 2_000), None).unwrap();
             let mut decoder = H264Decoder::open(true).unwrap();

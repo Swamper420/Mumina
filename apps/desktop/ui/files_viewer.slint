@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, DialogFrame, FlatIconButton, Icon, ImageViewerOverlay, MediaTransportBar, ModalBackdrop, VideoSurface } from "widgets.slint";
 import { FilesState } from "files_state.slint";
+import { FullVideo, FullVideoSource } from "full_video.slint";
 
 /// Full-window image viewer inside FilesWindow: scroll zooms, drag pans, double-click fits/100%,
 /// Left/Right steps through images in the current view.
@@ -76,6 +77,10 @@ export component FilesVideoPlayer inherits ModalBackdrop {
                 closable: false;
             }
             MediaTransportBar {
+                fullscreen-button: Theme.touch;
+                toggle-fullscreen => {
+                    FullVideo.source = FullVideoSource.files;
+                }
                 enabled: !FilesState.player-loading;
                 playing: FilesState.player-playing;
                 position: FilesState.player-position;

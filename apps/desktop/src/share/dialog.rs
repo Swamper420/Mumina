@@ -239,10 +239,10 @@ fn limit_text(limit: Option<QualityLimit>, nothing_left: bool) -> &'static str {
             "This server limits the quality of screen shares."
         }
         (Some(QualityLimit::Device), true) => {
-            "This computer is too slow to share its screen, even at the lowest quality."
+            "This device is too slow to share its screen, even at the lowest quality."
         }
         (Some(QualityLimit::Device), false) => {
-            "This computer is not fast enough for higher settings."
+            "This device is not fast enough for higher settings."
         }
         (Some(QualityLimit::Source), true) => "This source has no picture to share.",
         (Some(QualityLimit::Source), false) => {

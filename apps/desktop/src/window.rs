@@ -17,7 +17,10 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::app::{MainPresenter, UiContext};
-use crate::{ChannelDialogState, ConnectState, EditHistoryState, SettingsState, ShareDialogState};
+use crate::{
+    ChannelDialogState, ConnectState, EditHistoryState, FullVideo, FullView, SettingsState,
+    ShareDialogState,
+};
 
 #[derive(Default)]
 pub struct KeyState {
@@ -33,6 +36,10 @@ pub fn install(app: &Rc<MainPresenter>) {
         }
         start_move(&a.ui);
     });
+    let a = Rc::clone(app);
+    app.ui
+        .global::<FullVideo>()
+        .on_view_changed(move |view| fill_phone(&a, view));
     let a = Rc::clone(app);
     store.on_start_resize(move |dir| start_resize(&a.ui, dir));
     let a = Rc::clone(app);
@@ -150,22 +157,38 @@ pub fn drop_files(app: &Rc<MainPresenter>, paths: Vec<std::path::PathBuf>) {
     }
 }
 
+/// A video fills the phone, or no longer does.
+fn fill_phone(app: &Rc<MainPresenter>, view: FullView) {
+    #[cfg(target_os = "android")]
+    crate::android::set_full_view(view != FullView::Off, view == FullView::Landscape);
+    #[cfg(not(target_os = "android"))]
+    set_fullscreen(&app.ui, view != FullView::Off);
+    if view == FullView::Off {
+        // Its talk button is gone, and would never say that it was let go.
+        release_ptt(app);
+    }
+}
+
 /// Set native fullscreen directly on both Slint and winit (Slint's cached flag can drift on
 /// Windows after minimize/restore, causing `set_fullscreen(false)` to be skipped).
+///
+/// Android always fills the screen; [`fill_phone`] hides its system bars.
 pub fn set_fullscreen<C: ComponentHandle + 'static>(ui: &C, on: bool) {
-    let w = ui.window();
-    w.set_fullscreen(on);
     #[cfg(target_os = "android")]
-    crate::android::set_immersive(on);
+    let _ = (ui, on);
     #[cfg(not(target_os = "android"))]
-    w.with_winit_window(|ww| {
-        let target = if on {
-            Some(Fullscreen::Borderless(None))
-        } else {
-            None
-        };
-        ww.set_fullscreen(target);
-    });
+    {
+        let w = ui.window();
+        w.set_fullscreen(on);
+        w.with_winit_window(|ww| {
+            let target = if on {
+                Some(Fullscreen::Borderless(None))
+            } else {
+                None
+            };
+            ww.set_fullscreen(target);
+        });
+    }
 }
 
 /// Minimize a frameless window. Also asks winit directly: Slint only forwards a change of its

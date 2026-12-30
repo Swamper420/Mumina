@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, DialogFrame, FlatIconButton, MediaTransportBar, ScrollView, VideoSurface } from "widgets.slint";
 import { PartyState } from "store.slint";
+import { FullVideo, FullVideoSource } from "full_video.slint";
 
 export component PartyPanel inherits DialogFrame {
     in property <bool> narrow;
@@ -76,6 +77,10 @@ export component PartyPanel inherits DialogFrame {
             }
             if PartyState.joined: MediaTransportBar {
                 show-shortcuts: false;
+                fullscreen-button: Theme.touch && PartyState.has-video;
+                toggle-fullscreen => {
+                    FullVideo.source = FullVideoSource.party;
+                }
                 playing: PartyState.playing;
                 position: PartyState.position;
                 duration: PartyState.duration;

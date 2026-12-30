@@ -17,10 +17,11 @@ import { ModerationDialog, ModerationState } from "moderation.slint";
 import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
+import { FullVideo, FullVideoPlayer, FullVideoSource, FullVideoVoice, FullView } from "full_video.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music.slint";
-export { Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
+export { FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -43,13 +44,42 @@ export component AppWindow inherits Window {
     changed party-active => { root.party-visible = root.party-active; }
     property <bool> party-joined: PartyState.joined;
     changed party-joined => { if root.party-joined { root.party-visible = true; } }
-    property <bool> docked: Theme.touch && Store.connected;
+    property <bool> docked: Theme.touch && Store.connected && !FullVideo.on;
     property <length> dock-height: root.docked ? dock.height : 0px;
     property <length> inset-top: Theme.touch ? root.safe-area-insets.top : 0px;
     property <length> inset-left: Theme.touch ? root.safe-area-insets.left : 0px;
     property <length> inset-right: Theme.touch ? root.safe-area-insets.right : 0px;
     property <length> inset-bottom: !Theme.touch ? 0px : root.virtual-keyboard-size.height > 0px ? max(root.safe-area-insets.bottom, root.height - root.virtual-keyboard-position.y) : root.safe-area-insets.bottom;
     property <length> edge: Store.maximized || Theme.touch ? 0px : 1px;
+
+    // A video fills the phone, turned sideways when its picture is wide. Clear of the camera
+    // cut-out, by as much on the other side.
+    property <length> full-margin-x: Theme.touch ? max(root.safe-area-insets.left, root.safe-area-insets.right) : 0px;
+    property <length> full-margin-y: Theme.touch ? max(root.safe-area-insets.top, root.safe-area-insets.bottom) : 0px;
+    property <bool> full-wide;
+    property <int> full-shape: FullVideo.shape;
+    // Stays while there is no picture for a moment, so the phone does not turn back and forth.
+    changed full-shape => {
+        if root.full-shape != 0 { root.full-wide = root.full-shape == 1; }
+    }
+    property <bool> full-on: FullVideo.on;
+    changed full-on => {
+        if root.full-on {
+            // Puts the on-screen keyboard away.
+            keys.focus();
+        } else {
+            root.full-wide = false;
+            FullVideo.source = FullVideoSource.none;
+            FullVideo.controls-of = 0;
+            FullVideo.talking = false;
+            if FullVideo.from-grid {
+                FullVideo.from-grid = false;
+                Store.focus-share(-1);
+            }
+        }
+    }
+    property <FullView> full-view: !root.full-on ? FullView.off : root.full-wide ? FullView.landscape : FullView.as-held;
+    changed full-view => { FullVideo.view-changed(root.full-view); }
 
     // The dialog can close in many ways, and the source and the test end with it.
     property <bool> share-dialog-open: ShareDialogState.open;
@@ -87,8 +117,17 @@ export component AppWindow inherits Window {
     // Something is open over the chat or a page.
     public pure function overlay-open() -> bool {
         MenuState.kind != 0 || ModerationState.open || MediaState.lightbox-open || MediaState.player-open
-            || Store.share-fullscreen || SettingsState.open || ShareDialogState.open || EditHistoryState.open
+            || Store.share-fullscreen || FullVideo.open || SettingsState.open || ShareDialogState.open || EditHistoryState.open
             || Store.emoji-picker-open || ChannelDialogState.mode != 0 || ConnectState.open
+    }
+
+    // From the video that fills a phone back to its player.
+    function leave-full-video() -> bool {
+        if !FullVideo.open {
+            return false;
+        }
+        FullVideo.source = FullVideoSource.none;
+        true
     }
 
     // Esc: close the top-most menu, viewer or dialog of the main window; false when none is open.
@@ -166,6 +205,9 @@ export component AppWindow inherits Window {
     // nothing left to close, chat -> channels, else background the app (it stays connected,
     // like a phone call).
     public function handle-back() {
+        if MenuState.kind == 0 && root.leave-full-video() {
+            return;
+        }
         if root.page-escape() || root.close-overlay() {
             return;
         }
@@ -194,7 +236,7 @@ export component AppWindow inherits Window {
                 root.handle-back();
                 return accept;
             }
-            if e.text == Key.Escape && root.page-escape() {
+            if e.text == Key.Escape && ((MenuState.kind == 0 && root.leave-full-video()) || root.page-escape()) {
                 return accept;
             }
             if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == PageId.none {
@@ -369,7 +411,7 @@ export component AppWindow inherits Window {
                         // Hidden (not removed, so `chat` stays addressable) while the stage is expanded.
                         chat := ChatPane {
                             unobscured: Store.page == PageId.none && !Store.share-fullscreen
-                                && !ConnectState.open && !SettingsState.open && !MediaState.player-open
+                                && !FullVideo.open && !ConnectState.open && !SettingsState.open && !MediaState.player-open
                                 && !MediaState.lightbox-open && ChannelDialogState.mode == 0
                                 && !EditHistoryState.open && !ShareDialogState.open && !ModerationState.open
                                 && (!Theme.touch || (Store.mobile-pane == 1 && !root.party-visible));
@@ -414,13 +456,26 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Keep touch voice controls reachable during fullscreen viewing.
-        if Store.share-fullscreen: ShareStage {
-            x: root.inset-left;
-            y: root.inset-top;
-            width: root.width - root.inset-left - root.inset-right;
-            height: root.height - root.inset-top - root.dock-height - root.inset-bottom;
-            fullscreen: true;
+        if Store.share-fullscreen: Rectangle {
+            background: #000000;
+            TouchArea { }
+            ShareStage {
+                x: root.full-margin-x;
+                y: root.full-margin-y;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
+                fullscreen: true;
+            }
+        }
+        if FullVideo.open: FullVideoPlayer {
+            margin-x: root.full-margin-x;
+            margin-y: root.full-margin-y;
+        }
+        // Voice stays in reach, above the picture.
+        if FullVideo.on: FullVideoVoice {
+            visible: FullVideo.controls-of != 0 && Store.current-channel >= 0;
+            x: parent.width - self.width - root.full-margin-x - 8px;
+            y: root.full-margin-y + 8px;
         }
 
         stats := StatsPanel {
@@ -431,7 +486,7 @@ export component AppWindow inherits Window {
             limit-height: root.height - self.y - root.inset-bottom - root.dock-height - 14px;
         }
 
-        if PartyState.active && !Store.share-fullscreen && (!Theme.touch || (root.party-visible && Store.page == PageId.none)): PartyPanel {
+        if PartyState.active && !Store.share-fullscreen && !FullVideo.open && (!Theme.touch || (root.party-visible && Store.page == PageId.none)): PartyPanel {
             narrow: Theme.touch;
             limit-height: root.height - root.inset-top - root.inset-bottom - root.dock-height - (Theme.touch ? 54px : 82px);
             width: Theme.touch
@@ -478,7 +533,7 @@ export component AppWindow inherits Window {
             if EditHistoryState.open: EditHistoryDialog { }
             if ShareDialogState.open: ShareDialog { }
             if SettingsState.open: SettingsDialog { }
-            if MediaState.player-open: PlayerDialog { }
+            if MediaState.player-open && !FullVideo.open: PlayerDialog { }
             if MediaState.lightbox-open: Lightbox { }
             if ModerationState.open: ModerationDialog { }
         }

@@ -204,18 +204,19 @@ pub fn notify(title: &str, body: &str) {
     }
 }
 
-/// Send the app to the background (the title bar's minimize button).
-/// Hide (or bring back) the status and navigation bars, for a fullscreen screen share.
-pub fn set_immersive(on: bool) {
+/// A video fills the phone: hide the status and navigation bars, keep the screen on, and turn it
+/// sideways for a wide picture, also while the rotation is locked. Off undoes all of it.
+pub fn set_full_view(on: bool, landscape: bool) {
     if let Err(e) = jvm::call_void(
-        jni_str!("setImmersive"),
-        jni_sig!("(Z)V"),
-        &[JValue::Bool(on)],
+        jni_str!("setFullView"),
+        jni_sig!("(ZZ)V"),
+        &[JValue::Bool(on), JValue::Bool(landscape)],
     ) {
-        tracing::warn!("cannot change the system bars: {e}");
+        tracing::warn!("cannot fill the screen with a video: {e}");
     }
 }
 
+/// Send the app to the background (the title bar's minimize button).
 pub fn move_to_background() {
     if let Err(e) = jvm::call_void(jni_str!("moveToBackground"), jni_sig!("()V"), &[]) {
         tracing::warn!("cannot move the app to the background: {e}");

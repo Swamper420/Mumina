@@ -184,7 +184,7 @@ impl ReducedBy {
     pub const fn message(self) -> &'static str {
         match self {
             Self::Network => "Reduced for now: the connection is slower than when it was tested.",
-            Self::Encoder => "Reduced for now: this computer cannot encode fast enough.",
+            Self::Encoder => "Reduced for now: this device cannot encode fast enough.",
         }
     }
 }

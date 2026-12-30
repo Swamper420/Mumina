@@ -5,6 +5,7 @@ import { Gloss } from "widgets.slint";
 import { Store } from "store.slint";
 
 export component TalkButton inherits Rectangle {
+    callback held(bool);
     property <bool> muted: Store.self-muted || Store.self-deafened;
     height: 44px;
     accessible-role: button;
@@ -53,6 +54,7 @@ export component TalkButton inherits Rectangle {
         enabled: !root.muted;
         changed pressed => {
             Store.talk(self.pressed);
+            root.held(self.pressed);
         }
     }
 }

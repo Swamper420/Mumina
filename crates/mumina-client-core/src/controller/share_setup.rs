@@ -249,13 +249,18 @@ fn enough_for(limit_kbps: u32) -> u64 {
 }
 
 fn source_problem(err: &VideoError) -> String {
+    let device = if cfg!(target_os = "android") {
+        "phone"
+    } else {
+        "computer"
+    };
     match err {
         VideoError::CodecUnavailable(detail) => format!(
-            "This computer has no H.264 video encoder that works, so it cannot share its screen \
+            "This {device} has no H.264 video encoder that works, so it cannot share its screen \
              ({detail})."
         ),
         VideoError::EncodeFailed(detail) => {
-            format!("The video encoder of this computer does not work ({detail}).")
+            format!("The video encoder of this {device} does not work ({detail}).")
         }
         other => other.to_string(),
     }

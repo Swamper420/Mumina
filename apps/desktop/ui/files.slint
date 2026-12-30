@@ -12,6 +12,7 @@ import { FilesDialogs } from "files_dialogs.slint";
 import { FilesMenus } from "files_menu.slint";
 import { Grip, Transfers } from "files_tools.slint";
 import { KindIcon } from "files_tile.slint";
+import { FullVideo } from "full_video.slint";
 import { FilesAudioBar, FilesImageViewer, FilesVideoPlayer } from "files_viewer.slint";
 
 export { FileAction, FileCrumb, FilesMenu, FilesPrompt, FilesState, FileSubject, FileTile, FileTransfer, FileTreeRow, FileType }
@@ -283,7 +284,7 @@ export component FilesView inherits Rectangle {
             y: clamp(FilesState.drag-y - root.absolute-position.y + 12px, 4px, max(4px, root.height - self.height - 4px));
         }
         if FilesState.viewer-open: FilesImageViewer { }
-        if FilesState.player-open && FilesState.player-is-video: FilesVideoPlayer { }
+        if FilesState.player-open && FilesState.player-is-video && !FullVideo.open: FilesVideoPlayer { }
         FilesDialogs { }
         FilesMenus { }
     }

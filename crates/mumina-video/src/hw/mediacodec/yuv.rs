@@ -166,7 +166,7 @@ pub struct InputLayout {
 }
 
 impl InputLayout {
-    /// Bytes of a picture `height` rows high.
+    /// Bytes of a picture `height` rows high, with every row padded to the full stride.
     #[must_use]
     pub const fn size(&self, height: usize) -> usize {
         let chroma_rows = height / 2;
@@ -176,6 +176,18 @@ impl InputLayout {
             self.stride * self.slice_height
                 + self.stride / 2 * (self.slice_height / 2 + chroma_rows)
         }
+    }
+
+    /// Bytes up to the last sample of a `width` × `height` picture. Buffers may end right there,
+    /// without the padding of the last row (as on a Pixel 9a).
+    #[must_use]
+    pub const fn min_size(&self, width: usize, height: usize) -> usize {
+        let (stride, row) = if self.semi_planar {
+            (self.stride, width)
+        } else {
+            (self.stride / 2, width / 2)
+        };
+        self.size(height).saturating_sub(stride.saturating_sub(row))
     }
 }
 
@@ -205,7 +217,9 @@ impl RgbToYuv {
                 "captured frame buffer does not match its dimensions".into(),
             ));
         }
-        if layout.stride < width || layout.slice_height < height || out.len() < layout.size(height)
+        if layout.stride < width
+            || layout.slice_height < height
+            || out.len() < layout.min_size(width, height)
         {
             return Err(VideoError::EncodeFailed(format!(
                 "the encoder's input buffer ({} bytes, stride {}, {} rows) is too small for \
@@ -299,7 +313,8 @@ mod tests {
     }
 
     fn roundtrip(frame: &CapturedFrame, (w, h): (usize, usize), layout: InputLayout) {
-        let mut buf = vec![0u8; layout.size(h)];
+        // The least a codec hands out.
+        let mut buf = vec![0u8; layout.min_size(w, h)];
         RgbToYuv::default()
             .fill(frame, (w, h), layout, &mut buf)
             .unwrap();
@@ -367,6 +382,39 @@ mod tests {
     }
 
     #[test]
+    fn buffers_may_end_with_the_last_sample() {
+        let fill = |(w, h), layout, bytes| {
+            let mut buf = vec![0u8; bytes];
+            let frame = quarters(w, h, PixelFormat::Rgba, 0);
+            RgbToYuv::default()
+                .fill(&frame, (w, h), layout, &mut buf)
+                .unwrap();
+            buf
+        };
+        // What a Pixel 9a hands out: size, stride, rows, bytes.
+        for ((w, h), stride, slice_height, bytes) in [
+            ((284, 638), 320, 640, 306_844),
+            ((480, 640), 512, 640, 491_488),
+        ] {
+            for semi_planar in [true, false] {
+                let layout = InputLayout {
+                    semi_planar,
+                    stride,
+                    slice_height,
+                };
+                let (least, padded) = (layout.min_size(w, h), layout.size(h));
+                assert!(least < padded);
+                if semi_planar {
+                    assert_eq!(least, bytes);
+                }
+                let (tight, full) = (fill((w, h), layout, least), fill((w, h), layout, padded));
+                assert_eq!(tight, full[..least]);
+                assert!(full[least..].iter().all(|b| *b == 0), "only padding");
+            }
+        }
+    }
+
+    #[test]
     fn small_buffers_are_refused() {
         let frame = quarters(64, 48, PixelFormat::Rgb24, 0);
         let layout = InputLayout {
@@ -374,7 +422,7 @@ mod tests {
             stride: 64,
             slice_height: 48,
         };
-        let mut buf = vec![0u8; layout.size(48) - 1];
+        let mut buf = vec![0u8; layout.min_size(64, 48) - 1];
         let mut conv = RgbToYuv::default();
         assert!(conv.fill(&frame, (64, 48), layout, &mut buf).is_err());
         let narrow = InputLayout {

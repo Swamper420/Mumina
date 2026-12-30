@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { AeroButton, Banner, DialogFrame, ImageViewerOverlay, MediaTransportBar, ModalBackdrop, VideoSurface } from "widgets.slint";
 import { MediaState } from "store.slint";
+import { FullVideo, FullVideoSource } from "full_video.slint";
 
 export { PartyPanel } from "party_panel.slint";
 
@@ -60,6 +61,10 @@ export component PlayerDialog inherits ModalBackdrop {
             }
             MediaTransportBar {
                 enabled: !MediaState.player-loading;
+                fullscreen-button: Theme.touch && MediaState.player-has-video;
+                toggle-fullscreen => {
+                    FullVideo.source = FullVideoSource.chat;
+                }
                 playing: MediaState.player-playing;
                 position: MediaState.player-position;
                 duration: MediaState.player-duration;

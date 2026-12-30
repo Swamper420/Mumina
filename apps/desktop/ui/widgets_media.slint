@@ -10,13 +10,24 @@ export component MediaTransportBar inherits HorizontalLayout {
     in property <bool> playing;
     in property <bool> enabled: true;
     in property <bool> show-shortcuts: true;
-    in-out property <float> position;
+    in property <float> position;
     in property <float> duration;
     in property <string> time-text;
-    in-out property <float> volume: 100;
+    in property <float> volume: 100;
+    in property <bool> fullscreen-button;
+    in property <bool> fullscreen;
+    /// The seek slider is held, or playback has not arrived where it was let go.
+    out property <bool> seeking;
+    property <bool> let-go;
+    property <float> target;
     callback play-pause();
     callback seek(float);
     callback set-volume(float);
+    callback toggle-fullscreen();
+
+    changed position => {
+        if root.let-go { root.seeking = false; }
+    }
 
     spacing: 6px;
     AeroButton {
@@ -30,12 +41,19 @@ export component MediaTransportBar inherits HorizontalLayout {
     }
     AeroSlider {
         enabled: root.enabled && root.duration > 0;
-        value <=> root.position;
+        controlled: true;
+        value: root.seeking ? root.target : root.position;
         minimum: 0;
         maximum: max(1, root.duration);
         step: 250;
         tip: "Seek" + (root.show-shortcuts ? " (Left / Right arrows for ±5s)" : "");
+        moved(v) => {
+            root.target = v;
+            root.let-go = false;
+            root.seeking = true;
+        }
         released(v) => {
+            root.let-go = true;
             root.seek(v);
         }
     }
@@ -54,13 +72,22 @@ export component MediaTransportBar inherits HorizontalLayout {
     AeroSlider {
         width: 72px;
         horizontal-stretch: 0;
-        value <=> root.volume;
+        controlled: true;
+        value: root.volume;
         minimum: 0;
         maximum: 100;
         step: 5;
         tip: "Playback volume";
         moved(v) => {
             root.set-volume(v);
+        }
+    }
+    if root.fullscreen-button: FlatIconButton {
+        icon: root.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
+        icon-size: 16px;
+        tip: root.fullscreen ? "Exit fullscreen" : "Fullscreen";
+        clicked => {
+            root.toggle-fullscreen();
         }
     }
 }

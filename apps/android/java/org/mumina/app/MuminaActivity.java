@@ -9,6 +9,7 @@ import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.database.Cursor;
@@ -225,10 +226,22 @@ public class MuminaActivity extends NativeActivity {
         }
     }
 
-    /** Hide the status and navigation bars (a swipe shows them for a moment), or show them. */
+    /**
+     * A video fills the screen: keep it on and without the status and navigation bars (a swipe
+     * shows them for a moment). A wide video is held sideways, whichever way the phone is turned
+     * and also with the rotation locked, which only the sensor orientations ignore.
+     */
     @SuppressWarnings("deprecation")
-    public void setImmersive(boolean on) {
+    public void setFullView(boolean on, boolean landscape) {
         runOnUiThread(() -> {
+            setRequestedOrientation(on && landscape
+                    ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            if (on) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
             if (Build.VERSION.SDK_INT >= 30) {
                 WindowInsetsController c = getWindow().getInsetsController();
                 if (c == null) {

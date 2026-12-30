@@ -11,6 +11,7 @@ use std::rc::Rc;
 mod account;
 mod chat;
 mod files;
+mod full_video;
 #[cfg(feature = "games")]
 mod games;
 mod moderation;

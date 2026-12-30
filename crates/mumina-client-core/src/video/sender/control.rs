@@ -313,7 +313,7 @@ impl ShareControl {
                 ReducedBy::Network => {
                     "the connection is too slow now. Test it again to see what works"
                 }
-                ReducedBy::Encoder => "this computer cannot encode the picture fast enough",
+                ReducedBy::Encoder => "this device cannot encode the picture fast enough",
             });
         }
     }
