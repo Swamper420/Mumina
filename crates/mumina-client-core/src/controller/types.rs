@@ -40,6 +40,8 @@ pub struct PeerView {
     pub self_deafened: bool,
     pub server_muted: bool,
     pub is_admin: bool,
+    #[serde(default)]
+    pub is_superuser: bool,
     pub speaking: bool,
     pub local_volume_pct: u16,
     pub local_muted: bool,
@@ -142,6 +144,18 @@ impl ClientSnapshot {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.account.as_ref().is_some_and(|a| a.role == Role::Admin)
+    }
+
+    /// Signed in with a SuperUser account.
+    #[must_use]
+    pub fn is_superuser(&self) -> bool {
+        self.account.as_ref().is_some_and(|a| a.superuser)
+    }
+
+    /// May change the server itself, and the server lets clients do that.
+    #[must_use]
+    pub fn can_run_server(&self) -> bool {
+        self.is_superuser() && self.capabilities.server_admin
     }
 
     /// May create, edit, reorder and delete channels.

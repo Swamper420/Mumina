@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
-use super::{MusicBotCore, entry_from_cached};
+use super::{MusicBotCore, MusicEngineConfig, entry_from_cached};
 use crate::Bot;
 use crate::music::cache::{CacheStats, CachedTrack};
 use crate::music::commands::RepeatMode;
@@ -59,7 +59,7 @@ impl PanelPublisher {
 
 async fn run_publisher(core: Arc<MusicBotCore>, bot: Weak<Bot>, poke: Arc<Notify>) {
     let mut last: Option<(MusicPanel, Instant)> = None;
-    let mut library: Option<(CacheStats, Instant)> = None;
+    let mut library: Option<(CacheStats, Instant, Arc<MusicEngineConfig>)> = None;
     let mut retry_at: Option<Instant> = None;
     let mut warned = false;
     loop {
@@ -73,11 +73,17 @@ async fn run_publisher(core: Arc<MusicBotCore>, bot: Weak<Bot>, poke: Arc<Notify
         if retry_at.is_some_and(|t| Instant::now() < t) {
             continue;
         }
-        let stats = match library {
-            Some((stats, at)) if at.elapsed() < LIBRARY_COUNT_EVERY => stats,
+        let config = core.config();
+        let stats = match &library {
+            // New settings may have made the library smaller.
+            Some((stats, at, seen))
+                if at.elapsed() < LIBRARY_COUNT_EVERY && Arc::ptr_eq(seen, &config) =>
+            {
+                *stats
+            }
             _ => {
                 let stats = core.cache.stats().await.unwrap_or_default();
-                library = Some((stats, Instant::now()));
+                library = Some((stats, Instant::now(), config));
                 stats
             }
         };
@@ -125,6 +131,7 @@ pub(super) fn needs_publish(last: Option<&(MusicPanel, Instant)>, panel: &MusicP
         && prev.library_limit_bytes == panel.library_limit_bytes
         && prev.notice == panel.notice
         && prev.warning == panel.warning
+        && prev.command_prefix == panel.command_prefix
         && prev.queue == panel.queue;
     if !same {
         return true;
@@ -183,7 +190,8 @@ pub(super) async fn build_panel(core: &MusicBotCore, bot: &Bot, stats: CacheStat
             .filter(|(_, at)| at.elapsed() < NOTICE_TTL)
             .map(|(text, _)| clip_panel_text(text)),
         warning,
-        command_prefix: core.config.prefix.clone(),
+        command_prefix: core.config().prefix.clone(),
+        settings: core.manager.is_some(),
     }
 }
 

@@ -411,6 +411,7 @@ mod tests {
             self_deafened: false,
             server_muted: false,
             is_admin: false,
+            is_superuser: false,
             speaking: false,
             local_volume_pct: 100,
             local_muted: false,

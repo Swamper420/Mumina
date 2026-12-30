@@ -8,6 +8,7 @@ pub mod device_label;
 pub mod files;
 pub mod invite;
 pub mod media_transfer;
+pub mod server_admin;
 pub mod session;
 pub mod watch_party;
 
@@ -111,6 +112,9 @@ pub enum ClientError {
     /// A bot panel request failed (the bot refused it, timed out, or the server lacks panels).
     #[error("{0}")]
     BotPanel(String),
+    /// The server refused something a SuperUser asked for; the text is user-facing.
+    #[error("{0}")]
+    Server(String),
     /// A pet-chicken action failed (microphone, silent cluck, ...); the text is user-facing.
     #[error("{0}")]
     Coop(String),

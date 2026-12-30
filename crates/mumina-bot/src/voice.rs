@@ -176,6 +176,7 @@ enum SpeakCmd {
     Pause,
     Resume,
     Seek(u64),
+    Bitrate(u16),
     Stop,
 }
 
@@ -212,6 +213,16 @@ impl SpeakerEncoder {
                 .map_err(|e| BotError::Audio(e.to_string()))?;
                 Ok(Self::Stereo(enc))
             }
+        }
+    }
+
+    fn set_bitrate_kbps(&mut self, kbps: u16) {
+        let result = match self {
+            Self::Mono(enc) => enc.set_bitrate_kbps(kbps.clamp(16, 128)),
+            Self::Stereo(enc) => enc.set_bitrate_kbps(kbps),
+        };
+        if let Err(err) = result {
+            warn!(error = %err, "could not change the bitrate");
         }
     }
 
@@ -350,6 +361,10 @@ impl VoiceSpeaker {
     pub(crate) fn seek(&self, position_ms: u64) {
         self.position_ms.store(position_ms, Ordering::Release);
         let _ = self.tx.send(SpeakCmd::Seek(position_ms));
+    }
+
+    pub(crate) fn set_bitrate_kbps(&self, kbps: u16) {
+        let _ = self.tx.send(SpeakCmd::Bitrate(kbps));
     }
 
     pub(crate) fn set_volume_pct(&self, pct: u8) {
@@ -676,6 +691,7 @@ impl SpeakerWorker {
                     self.speaking.store(true, Ordering::Release);
                 }
             }
+            SpeakCmd::Bitrate(kbps) => self.encoder.set_bitrate_kbps(kbps),
             SpeakCmd::Seek(target_ms) => {
                 if let Some(stream) = self.stream.as_mut() {
                     match stream.seek_ms(target_ms) {

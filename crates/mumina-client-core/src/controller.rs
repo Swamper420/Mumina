@@ -35,6 +35,7 @@ mod media_playback;
 mod mic;
 mod model_install;
 mod screen_share;
+mod server_admin;
 mod share_audio;
 mod share_desk;
 mod share_monitor;

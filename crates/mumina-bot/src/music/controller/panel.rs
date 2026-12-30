@@ -25,7 +25,18 @@ use super::panel_queries::Filing;
 impl MusicBotEngine {
     /// Answer one request sent to the player panel.
     pub(super) async fn on_panel_request(&self, request: IncomingPanelRequest) {
-        let BotPanelRequest::Music(music) = request.request.clone();
+        let music = match request.request.clone() {
+            BotPanelRequest::Music(music) => music,
+            BotPanelRequest::Settings(settings) => {
+                let engine = self.clone();
+                tokio::spawn(async move {
+                    let from = request.from_session_id;
+                    let response = engine.answer_settings(settings, from).await;
+                    engine.send_answer(&request, response).await;
+                });
+                return;
+            }
+        };
         if is_quick(&music) {
             let response = self.answer(music, &request.from_nickname).await;
             self.send_answer(&request, response).await;

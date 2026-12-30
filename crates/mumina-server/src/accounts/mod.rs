@@ -152,6 +152,7 @@ impl Accounts {
             open_channels: !has_admin,
             member_invites: config.allow_member_invites,
             max_screen_share_bitrate_kbps: config.max_screen_share_bitrate_kbps,
+            max_upload_bytes: Some(config.max_upload_bytes),
             notice,
             ..self.offered.clone()
         }

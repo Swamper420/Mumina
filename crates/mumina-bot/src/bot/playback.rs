@@ -93,6 +93,11 @@ impl Bot {
         self.speaker.seek(position_ms);
     }
 
+    /// Change the bitrate of what is sent, also in the middle of a song.
+    pub fn set_voice_bitrate(&self, kbps: u16) {
+        self.speaker.set_bitrate_kbps(kbps);
+    }
+
     /// Set output volume percentage (`0..=100`). Takes effect immediately with click-free ramping.
     pub fn set_volume_pct(&self, volume_pct: u8) {
         self.speaker.set_volume_pct(volume_pct);

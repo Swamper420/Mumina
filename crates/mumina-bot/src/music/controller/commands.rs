@@ -20,7 +20,7 @@ impl MusicBotEngine {
         let to = &to;
         match cmd {
             MusicCommand::Help => {
-                let text = MUSIC_HELP_TEXT.replace("{p}", &self.core.config.prefix);
+                let text = MUSIC_HELP_TEXT.replace("{p}", &self.core.config().prefix);
                 self.respond(to, text).await;
             }
             MusicCommand::Ping => self.respond(to, "pong").await,

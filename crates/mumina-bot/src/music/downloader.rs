@@ -53,6 +53,14 @@ impl AsyncMusicCache {
         .map_err(|e| BotError::Task(e.to_string()))?
     }
 
+    pub(super) async fn set_limit(
+        &self,
+        limit: Option<u64>,
+        protected: Vec<String>,
+    ) -> Result<(), BotError> {
+        self.run(move |c| c.set_limit(limit, &protected)).await
+    }
+
     pub async fn lookup_by_url(&self, url: String) -> Result<Option<CachedTrack>, BotError> {
         self.run(move |c| c.lookup_by_url(&url)).await
     }

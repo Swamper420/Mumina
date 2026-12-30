@@ -6,9 +6,12 @@ pub mod commands;
 pub mod controller;
 pub mod downloader;
 pub mod library;
+pub mod manager;
 pub mod playlist;
 mod preview_cache;
+mod settings;
 pub mod thumb;
+pub mod tool_update;
 pub mod youtube_music;
 pub mod ytdlp;
 

@@ -92,6 +92,8 @@ pub struct ServerCapabilities {
     pub open_channels: bool,
     /// The most a screen share may send, in kbit/s, when the server sets a limit.
     pub max_screen_share_bitrate_kbps: Option<u32>,
+    /// The largest upload right now. `ServerHello` names the one at sign-in.
+    pub max_upload_bytes: Option<u64>,
     /// SuperUsers can run the server from here (`StreamKind::ServerAdmin`,
     /// [`AccountRequest::SetSuperUser`]).
     pub server_admin: bool,

@@ -8,6 +8,7 @@
 
 mod audio;
 mod commands;
+mod manage;
 mod panel;
 mod resolver;
 #[path = "../support/mod.rs"]
@@ -35,8 +36,8 @@ use mumina_bot::music::{
 };
 use mumina_bot::{Bot, BotConfig, BotEvent, ChatMessageDto, SessionId};
 use mumina_client_core::{
-    BotPanels, ClientEngine, ClientError, ClientSession, ConnectParams, SessionEvent,
-    TransferObserver,
+    AuthCredential, BotPanels, ClientEngine, ClientError, ClientSession, ConnectParams, Role,
+    SessionEvent, TransferObserver,
 };
 use mumina_net::{PinnedFingerprintPolicy, generate_self_signed_cert};
 use mumina_protocol::{
@@ -118,13 +119,27 @@ impl TestServer {
 }
 
 async fn connect_human(server: &TestServer, tag: &str, name: &str) -> (ClientSession, PathBuf) {
+    let credential = support::human(&server.store, name).await;
+    connect_as(server, tag, credential).await
+}
+
+async fn connect_admin(server: &TestServer, tag: &str, name: &str) -> (ClientSession, PathBuf) {
+    let credential = support::person(&server.store, name, Role::Admin).await;
+    connect_as(server, tag, credential).await
+}
+
+async fn connect_as(
+    server: &TestServer,
+    tag: &str,
+    credential: AuthCredential,
+) -> (ClientSession, PathBuf) {
     let dir = temp_dir(tag);
     let engine = ClientEngine::open_in_dir(&dir).expect("open client");
     let session = engine
         .connect(ConnectParams {
             server_addr: SocketAddr::from(([127, 0, 0, 1], server.port)),
             server_name: "localhost".into(),
-            credential: support::human(&server.store, name).await,
+            credential,
             tofu_policy: Arc::new(PinnedFingerprintPolicy {
                 expected_sha256: server.fingerprint,
             }),

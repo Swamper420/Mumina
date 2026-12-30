@@ -7,6 +7,7 @@
 //! All methods are synchronous SQLite / filesystem operations; call them from
 //! `tokio::task::spawn_blocking`.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,7 +65,7 @@ pub struct MusicCache {
     thumbs_dir: PathBuf,
     pub(super) previews_dir: PathBuf,
     pub(super) tmp_dir: PathBuf,
-    max_cache_bytes: Option<u64>,
+    max_cache_bytes: Cell<Option<u64>>,
     pub(super) conn: Connection,
 }
 
@@ -136,7 +137,7 @@ impl MusicCache {
             thumbs_dir,
             previews_dir,
             tmp_dir,
-            max_cache_bytes: max_cache_bytes.filter(|&b| b > 0),
+            max_cache_bytes: Cell::new(max_cache_bytes.filter(|&b| b > 0)),
             conn,
         })
     }
@@ -301,7 +302,7 @@ impl MusicCache {
             self.record_url_alias(req, &meta.canonical_key)?;
         }
 
-        if let Some(limit) = self.max_cache_bytes {
+        if let Some(limit) = self.max_cache_bytes.get() {
             let mut keep: HashSet<&str> = protected_keys.iter().map(String::as_str).collect();
             keep.insert(meta.canonical_key.as_str());
             self.evict_lru_to_limit(limit, &keep)?;
@@ -433,7 +434,7 @@ impl MusicCache {
                     Ok(CacheStats {
                         track_count: r.get::<_, i64>(0)?.max(0) as u64,
                         total_bytes: r.get::<_, i64>(1)?.max(0) as u64,
-                        limit_bytes: self.max_cache_bytes,
+                        limit_bytes: self.max_cache_bytes.get(),
                     })
                 },
             )
@@ -509,6 +510,17 @@ impl MusicCache {
             )
             .map_err(sqlite_err)?;
         Ok(None)
+    }
+
+    /// Take at most `limit` bytes from now on. Songs in `protected` stay in any case.
+    pub fn set_limit(&self, limit: Option<u64>, protected: &[String]) -> Result<(), BotError> {
+        self.max_cache_bytes.set(limit.filter(|&b| b > 0));
+        match self.max_cache_bytes.get() {
+            Some(limit) => {
+                self.evict_lru_to_limit(limit, &protected.iter().map(String::as_str).collect())
+            }
+            None => Ok(()),
+        }
     }
 
     fn evict_lru_to_limit(

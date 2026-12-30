@@ -289,6 +289,7 @@ fn to_peer_view(
         self_deafened: peer.self_deafened,
         server_muted: peer.server_muted,
         is_admin: peer.is_admin,
+        is_superuser: peer.is_superuser,
         speaking,
         local_volume_pct: ov.volume_pct,
         local_muted: ov.muted,
