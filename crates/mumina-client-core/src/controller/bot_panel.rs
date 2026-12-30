@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use mumina_audio::SoundCue;
 use mumina_protocol::{
-    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSource, MusicStatus,
-    MusicSettingsRequest, PeerInfo, SessionId,
+    BotPanel, BotPanelRequest, BotPanelResponse, ChannelId, MusicRequest, MusicSettingsRequest,
+    MusicSource, MusicStatus, PeerInfo, SessionId,
 };
 use tokio::task::JoinHandle;
 
