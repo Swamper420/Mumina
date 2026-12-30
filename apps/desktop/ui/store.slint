@@ -214,6 +214,9 @@ export global Store {
     // --- Voice dock ---
     in property <bool> self-muted;
     in property <bool> self-deafened;
+    in property <bool> bots-muted;
+    callback toggle-bots();
+    callback shortcut-context(bool, bool);
     // An admin muted this account for everyone.
     in property <bool> server-muted;
     in property <bool> echo-cancellation;
@@ -619,6 +622,8 @@ export global PartyState {
 }
 
 export global UpdateState {
+    in property <string> notes;
+    in-out property <bool> notes-open;
     in property <string> version;
     in property <string> status;
     in property <bool> available;

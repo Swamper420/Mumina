@@ -1,0 +1,78 @@
+import { Theme } from "theme.slint";
+import { AeroButton, GroupBox, Muted } from "widgets.slint";
+import { SettingsState } from "settings_state.slint";
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> binding;
+    in property <int> action;
+    callback clear();
+    property <bool> listening: SettingsState.capturing-hotkey && SettingsState.capture-action == root.action;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-size;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    AeroButton {
+        width: 146px;
+        icon: @image-url("icons/keyboard.svg");
+        active: root.listening;
+        text: root.listening ? "Press a key…" : root.binding == "" ? "Set key" : root.binding;
+        clicked => {
+            if root.listening {
+                SettingsState.capturing-hotkey = false;
+            } else {
+                SettingsState.capture-action = root.action;
+                SettingsState.capturing-hotkey = true;
+                capture.focus();
+            }
+        }
+    }
+    AeroButton {
+        text: "Clear";
+        enabled: root.binding != "" || root.listening;
+        clicked => {
+            SettingsState.capturing-hotkey = false;
+            root.clear();
+        }
+    }
+    capture := FocusScope {
+        width: 0px;
+        key-pressed(e) => {
+            if root.listening {
+                if e.text != Key.Escape { SettingsState.hotkey-captured(e.text); }
+                SettingsState.capturing-hotkey = false;
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component VoiceShortcuts inherits GroupBox {
+    title: "Voice shortcuts";
+    Muted { text: "Assign the same key or mouse side button to combine actions. Press Esc to cancel."; }
+    ShortcutRow {
+        action: 1;
+        label: "Mute microphone";
+        binding: SettingsState.draft.mute-hotkey;
+        clear => { SettingsState.draft.mute-hotkey = ""; }
+    }
+    ShortcutRow {
+        action: 2;
+        label: "Deafen";
+        binding: SettingsState.draft.deafen-hotkey;
+        clear => { SettingsState.draft.deafen-hotkey = ""; }
+    }
+    ShortcutRow {
+        action: 3;
+        label: "Mute bots locally";
+        binding: SettingsState.draft.mute-bots-hotkey;
+        clear => { SettingsState.draft.mute-bots-hotkey = ""; }
+    }
+    Muted { text: "Global shortcuts work in other apps too. Choose keys you don’t use for typing."; }
+    if SettingsState.shortcut-status != "": Muted { text: SettingsState.shortcut-status; }
+}

@@ -205,10 +205,10 @@ component PeerRowView inherits Rectangle {
             tone: Theme.text-muted;
             tip: "Deafened";
         }
-        if root.data.local-muted: Tag {
+        if root.data.local-muted || (root.data.is-bot && Store.bots-muted): Tag {
             text: "LM";
             tone: Theme.text-danger;
-            tip: "You muted this user locally";
+            tip: root.data.is-bot && Store.bots-muted ? "All bots are muted locally. Right-click your name to unmute them." : "You muted this user locally";
         }
         if !root.data.is-self && root.data.local-volume != 100: Tag {
             text: root.data.local-volume + "%";

@@ -1,5 +1,6 @@
 // Basic Mode settings tabs: General and Audio (with the mic self-test).
 
+import { VoiceShortcuts } from "settings_shortcuts.slint";
 import { Theme } from "theme.slint";
 import { AeroButton, AeroLineEdit, FieldRow, GroupBox, Label, Meter, Muted, Banner } from "widgets.slint";
 import { UpdateState } from "store.slint";
@@ -17,11 +18,33 @@ export component GeneralTab inherits VerticalLayout {
             }
         }
         SettingsCheckBox {
-            text: "Advanced Mode (show DSP, DPDFNet, Opus, jitter, network, identity and diagnostics tabs)";
+            text: "Advanced Mode (audio, network, identity and diagnostics)";
             checked: SettingsState.draft.advanced-mode;
             toggled(v) => {
                 SettingsState.draft.advanced-mode = v;
             }
+        }
+    }
+    if !Theme.touch: GroupBox {
+        title: "Startup and system tray";
+        SettingsCheckBox {
+            text: "Launch Mumina when I sign in";
+            checked: SettingsState.launch-at-login;
+            enabled: !SettingsState.startup-busy;
+            toggled(v) => { SettingsState.change-startup(v); }
+        }
+        SettingsCheckBox {
+            text: "Minimize to the system tray";
+            checked: SettingsState.draft.minimize-to-tray;
+            toggled(v) => { SettingsState.draft.minimize-to-tray = v; }
+        }
+        SettingsCheckBox {
+            text: "Keep Mumina in the tray when I close the window";
+            checked: SettingsState.draft.close-to-tray;
+            toggled(v) => { SettingsState.draft.close-to-tray = v; }
+        }
+        Muted {
+            text: SettingsState.tray-ready ? "Use the tray icon to reopen Mumina or quit." : "System tray unavailable. Minimize and close will work as usual.";
         }
     }
     GroupBox {
@@ -65,11 +88,16 @@ export component GeneralTab inherits VerticalLayout {
                 }
             }
         }
+        if UpdateState.notes != "": AeroButton {
+            text: "What’s new in v" + UpdateState.version;
+            clicked => { UpdateState.notes-open = true; }
+        }
         if UpdateState.installing: Meter {
             level: UpdateState.progress;
             hot: true;
         }
     }
+    if !Theme.touch: VoiceShortcuts { }
     GroupBox {
         title: "Saved Server Bookmarks";
         if SettingsState.bookmarks.length == 0: Muted {
@@ -385,6 +413,7 @@ export component AudioTab inherits VerticalLayout {
                 text: SettingsState.capturing-hotkey ? "Press a key..." : "Set Key";
                 active: SettingsState.capturing-hotkey;
                 clicked => {
+                    SettingsState.capture-action = 0;
                     SettingsState.capturing-hotkey = !SettingsState.capturing-hotkey;
                     if SettingsState.capturing-hotkey {
                         capture.focus();

@@ -86,6 +86,10 @@ pub struct ClientSnapshot {
     pub loopback_playback: bool,
     pub model_auto_install: ModelAutoInstallState,
     pub hotkey_status: HotkeyBackendStatus,
+    #[serde(default)]
+    pub bots_muted: bool,
+    #[serde(default)]
+    pub shortcut_status: Vec<String>,
     pub settings: ClientSettings,
     pub devices: AudioDeviceInventory,
     pub audio_error: Option<String>,

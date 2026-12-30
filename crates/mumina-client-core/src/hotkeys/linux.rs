@@ -2,6 +2,9 @@
 //! with explicit fallback to window-focus PTT when permissions or portals are unavailable.
 
 mod portal;
+pub(crate) fn voice_shortcut(key: &str, flag: Arc<AtomicBool>) -> Box<dyn HotkeyBackend> {
+    portal::start_action(key, flag)
+}
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;

@@ -30,19 +30,9 @@ impl ClientController {
         let (session, deafened) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            let prev_muted = guard.voice.self_muted;
-            guard.voice.self_muted = muted;
-            if let Some(audio) = &guard.voice.audio {
-                audio.set_muted(muted);
-            }
-            if prev_muted != muted {
-                guard.play_cue(if muted {
-                    SoundCue::Mute
-                } else {
-                    SoundCue::Unmute
-                });
-            }
-            (sess, guard.voice.self_deafened)
+            let deafened = guard.voice.self_deafened;
+            guard.set_local_voice(muted, deafened);
+            (sess, deafened)
         };
 
         session.set_voice_state(muted, deafened).await?;
@@ -57,24 +47,9 @@ impl ClientController {
         let (session, muted) = {
             let mut guard = self.state.write().await;
             let sess = guard.session.clone().ok_or(ClientError::NotConnected)?;
-            let prev_deafened = guard.voice.self_deafened;
-            guard.voice.self_deafened = deafened;
-            self.video_hub.audio.set_deafened(deafened);
-            if deafened {
-                guard.voice.self_muted = true;
-            }
-            if let Some(audio) = &guard.voice.audio {
-                audio.set_deafened(deafened);
-                audio.set_muted(guard.voice.self_muted);
-            }
-            if prev_deafened != deafened {
-                guard.play_cue(if deafened {
-                    SoundCue::Deafen
-                } else {
-                    SoundCue::Undeafen
-                });
-            }
-            (sess, guard.voice.self_muted)
+            let muted = deafened || guard.voice.self_muted;
+            guard.set_local_voice(muted, deafened);
+            (sess, muted)
         };
 
         session.set_voice_state(muted, deafened).await?;
@@ -109,7 +84,7 @@ impl ClientController {
             }
             if let Some(audio) = &guard.voice.audio {
                 audio.set_sender_gain(session_id, f32::from(clamped_pct) / 100.0);
-                audio.set_sender_muted(session_id, local_muted);
+                audio.set_sender_muted(session_id, guard.sender_muted(session_id, local_muted));
             }
             guard.build_snapshot().await
         };
@@ -186,9 +161,16 @@ impl ClientController {
                     "Unsupported push-to-talk key".into(),
                 ));
             }
+            let shortcuts_changed = prev.linux_hotkey_mode != next.linux_hotkey_mode
+                || prev.mute_hotkey != next.mute_hotkey
+                || prev.deafen_hotkey != next.deafen_hotkey
+                || prev.mute_bots_hotkey != next.mute_bots_hotkey;
             let reset_ptt = rebind || prev.voice_mode != next.voice_mode;
             let (mut guard, saved) = tokio::task::spawn_blocking(move || {
                 let saved = guard.engine.update_settings(next)?;
+                if shortcuts_changed {
+                    guard.voice.shortcuts = super::shortcuts::Shortcuts::new(&saved);
+                }
                 if reset_ptt {
                     guard.voice.manual_ptt.store(false, Ordering::Release);
                     if let Some(audio) = &guard.voice.audio {
@@ -588,6 +570,9 @@ impl ClientController {
                 }
                 for &sid in &guard.social.bot_sessions {
                     audio.set_sender_normalization(sid, false);
+                    if guard.voice.bots_muted {
+                        audio.set_sender_muted(sid, true);
+                    }
                 }
                 guard.cue_router.set_audio_handle(audio.cue_handle());
                 let settings = guard.engine.settings();

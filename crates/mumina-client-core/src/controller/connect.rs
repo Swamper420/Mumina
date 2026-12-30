@@ -166,6 +166,7 @@ impl ClientController {
             guard.forget_voice_requests();
             guard.voice.self_muted = false;
             guard.voice.self_deafened = false;
+            guard.voice.bots_muted = false;
             self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
             guard.voice.audio_error = None;
@@ -271,6 +272,7 @@ impl ClientController {
             guard.connected_endpoint = None;
             guard.voice.self_muted = false;
             guard.voice.self_deafened = false;
+            guard.voice.bots_muted = false;
             self.video_hub.audio.set_deafened(false);
             guard.rtt_ms = None;
             guard.voice.audio_error = None;

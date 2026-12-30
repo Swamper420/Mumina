@@ -51,7 +51,11 @@ pub struct ClientSettings {
     pub auto_check_updates: bool,
     pub desktop_notifications: bool,
     pub sound_cues: bool,
-    pub classic_sounds: bool,
+    pub minimize_to_tray: bool,
+    pub close_to_tray: bool,
+    pub mute_hotkey: String,
+    pub deafen_hotkey: String,
+    pub mute_bots_hotkey: String,
     /// Which cues are off, louder or quieter, by `SoundCue::file_stem`. Cues that aren't listed
     /// have [`SoundPref::of`].
     pub sounds: BTreeMap<String, SoundPref>,
@@ -150,7 +154,11 @@ impl Default for ClientSettings {
             auto_check_updates: true,
             desktop_notifications: true,
             sound_cues: true,
-            classic_sounds: false,
+            minimize_to_tray: bool::default(),
+            close_to_tray: bool::default(),
+            mute_hotkey: String::default(),
+            deafen_hotkey: String::default(),
+            mute_bots_hotkey: String::default(),
             sounds: BTreeMap::new(),
             sound_pack: None,
             watch_party_volume_pct: DEFAULT_WATCH_PARTY_VOLUME_PCT,
@@ -232,6 +240,13 @@ impl ClientSettings {
 
     /// Clamp invariants so corrupted or out-of-range UI inputs stay safe.
     pub fn sanitize(&mut self) {
+        for key in [
+            &mut self.mute_hotkey,
+            &mut self.deafen_hotkey,
+            &mut self.mute_bots_hotkey,
+        ] {
+            *key = crate::normalize_keybind(key).unwrap_or_default();
+        }
         self.nickname = self.nickname.trim().chars().take(32).collect();
         if self.nickname.is_empty() {
             self.nickname = "Guest".to_string();

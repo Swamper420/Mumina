@@ -46,11 +46,10 @@ struct Sources {
     synth: Option<CueSynth>,
 }
 
-/// One decoded take: the same audio in both bundled sets when it is a custom one.
+/// One decoded take.
 struct Take {
     origin: SoundOrigin,
-    dial_up: Arc<[f32]>,
-    classic: Arc<[f32]>,
+    pcm: Arc<[f32]>,
     encoded: Encoded,
 }
 
@@ -115,7 +114,7 @@ impl SoundBank {
     /// The first use after a change decodes (a millisecond or a few); later ones only clone an
     /// `Arc`. Not for a `cpal` callback.
     #[must_use]
-    pub fn sound(&self, cue: SoundCue, classic: bool) -> CueSound {
+    pub fn sound(&self, cue: SoundCue) -> CueSound {
         let takes = self.takes(cue);
         let last = &self.last[cue as usize];
         let next = pick(
@@ -125,15 +124,10 @@ impl SoundBank {
         );
         last.store(next, Ordering::Relaxed);
         let take = &takes[usize::try_from(next).unwrap_or(0)];
-        let pcm = if classic {
-            &take.classic
-        } else {
-            &take.dial_up
-        };
         // Tiny organic touch-dynamics spread (±4%, ~±0.35 dB).
         #[allow(clippy::cast_precision_loss)]
         let unit = (self.random() >> 40) as f32 / (1_u32 << 24) as f32;
-        CueSound::stereo(Arc::clone(pcm), 0.96 + 0.08 * unit)
+        CueSound::stereo(Arc::clone(&take.pcm), 0.96 + 0.08 * unit)
     }
 
     /// Where `cue`'s sound comes from: the most personal of its takes.
@@ -177,7 +171,7 @@ impl SoundBank {
         let clip = |take: &Take, number| {
             let ogg_opus = match &take.encoded {
                 Some(bytes) => Arc::clone(bytes),
-                None => SoundClip::exact(&take.dial_up).encode()?.into(),
+                None => SoundClip::exact(&take.pcm).encode()?.into(),
             };
             Ok(PackClip {
                 cue,
@@ -187,7 +181,7 @@ impl SoundBank {
         };
         if takes
             .iter()
-            .all(|t| t.origin != SoundOrigin::Bundled && t.dial_up == takes[0].dial_up)
+            .all(|t| t.origin != SoundOrigin::Bundled && t.pcm == takes[0].pcm)
         {
             return Ok(vec![clip(&takes[0], None)?]);
         }
@@ -235,8 +229,7 @@ pub fn custom_sound_files(dir: &Path, cue: SoundCue, take: usize) -> [PathBuf; 4
 fn load(sources: &Sources, cue: SoundCue, take: usize) -> Take {
     let custom = |origin, pcm: Arc<[f32]>, encoded| Take {
         origin,
-        dial_up: Arc::clone(&pcm),
-        classic: pcm,
+        pcm,
         encoded,
     };
     if let Some(dir) = &sources.dir
@@ -262,19 +255,13 @@ fn load(sources: &Sources, cue: SoundCue, take: usize) -> Take {
     }
     Take {
         origin: SoundOrigin::Bundled,
-        dial_up: bundled(cue, take, false, sources.synth).into(),
-        classic: bundled(cue, take, true, sources.synth).into(),
+        pcm: bundled(cue, take, sources.synth).into(),
         encoded: None,
     }
 }
 
-pub(super) fn bundled(
-    cue: SoundCue,
-    take: usize,
-    classic: bool,
-    synth: Option<CueSynth>,
-) -> Vec<f32> {
-    match cue.bundled(classic) {
+pub(super) fn bundled(cue: SoundCue, take: usize, synth: Option<CueSynth>) -> Vec<f32> {
+    match cue.bundled() {
         Bundled::Clips(takes) => {
             debug_assert!(takes[take].len() <= MAX_SOUND_BYTES);
             codec::decode_ogg_opus_stereo(takes[take], MAX_CUSTOM_FRAMES)

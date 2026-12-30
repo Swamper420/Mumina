@@ -21,7 +21,7 @@ pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::PushToT
 pub const DEFAULT_VOICE_MODE: VoiceActivationMode = VoiceActivationMode::VoiceActivity;
 
 /// Current on-disk settings schema version.
-pub const SETTINGS_SCHEMA_VERSION: u32 = 8;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 9;
 
 /// Highest local playback volume for one peer's voice (matches `mumina_audio::MAX_SENDER_GAIN`).
 pub const MAX_PEER_VOLUME_PCT: u16 = 1000;

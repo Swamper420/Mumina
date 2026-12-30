@@ -174,6 +174,8 @@ impl ControllerState {
             peers,
             self_muted: self.voice.self_muted,
             self_deafened: self.voice.self_deafened,
+            bots_muted: self.voice.bots_muted,
+            shortcut_status: self.voice.shortcuts.status(),
             denoiser_status,
             models: self.model.models.clone(),
             loopback_active: self.voice.loopback_active,

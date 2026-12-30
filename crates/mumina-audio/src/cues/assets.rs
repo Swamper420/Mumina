@@ -1,5 +1,4 @@
-//! Where each cue's bundled sound comes from. Both sets keep the same variant schedule so
-//! numbered overrides work in either.
+//! Bundled sounds for each cue.
 use super::SoundCue;
 
 /// A cue's own sound, before any user file or sound pack.
@@ -105,13 +104,13 @@ impl SoundCue {
     /// Number of bundled acoustic takes available for this cue (1 or 2).
     #[must_use]
     pub const fn variant_count(self) -> usize {
-        match self.bundled(false) {
+        match self.bundled() {
             Bundled::Clips(takes) => takes.len(),
             Bundled::Notes(_) | Bundled::Synth => 1,
         }
     }
 
-    pub(super) const fn bundled(self, classic: bool) -> Bundled {
+    pub(super) const fn bundled(self) -> Bundled {
         match self {
             Self::RaceCountdown => Bundled::Notes(&[523.]),
             Self::RaceStart => Bundled::Notes(&[1046., 1568.]),
@@ -129,49 +128,7 @@ impl SoundCue {
             | Self::ChickenHatch
             | Self::ChickenHat
             | Self::ChickenDied => Bundled::Synth,
-            _ if classic => Bundled::Clips(self.classic_variants()),
             _ => Bundled::Clips(self.dial_up_variants()),
-        }
-    }
-
-    const fn classic_variants(self) -> &'static [&'static [u8]] {
-        match self {
-            Self::JoinChannel => embed_one!("join_channel"),
-            Self::LeaveChannel | Self::PeerLeft => embed_one!("leave_channel"),
-            Self::PeerJoined => embed_one!("peer_joined"),
-            Self::Mute | Self::Deafen => embed_one!("mute"),
-            Self::Unmute | Self::Undeafen => embed_one!("unmute"),
-            Self::DrawStart => embed_one!("draw_start"),
-            Self::DrawTimeLow => embed_two!("draw_time_low"),
-            Self::DrawEnd => embed_one!("draw_end"),
-            Self::ChatSend
-            | Self::UiClick
-            | Self::UiPrimary
-            | Self::UiToggleOn
-            | Self::UiToggleOff
-            | Self::UiSelect => embed_one!("ui_click"),
-            Self::UiDanger | Self::Fail => embed_two!("fail"),
-            Self::UiBack => embed_one!("ui_back"),
-            Self::AppStartup => embed_one!("app_startup"),
-            Self::AppClose => embed_one!("app_close"),
-            Self::Connect => embed_one!("connect"),
-            Self::Disconnect => embed_one!("disconnect"),
-            Self::PeerJoinedServer => embed_one!("peer_joined_server"),
-            Self::BotJoinedChannel => embed_one!("bot_joined_channel"),
-            Self::PeerJoinedKalle => embed_one!("peer_joined_kalle"),
-            Self::PeerJoinedLinuxinvuosi2026 => embed_one!("peer_joined_linuxinvuosi2026"),
-            Self::PeerJoinedTappi => embed_one!("peer_joined_tappi"),
-            Self::PeerJoinedTomu => embed_one!("peer_joined_tomu"),
-            Self::SaveSettings => embed_one!("save_settings"),
-            Self::ChatImageSend => embed_one!("chat_image_send"),
-            Self::ScreenShareStart => embed_one!("screen_share_start"),
-            Self::WatchPartyStart => embed_one!("watch_party_start"),
-            Self::DrawGameStarted => embed_one!("draw_game_started"),
-            Self::DrawTimeCritical => embed_two!("draw_time_critical"),
-            Self::DrawCorrect => embed_one!("draw_correct"),
-            Self::DrawClose => embed_one!("draw_close"),
-            // Newer than the classic set, so they sound the same in both.
-            _ => self.dial_up_variants(),
         }
     }
 

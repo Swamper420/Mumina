@@ -7,7 +7,6 @@
 
 use std::rc::Rc;
 
-use mumina_client_core::{VoiceActivationMode, normalize_keybind};
 use slint::ComponentHandle;
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
@@ -16,15 +15,40 @@ use slint::winit_030::winit::window::{Fullscreen, ResizeDirection};
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
-use crate::app::{MainPresenter, UiContext};
-use crate::{
-    ChannelDialogState, ConnectState, EditHistoryState, FullVideo, FullView, SettingsState,
-    ShareDialogState,
-};
+use crate::app::MainPresenter;
+use crate::{FullVideo, FullView, SettingsState};
 
-#[derive(Default)]
-pub struct KeyState {
-    ptt_down: bool,
+mod keys;
+pub(crate) use keys::{KeyState, matches_action, matches_hotkey, release_ptt};
+
+fn hide_to_tray(app: &Rc<MainPresenter>, closing: bool) -> bool {
+    let settings = app.ui.global::<SettingsState>();
+    if !settings.get_tray_ready()
+        || !app.current().is_some_and(|s| {
+            if closing {
+                s.settings.close_to_tray
+            } else {
+                s.settings.minimize_to_tray
+            }
+        })
+    {
+        return false;
+    }
+    release_ptt(app);
+    app.store().set_focused(false);
+    match app.ui.hide() {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("Could not hide Mumina: {e}");
+            false
+        }
+    }
+}
+
+fn close(app: &Rc<MainPresenter>) {
+    if !hide_to_tray(app, true) {
+        crate::settings_ui::quit(&app.model.settings);
+    }
 }
 
 pub fn install(app: &Rc<MainPresenter>) {
@@ -43,7 +67,11 @@ pub fn install(app: &Rc<MainPresenter>) {
     let a = Rc::clone(app);
     store.on_start_resize(move |dir| start_resize(&a.ui, dir));
     let a = Rc::clone(app);
-    store.on_minimize(move || minimize(&a.ui));
+    store.on_minimize(move || {
+        if !hide_to_tray(&a, false) {
+            minimize(&a.ui);
+        }
+    });
     let a = Rc::clone(app);
     store.on_toggle_maximize(move || {
         if a.store().get_share_fullscreen() {
@@ -53,39 +81,13 @@ pub fn install(app: &Rc<MainPresenter>) {
         a.store().set_maximized(next);
     });
     let a = Rc::clone(app);
-    store.on_close_window(move || crate::settings_ui::quit(&a.model.settings));
+    store.on_close_window(move || close(&a));
     let a = Rc::clone(app);
     app.ui.window().on_close_requested(move || {
-        crate::settings_ui::quit(&a.model.settings);
+        close(&a);
         slint::CloseRequestResponse::KeepWindowShown
     });
-    let a = Rc::clone(app);
-    store.on_key_event(move |text, pressed, repeat, typing| {
-        key_event(&a, &text, pressed, repeat, typing);
-        // Never swallow keys: PTT keys still type into focused text fields.
-        false
-    });
-    let a = Rc::clone(app);
-    store.on_mouse_button(move |button, pressed| {
-        let name = if button == 4 { "Mouse4" } else { "Mouse5" };
-        let ss = a.ui.global::<SettingsState>();
-        if pressed && ss.get_capturing_hotkey() {
-            crate::settings_ui::set_hotkey(&a.model.settings, name);
-            return;
-        }
-        ptt(&a, name, pressed);
-    });
-    let a = Rc::clone(app);
-    store.on_talk(move |pressed| {
-        if pressed {
-            if in_ptt_channel(&a) && !a.model.st.borrow().keys.ptt_down {
-                a.model.st.borrow_mut().keys.ptt_down = true;
-                a.ctrl.set_manual_ptt_now(true);
-            }
-        } else {
-            release_ptt(&a);
-        }
-    });
+    keys::install(app);
     install_native_events(app);
 }
 
@@ -118,13 +120,27 @@ fn install_native_events(app: &Rc<MainPresenter>) {
                 }
                 let _ = size;
             }
-            // Back and forward through the Music and Files pages (wherever the pointer is: list
-            // rows would swallow them as Slint pointer events).
-            event => {
-                if let Some(side) = side_button(event) {
+            // Capture side buttons before a dialog or list consumes the pointer event.
+            WindowEvent::MouseInput {
+                state,
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                ..
+            } => {
+                let (number, side) = if *button == MouseButton::Back {
+                    (4, crate::pages::Side::Back)
+                } else {
+                    (5, crate::pages::Side::Forward)
+                };
+                if crate::pages::is_ptt(&app, side) {
+                    app.store()
+                        .invoke_mouse_button(number, *state == ElementState::Pressed);
+                    return EventResult::PreventDefault;
+                }
+                if *state == ElementState::Pressed {
                     crate::pages::side_button(&app, side);
                 }
             }
+            _ => {}
         }
         EventResult::Propagate
     });
@@ -520,67 +536,4 @@ fn release_grab<C: ComponentHandle + 'static>(ui: &C) {
         });
         window.dispatch_event(slint::platform::WindowEvent::PointerExited);
     });
-}
-
-/// Keys that type text in a focused field (these never trigger PTT while typing).
-fn is_printable(name: &str) -> bool {
-    name.starts_with("Key") || name.starts_with("Digit") || name == "Space" || name == "Backquote"
-}
-
-fn key_event(app: &Rc<MainPresenter>, text: &str, pressed: bool, repeat: bool, typing: bool) {
-    if repeat {
-        return;
-    }
-    let Some(name) = crate::settings_ui::key_name(text) else {
-        return;
-    };
-    if pressed && typing && is_printable(&name) {
-        return;
-    }
-    ptt(app, &name, pressed);
-}
-
-fn ptt(app: &Rc<MainPresenter>, name: &str, pressed: bool) {
-    let down = app.model.st.borrow().keys.ptt_down;
-    if !pressed {
-        if down && matches_hotkey(app, name) {
-            release_ptt(app);
-        }
-        return;
-    }
-    if down || !ptt_allowed(app) || !matches_hotkey(app, name) {
-        return;
-    }
-    app.model.st.borrow_mut().keys.ptt_down = true;
-    app.ctrl.set_manual_ptt_now(true);
-}
-
-pub(crate) fn release_ptt(app: &Rc<MainPresenter>) {
-    let was = std::mem::take(&mut app.model.st.borrow_mut().keys.ptt_down);
-    if was {
-        app.ctrl.set_manual_ptt_now(false);
-    }
-}
-
-pub(crate) fn matches_hotkey(app: &UiContext, name: &str) -> bool {
-    app.current()
-        .is_some_and(|snap| normalize_keybind(&snap.settings.ptt_hotkey).as_deref() == Some(name))
-}
-
-// An explicit press on the touch dock also works while a dialog is open.
-fn in_ptt_channel(app: &MainPresenter) -> bool {
-    app.model.st.borrow().snap.as_ref().is_some_and(|s| {
-        crate::view::is_connected(s)
-            && s.current_channel_id.is_some()
-            && s.settings.voice_mode == VoiceActivationMode::PushToTalk
-    })
-}
-
-fn ptt_allowed(app: &MainPresenter) -> bool {
-    in_ptt_channel(app)
-        && !app.ui.global::<ConnectState>().get_open()
-        && !app.ui.global::<SettingsState>().get_open()
-        && !app.ui.global::<ShareDialogState>().get_open()
-        && !app.ui.global::<EditHistoryState>().get_open()
-        && app.ui.global::<ChannelDialogState>().get_mode() == 0
 }

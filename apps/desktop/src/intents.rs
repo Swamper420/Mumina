@@ -30,6 +30,11 @@ pub fn install(app: &Rc<MainPresenter>) {
         a.spawn_snapshot(async move { ctrl.join_channel(None).await });
     });
     let a = Rc::clone(app);
+    store.on_toggle_bots(move || {
+        let ctrl = a.ctrl();
+        a.spawn_snapshot(async move { ctrl.toggle_mute_bots().await });
+    });
+    let a = Rc::clone(app);
     store.on_toggle_mute(move || {
         let muted = !a.store().get_self_muted();
         let ctrl = a.ctrl();

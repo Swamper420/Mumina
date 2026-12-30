@@ -141,7 +141,7 @@ pub enum Side {
     Forward,
 }
 
-/// The button is push-to-talk, or is being recorded as that: it does nothing else then.
+/// Side buttons assigned to voice or being captured must not navigate.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn is_ptt(app: &UiContext, side: Side) -> bool {
     let name = match side {
@@ -150,6 +150,7 @@ pub fn is_ptt(app: &UiContext, side: Side) -> bool {
     };
     app.ui.global::<SettingsState>().get_capturing_hotkey()
         || crate::window::matches_hotkey(app, name)
+        || crate::window::matches_action(app, name)
 }
 
 /// The mouse back and forward buttons on the main window. Back closes the page's top-most dialog,

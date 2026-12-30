@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::voice_shortcut;
 #[cfg(target_os = "windows")]
 mod windows;
 

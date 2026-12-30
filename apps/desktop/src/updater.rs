@@ -2,6 +2,8 @@
 //! platform's bundle, verifies its Minisign signature with `mumina-update`'s release key, and only
 //! then disconnects cleanly and swaps the AppImage (Linux) or runs the NSIS installer (Windows).
 
+mod notes;
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -131,6 +133,7 @@ async fn fetch_release() -> Result<Option<Release>, String> {
 
 pub fn install(app: &Rc<MainPresenter>) {
     let u = app.ui.global::<UpdateState>();
+    notes::load(app);
     u.set_version(env!("CARGO_PKG_VERSION").into());
     u.set_status("Not checked yet".into());
     let a = Rc::clone(app);
@@ -260,9 +263,13 @@ fn install_update(app: &Rc<MainPresenter>) {
                 let _ = tokio::time::timeout(Duration::from_millis(300), ctrl.disconnect()).await;
             }
             let android = matches!(target, Target::Apk(_));
-            tokio::task::spawn_blocking(move || apply(&file, &target))
-                .await
-                .map_err(|e| e.to_string())??;
+            let dir = ctrl.config_dir().await;
+            tokio::task::spawn_blocking(move || {
+                notes::save(&dir, &release.version, release.notes.as_deref());
+                apply(&file, &target)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             Ok::<bool, String>(android)
         },
         move |app, res| {

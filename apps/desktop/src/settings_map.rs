@@ -151,7 +151,11 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         auto_check_updates: s.auto_check_updates,
         desktop_notifications: s.desktop_notifications,
         sound_cues: s.sound_cues,
-        classic_sounds: s.classic_sounds,
+        minimize_to_tray: s.minimize_to_tray,
+        close_to_tray: s.close_to_tray,
+        mute_hotkey: s.mute_hotkey.clone().into(),
+        deafen_hotkey: s.deafen_hotkey.clone().into(),
+        mute_bots_hotkey: s.mute_bots_hotkey.clone().into(),
         sample_rate: i32::from(s.preferred_sample_rate_hz == 44_100),
         audio_buffer_ms: f32::from(s.audio_buffer_ms),
         wasapi_exclusive: s.wasapi_exclusive_mode,
@@ -241,7 +245,11 @@ pub fn from_data(
     s.auto_check_updates = d.auto_check_updates;
     s.desktop_notifications = d.desktop_notifications;
     s.sound_cues = d.sound_cues;
-    s.classic_sounds = d.classic_sounds;
+    s.minimize_to_tray = d.minimize_to_tray;
+    s.close_to_tray = d.close_to_tray;
+    s.mute_hotkey = d.mute_hotkey.to_string();
+    s.deafen_hotkey = d.deafen_hotkey.to_string();
+    s.mute_bots_hotkey = d.mute_bots_hotkey.to_string();
     s.preferred_sample_rate_hz = if d.sample_rate == 1 { 44_100 } else { 48_000 };
     s.audio_buffer_ms = clamp_u16(d.audio_buffer_ms);
     s.wasapi_exclusive_mode = d.wasapi_exclusive;
@@ -343,7 +351,11 @@ pub fn apply_edits(
         auto_check_updates,
         desktop_notifications,
         sound_cues,
-        classic_sounds,
+        minimize_to_tray,
+        close_to_tray,
+        mute_hotkey,
+        deafen_hotkey,
+        mute_bots_hotkey,
         preferred_sample_rate_hz,
         audio_buffer_ms,
         wasapi_exclusive_mode,
@@ -464,18 +476,25 @@ mod tests {
         let base = ClientSettings::default();
         let devices = AudioDeviceInventory::default();
         let mut data = to_data(&base, &devices);
-        data.classic_sounds = true;
+        data.minimize_to_tray = true;
+        data.close_to_tray = true;
+        data.mute_hotkey = "F6".into();
+        data.deafen_hotkey = "F6".into();
+        data.mute_bots_hotkey = "Mouse5".into();
         data.voice_mode = i32::from(base.voice_mode == VoiceActivationMode::PushToTalk);
         data.share_encoder = 1;
         data.log_level = 4;
         data.opus_bitrate = 96.4;
         let s = from_data(&data, &base, &devices);
-        assert!(s.classic_sounds);
+        assert!(s.minimize_to_tray);
         let mut reopened = to_data(&s, &devices);
-        assert!(reopened.classic_sounds);
-        reopened.classic_sounds = false;
+        assert!(reopened.minimize_to_tray && reopened.close_to_tray);
+        assert_eq!(reopened.mute_hotkey, "F6");
+        assert_eq!(reopened.deafen_hotkey, "F6");
+        assert_eq!(reopened.mute_bots_hotkey, "Mouse5");
+        reopened.minimize_to_tray = false;
         let restored = from_data(&reopened, &s, &devices);
-        assert!(!restored.classic_sounds);
+        assert!(!restored.minimize_to_tray);
         assert!(restored.sound_cues);
         assert_ne!(s.voice_mode, base.voice_mode);
         assert_eq!(s.screen_share_encoder, EncoderPreference::HardwareOnly);

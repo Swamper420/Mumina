@@ -204,12 +204,6 @@ export component SoundsTab inherits VerticalLayout {
             checked: SettingsState.draft.sound-cues;
             toggled(v) => { SettingsState.draft.sound-cues = v; }
         }
-        SettingsCheckBox {
-            text: "Use classic Mumina sounds";
-            tip: "The original recordings instead of the Dial-Up sounds. Your own sounds and sound packs come before either set.";
-            checked: SettingsState.draft.classic-sounds;
-            toggled(v) => { SettingsState.draft.classic-sounds = v; }
-        }
     }
     GroupBox {
         title: "Sound pack";

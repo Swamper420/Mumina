@@ -195,6 +195,11 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/headphones-off.svg");
+        text: Store.bots-muted ? "Unmute bots locally" : "Mute bots locally";
+        clicked => { MenuState.kind = 0; Store.toggle-bots(); }
+    }
+    if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
         icon: @image-url("icons/echo.svg");
         text: Store.echo-cancellation ? "Turn off echo cancellation" : "Turn on echo cancellation";
         clicked => {
