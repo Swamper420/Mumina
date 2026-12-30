@@ -101,16 +101,15 @@ fn decode_bounded(
     max_h: u32,
     source: SourceLimits,
 ) -> Result<Rgba, String> {
-    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+    let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(source.side);
     limits.max_image_height = Some(source.side);
     limits.max_alloc = Some(source.alloc);
-    reader.limits(limits);
-    let rust_err = match reader.decode() {
-        Ok(mut img) => {
+    let rust_err = match mumina_photo::decode_upright(reader, limits) {
+        Ok((mut img, _)) => {
             let (w, h) = img.dimensions();
             if w > max_w || h > max_h {
                 img = img.resize(max_w, max_h, FilterType::Triangle);
@@ -153,6 +152,16 @@ mod tests {
         let opened = decode_image(&long, 2560, 1600).expect("viewer");
         assert_eq!(opened.height(), 1600);
         assert!(decode_bounded(&long, 480, 360, INLINE).is_err());
+    }
+
+    #[test]
+    fn sideways_phone_photos_stand_up() {
+        let mut photo = jpeg(64, 32, [1, 2, 3]);
+        // EXIF: one entry, orientation 6 (turn it a quarter clockwise).
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        photo.splice(2..2, exif.iter().copied());
+        let upright = decode_image(&photo, 100, 100).expect("decode");
+        assert_eq!((upright.width(), upright.height()), (32, 64));
     }
 
     #[test]

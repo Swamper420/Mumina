@@ -2,6 +2,7 @@ mod chat_and_media;
 mod chunked_dedup_media;
 mod coop;
 mod draw_game;
+mod hidden_data;
 mod racing;
 mod shared_files;
 mod watch_party_queue;

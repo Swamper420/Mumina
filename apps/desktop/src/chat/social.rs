@@ -163,7 +163,7 @@ pub fn avatar_changed(app: &Rc<ChatPresenter>, fp: String, rgba: &[u8]) {
 }
 
 pub(super) fn read_image(path: std::path::PathBuf) -> Result<image::DynamicImage, String> {
-    let mut reader = image::ImageReader::open(path)
+    let reader = image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -171,8 +171,9 @@ pub(super) fn read_image(path: std::path::PathBuf) -> Result<image::DynamicImage
     limits.max_alloc = Some(96 * 1024 * 1024);
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
-    reader.limits(limits);
-    reader.decode().map_err(|e| e.to_string())
+    mumina_photo::decode_upright(reader, limits)
+        .map(|(image, _)| image)
+        .map_err(|e| e.to_string())
 }
 
 fn open_edit_history(app: &Rc<ChatPresenter>, row: i32) {

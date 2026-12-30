@@ -1,5 +1,6 @@
 //! Native playback of chat video/audio attachments (see `crate::media_player`).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,8 +52,30 @@ impl ClientController {
         volume: f32,
     ) -> Result<MediaPlayerInfo, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
+        let options = self
+            .player_options(max_width, max_height, format, autoplay, volume)
+            .await;
+        let hub = Arc::clone(&self.media_players);
+        let RemoteReaderInit {
+            reader,
+            size,
+            cancel,
+        } = session.open_remote_media_reader(media_id).await?;
+        tokio::task::spawn_blocking(move || hub.open_reader(reader, size, Some(cancel), &options))
+            .await
+            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?
+    }
+
+    async fn player_options(
+        &self,
+        max_width: u16,
+        max_height: u16,
+        format: DecodedPixelFormat,
+        autoplay: bool,
+        volume: f32,
+    ) -> MediaPlayerOptions {
         let settings = self.settings().await;
-        let options = MediaPlayerOptions {
+        MediaPlayerOptions {
             max_width,
             max_height,
             format,
@@ -62,17 +85,29 @@ impl ClientController {
             audio_buffer_ms: settings.audio_buffer_ms,
             volume: volume.clamp(0.0, 2.0),
             autoplay,
-        };
-        let hub = Arc::clone(&self.media_players);
+        }
+    }
 
-        let RemoteReaderInit {
-            reader,
-            size,
-            cancel,
-        } = session.open_remote_media_reader(media_id).await?;
-        tokio::task::spawn_blocking(move || hub.open_reader(reader, size, Some(cancel), &options))
-            .await
-            .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?
+    /// The same player for a file on this device, paused: the video editor's preview.
+    pub async fn open_local_media_player(
+        &self,
+        path: PathBuf,
+        max_width: u16,
+        max_height: u16,
+        format: DecodedPixelFormat,
+    ) -> Result<MediaPlayerInfo, ClientError> {
+        let volume = f32::from(self.settings().await.output_volume_pct.min(200)) / 100.0;
+        let options = self
+            .player_options(max_width, max_height, format, false, volume)
+            .await;
+        let hub = Arc::clone(&self.media_players);
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(path)?;
+            let size = file.metadata()?.len();
+            hub.open_reader(file, size, None, &options)
+        })
+        .await
+        .map_err(|e| ClientError::MediaError(format!("media player task failed: {e}")))?
     }
 
     pub fn media_player_control(

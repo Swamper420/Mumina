@@ -40,18 +40,29 @@ impl Picture {
     }
 }
 
-/// Decode PNG, JPEG, WebP or BMP and turn it the way its orientation note says.
-pub fn open(bytes: &[u8], limits: image::Limits) -> Result<Picture, PhotoError> {
-    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| PhotoError(e.to_string()))?;
-    reader.limits(limits);
-    let format = reader.format();
+/// Phones store photos the way the sensor was held and note which way is up: this turns them.
+/// Also gives the colour profile. Unlike `ImageReader::decode`, the limits must come separately.
+pub fn decode_upright<R: std::io::BufRead + std::io::Seek>(
+    mut reader: ImageReader<R>,
+    mut limits: image::Limits,
+) -> image::ImageResult<(DynamicImage, Option<Vec<u8>>)> {
+    reader.limits(limits.clone());
     let mut decoder = reader.into_decoder()?;
+    limits.reserve(decoder.total_bytes())?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let icc = decoder.icc_profile().ok().flatten();
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
+    Ok((image, icc))
+}
+
+/// Decode PNG, JPEG, WebP or BMP, the right way up.
+pub fn open(bytes: &[u8], limits: image::Limits) -> Result<Picture, PhotoError> {
+    let reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| PhotoError(e.to_string()))?;
+    let format = reader.format();
+    let (image, icc) = decode_upright(reader, limits)?;
     Ok(Picture {
         pixels: image.into_rgba8(),
         icc,

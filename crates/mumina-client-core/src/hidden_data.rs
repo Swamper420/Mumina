@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use mumina_photo::metadata;
 use tempfile::TempDir;
 
-use crate::ClientError;
+use crate::{ClientError, scratch};
 
 /// Larger pictures don't exist; a file that claims to be one isn't read into memory.
 const MAX_PICTURE_BYTES: u64 = 256 * 1024 * 1024;
@@ -94,7 +94,7 @@ fn clean_copy(path: &Path) -> io::Result<Option<(TempDir, PathBuf)>> {
                 return Ok(None);
             }
         };
-        let dir = TempDir::new()?;
+        let dir = scratch::folder()?;
         let copy = dir.path().join(name);
         fs::copy(path, &copy)?;
         // A read-only original makes a read-only copy.
@@ -124,7 +124,7 @@ fn clean_copy(path: &Path) -> io::Result<Option<(TempDir, PathBuf)>> {
             return Ok(None);
         }
     };
-    let dir = TempDir::new()?;
+    let dir = scratch::folder()?;
     let copy = dir.path().join(name);
     fs::write(&copy, clean)?;
     keep_date(&File::options().write(true).open(&copy)?, modified);
