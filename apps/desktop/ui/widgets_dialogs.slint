@@ -1,7 +1,7 @@
-// Dark Aero widget kit, part 5: shared modal prompts, confirm dialogs and context menus.
+// Dark Aero widget kit, part 5: shared modal prompts, confirm dialogs and the layer context menus float on.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Muted, Separator, UiSound } from "widgets_base.slint";
+import { AeroButton } from "widgets_base.slint";
 import { AeroLineEdit } from "widgets_input.slint";
 import { DialogFrame, ModalBackdrop } from "widgets_layout.slint";
 
@@ -140,54 +140,6 @@ export component ConfirmDialog inherits ModalBackdrop {
                 }
             }
         }
-    }
-}
-
-/// Clickable row inside a `ContextMenuPanel`.
-export component ContextMenuItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> danger;
-    in property <bool> enabled: true;
-    // -1 = automatic (danger -> 3, else 1), 0 = silent, 1..7 = explicit UiSound id.
-    in property <int> sound: -1;
-    callback clicked();
-    height: Theme.touch ? 36px : 22px;
-    background: ta.has-hover && root.enabled ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
-    border-radius: Theme.radius-xs;
-    Text {
-        x: Theme.touch ? 10px : 8px;
-        width: parent.width - (Theme.touch ? 20px : 16px);
-        text: root.text;
-        color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
-        font-size: Theme.font-size;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    ta := TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if root.enabled {
-                if root.sound > 0 {
-                    UiSound.play(root.sound);
-                } else if root.sound < 0 {
-                    UiSound.play(root.danger ? 3 : 1);
-                }
-                root.clicked();
-            }
-        }
-    }
-}
-
-/// Optional header line at the top of a `ContextMenuPanel`.
-export component ContextMenuHeader inherits Rectangle {
-    in property <string> text;
-    height: Theme.touch ? 26px : 20px;
-    Muted {
-        x: Theme.touch ? 10px : 8px;
-        width: parent.width - (Theme.touch ? 20px : 16px);
-        height: parent.height;
-        text: root.text;
-        overflow: elide;
     }
 }
 

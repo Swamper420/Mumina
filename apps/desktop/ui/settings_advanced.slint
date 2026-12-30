@@ -165,6 +165,7 @@ export component DpdfnetTab inherits VerticalLayout {
                 }
                 if m.installed: AeroButton {
                     compact: true;
+                    icon: @image-url("icons/trash.svg");
                     text: "Delete";
                     enabled: !SettingsState.busy;
                     clicked => {
@@ -203,6 +204,7 @@ export component DpdfnetTab inherits VerticalLayout {
                     }
                     if m.installed: AeroButton {
                         compact: true;
+                        icon: @image-url("icons/trash.svg");
                         text: "Delete";
                         enabled: !SettingsState.busy;
                         clicked => {
@@ -269,6 +271,7 @@ export component VadTab inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             AeroButton {
+                icon: @image-url("icons/waveform.svg");
                 text: SettingsState.calib-phase == 0 || SettingsState.calib-phase == 3 ? "Calibrate VAD..." : "Cancel";
                 enabled: !SettingsState.mic-test-locked;
                 tip: "Measure your room noise and your voice, then suggest open/close thresholds";
@@ -281,6 +284,7 @@ export component VadTab inherits VerticalLayout {
                 }
             }
             if SettingsState.calib-phase == 3: AeroButton {
+                icon: @image-url("icons/check.svg");
                 text: "Apply Suggestion";
                 primary: true;
                 clicked => {

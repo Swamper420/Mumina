@@ -342,6 +342,7 @@ export component AppWindow inherits Window {
                             compact: true;
                             primary: true;
                             enabled: !UpdateState.checking;
+                            icon: @image-url("icons/refresh.svg");
                             text: "Update & Restart";
                             tip: "Download, verify the Minisign signature, disconnect cleanly, and restart Mumina";
                             clicked => {
@@ -360,6 +361,7 @@ export component AppWindow inherits Window {
                         alignment: center;
                         AeroButton {
                             compact: true;
+                            icon: @image-url("icons/speed.svg");
                             text: "Test Again...";
                             tip: "Test the connection and share again";
                             clicked => {

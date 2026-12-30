@@ -46,18 +46,21 @@ export component ArcadeMenu inherits VerticalLayout {
         Store.open-arcade(game);
     }
     if Store.arcade-racing: ContextMenuItem {
+        icon: @image-url("icons/flag.svg");
         text: "Race";
         clicked => {
             root.open(1);
         }
     }
     if Store.arcade-draw: ContextMenuItem {
+        icon: @image-url("icons/brush.svg");
         text: "Draw & Guess" + (Store.arcade-games > 0 ? " (" + Store.arcade-games + " open)" : "");
         clicked => {
             root.open(2);
         }
     }
     if Store.arcade-chickens: ContextMenuItem {
+        icon: @image-url("icons/chicken.svg");
         text: "Chickens" + (Store.arcade-challenges == 1 ? " (1 challenge)" : Store.arcade-challenges > 1 ? " (" + Store.arcade-challenges + " challenges)" : "");
         clicked => {
             root.open(3);

@@ -170,6 +170,7 @@ component MoveDialog inherits ModalBackdrop {
                     clicked => { FilesState.move-open = false; }
                 }
                 AeroButton {
+                    icon: @image-url("icons/folder-move.svg");
                     text: "Move here";
                     primary: true;
                     enabled: FilesState.move-ok;

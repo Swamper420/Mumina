@@ -3772,12 +3772,12 @@ name = "mumina-client-core"
 version = "10.1.1"
 dependencies = [
  "ashpd",
- "base64 0.23.1",
  "bytes",
  "ciborium",
  "directories",
  "futures-util",
  "hex",
+ "image",
  "mumina-audio",
  "mumina-crypto",
  "mumina-net",
@@ -3790,6 +3790,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror 2.0.27",
  "tokio",
  "toml",
  "tracing",
@@ -3814,7 +3815,6 @@ name = "mumina-desktop"
 version = "10.1.1"
 dependencies = [
  "ab_glyph",
- "base64 0.23.1",
  "bytes",
  "dbus",
  "directories",

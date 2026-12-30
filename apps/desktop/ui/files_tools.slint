@@ -35,6 +35,7 @@ export component Transfers inherits Rectangle {
                     alignment: center;
                     AeroButton {
                         compact: true;
+                        icon: @image-url("icons/close.svg");
                         text: "Cancel all";
                         clicked => { FilesState.transfer-command(0, "cancel-all"); }
                     }

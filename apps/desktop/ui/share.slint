@@ -198,6 +198,7 @@ component ShareView inherits Rectangle {
                         }
                     }
                     AeroButton {
+                        icon: @image-url("icons/close.svg");
                         text: "Stop Watching";
                         clicked => {
                             Store.watch(root.tile.session-id, false);

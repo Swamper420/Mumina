@@ -168,6 +168,7 @@ component SettingsCard inherits Card {
             }
             AeroButton {
                 compact: true;
+                icon: @image-url("../ui/icons/list.svg");
                 text: "Word Lists…";
                 enabled: DrawState.connected;
                 clicked => {
@@ -243,6 +244,7 @@ component WordsCard inherits Card {
             }
         }
         AeroButton {
+            icon: @image-url("../ui/icons/plus.svg");
             text: "Add";
             primary: true;
             enabled: DrawState.words-input != "";
@@ -274,6 +276,7 @@ component WordsCard inherits Card {
         alignment: start;
         AeroButton {
             compact: true;
+            icon: @image-url("../ui/icons/save.svg");
             text: "Save Words as List…";
             enabled: DrawState.connected;
             tip: "Keep this game's words as a saved word list: your own words and every word already drawn.";

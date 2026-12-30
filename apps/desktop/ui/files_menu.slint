@@ -127,7 +127,7 @@ component SubjectItems inherits VerticalLayout {
     }
     if root.one: Item {
         text: "Copy name";
-        icon: @image-url("icons/document.svg");
+        icon: @image-url("icons/copy.svg");
         clicked => { FilesState.act-menu(FileAction.copy-name); }
     }
     if root.file && !FilesState.details-page: Item {

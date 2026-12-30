@@ -72,6 +72,7 @@ export component ChannelDialog inherits ModalBackdrop {
                     }
                 }
                 AeroButton {
+                    icon: ChannelDialogState.mode == 1 ? @image-url("icons/plus.svg") : ChannelDialogState.mode == 2 ? @image-url("icons/save.svg") : @image-url("icons/trash.svg");
                     text: ChannelDialogState.mode == 1 ? "Create" : ChannelDialogState.mode == 2 ? "Save" : "Delete";
                     primary: ChannelDialogState.mode != 3;
                     danger: ChannelDialogState.mode == 3;
@@ -137,6 +138,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && !MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/undo.svg");
         text: "Reset volume to 100%";
         clicked => {
             MenuState.kind = 0;
@@ -144,6 +146,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && !MenuState.is-self && MenuState.sharing: ContextMenuItem {
+        icon: @image-url("icons/screen.svg");
         text: MenuState.watching ? "Stop watching screen" : "Watch screen share";
         clicked => {
             MenuState.kind = 0;
@@ -154,6 +157,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && !MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/mention.svg");
         text: "Mention in chat";
         clicked => {
             MenuState.kind = 0;
@@ -163,14 +167,17 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/image.svg");
         text: "Choose avatar…";
         clicked => { MenuState.kind = 0; Store.change-avatar(false); }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/trash.svg");
         text: "Remove avatar";
         clicked => { MenuState.kind = 0; Store.change-avatar(true); }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: Store.self-muted ? @image-url("icons/mic.svg") : @image-url("icons/mic-off.svg");
         text: Store.self-muted ? "Unmute microphone" : "Mute microphone";
         sound: 0;
         clicked => {
@@ -179,6 +186,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: Store.self-deafened ? @image-url("icons/headphones.svg") : @image-url("icons/headphones-off.svg");
         text: Store.self-deafened ? "Undeafen" : "Deafen";
         sound: 0;
         clicked => {
@@ -187,6 +195,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/echo.svg");
         text: Store.echo-cancellation ? "Turn off echo cancellation" : "Turn on echo cancellation";
         clicked => {
             MenuState.kind = 0;
@@ -194,6 +203,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self && Store.current-channel >= 0: ContextMenuItem {
+        icon: Store.local-sharing ? @image-url("icons/stop.svg") : @image-url("icons/screen.svg");
         text: Store.local-sharing ? "Stop sharing video" : "Share video...";
         clicked => {
             MenuState.kind = 0;
@@ -205,6 +215,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1 && MenuState.is-self: ContextMenuItem {
+        icon: @image-url("icons/sliders.svg");
         text: "Audio settings...";
         clicked => {
             MenuState.kind = 0;
@@ -212,6 +223,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 1: ContextMenuItem {
+        icon: @image-url("icons/copy.svg");
         text: "Copy @" + MenuState.username;
         clicked => {
             MenuState.kind = 0;
@@ -221,6 +233,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
     if MenuState.kind == 1 && !MenuState.is-self && Store.is-admin: AdminMenu { }
     if MenuState.kind == 5: MoveMenu { }
     if MenuState.kind == 2: ContextMenuItem {
+        icon: MenuState.channel-joined ? @image-url("icons/phone-off.svg") : @image-url("icons/speaker.svg");
         text: MenuState.channel-joined ? "Leave voice" : "Join voice";
         sound: 0;
         clicked => {
@@ -233,6 +246,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2: ContextMenuItem {
+        icon: @image-url("icons/chat.svg");
         text: "Open chat";
         clicked => {
             MenuState.kind = 0;
@@ -240,6 +254,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2: ContextMenuItem {
+        icon: @image-url("icons/mark-read.svg");
         text: "Mark as read";
         clicked => {
             MenuState.kind = 0;
@@ -247,6 +262,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
+        icon: @image-url("icons/edit.svg");
         text: "Edit channel...";
         clicked => {
             MenuState.kind = 0;
@@ -254,6 +270,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
+        icon: @image-url("icons/arrow-up.svg");
         text: "Move up";
         enabled: MenuState.can-move-up;
         clicked => {
@@ -262,6 +279,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
+        icon: @image-url("icons/arrow-down.svg");
         text: "Move down";
         enabled: MenuState.can-move-down;
         clicked => {
@@ -270,6 +288,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
         }
     }
     if MenuState.kind == 2 && Store.can-manage-channels: ContextMenuItem {
+        icon: @image-url("icons/trash.svg");
         text: "Delete channel...";
         danger: true;
         enabled: !MenuState.channel-default;
@@ -280,6 +299,7 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
     }
     if MenuState.kind == 2 && Store.can-manage-channels: Separator { }
     if (MenuState.kind == 2 || MenuState.kind == 3) && Store.can-manage-channels: ContextMenuItem {
+        icon: @image-url("icons/plus.svg");
         text: "Create channel...";
         clicked => {
             MenuState.kind = 0;

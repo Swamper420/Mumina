@@ -103,6 +103,7 @@ export component RaceLobby inherits VerticalLayout {
 
         DrivingKeys { held: RaceState.held; }
         if RaceState.online && !RaceState.host: AeroButton {
+            icon: RaceState.self-ready ? @image-url("../ui/icons/close.svg") : @image-url("../ui/icons/check.svg");
             text: RaceState.self-ready ? "Unready" : "Ready up";
             horizontal-stretch: 1;
             clicked => { RaceState.ready(); root.focus-keys(); }
@@ -115,6 +116,7 @@ export component RaceLobby inherits VerticalLayout {
             clicked => { RaceState.start(); root.focus-keys(); }
         }
         AeroButton {
+            icon: RaceState.online ? @image-url("../ui/icons/exit.svg") : @image-url("../ui/icons/flag.svg");
             text: RaceState.joining ? "Joining…" : RaceState.online ? "Leave server race" : "Quick join server race";
             enabled: !RaceState.joining && (RaceState.online || RaceState.connected);
             horizontal-stretch: 1;
@@ -207,6 +209,7 @@ export component RaceLobby inherits VerticalLayout {
         }
 
         if RaceState.online: AeroButton {
+            icon: @image-url("../ui/icons/exit.svg");
             text: "Leave server race"; danger: true; horizontal-stretch: 1;
             clicked => { RaceState.multiplayer(); }
         }

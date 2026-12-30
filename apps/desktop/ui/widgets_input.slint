@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Gloss, KeyFocus, TipArea, UiSound } from "widgets_base.slint";
+import { EditMenu } from "widgets_menu.slint";
 
 export component AeroCheckBox inherits Rectangle {
     // Let a parent own the binding when it handles edits and can reject them.
@@ -88,6 +89,9 @@ export component AeroLineEdit inherits Rectangle {
     in property <string> tip;
     in property <bool> invalid;
     out property <bool> has-focus: input.has-focus;
+    property <bool> can-edit: root.enabled && !root.read-only;
+    property <length> menu-x;
+    property <length> menu-y;
     callback accepted(string);
     callback edited(string);
     callback focus-changed(bool);
@@ -104,6 +108,29 @@ export component AeroLineEdit inherits Rectangle {
         input.select-all();
     }
 
+    // What the TextInput leaves out: the other Windows shortcuts for the clipboard.
+    function edit-key(e: KeyEvent) -> EventResult {
+        if e.modifiers.alt || e.modifiers.meta {
+            return reject;
+        }
+        if (e.modifiers.control && (e.text == "v" || e.text == "V")) || (e.modifiers.shift && !e.modifiers.control && e.text == Key.Insert) {
+            root.paste();
+            return accept;
+        }
+        if e.modifiers.control && !e.modifiers.shift && e.text == Key.Insert {
+            input.copy();
+            return accept;
+        }
+        if e.modifiers.shift && !e.modifiers.control && e.text == Key.Delete && root.can-edit && input.has-selection && !root.password {
+            input.cut();
+            return accept;
+        }
+        reject
+    }
+    function paste() {
+        if root.can-edit { input.paste(); }
+    }
+
     min-width: 40px;
     height: Theme.control-height;
     horizontal-stretch: 1;
@@ -117,6 +144,30 @@ export component AeroLineEdit inherits Rectangle {
     tip-area := TipArea {
         tip: root.tip;
         mouse-cursor: MouseCursor.text;
+        pointer-event(e) => {
+            // Phones have their own selection handles and menu.
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.enabled && !Theme.touch {
+                input.focus();
+                root.menu-x = self.mouse-x;
+                root.menu-y = self.mouse-y;
+                menu.show();
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: 168px;
+        EditMenu {
+            can-edit: root.can-edit;
+            can-copy: input.has-selection && !root.password;
+            has-text: root.text != "";
+            cut => { input.cut(); input.focus(); }
+            copy => { input.copy(); input.focus(); }
+            paste => { root.paste(); input.focus(); }
+            select-all => { input.focus(); input.select-all(); }
+        }
     }
 
     Rectangle {
@@ -161,7 +212,10 @@ export component AeroLineEdit inherits Rectangle {
                 root.edited(self.text);
             }
             key-pressed(e) => {
-                root.key-pressed(e)
+                if root.key-pressed(e) == EventResult.accept {
+                    return accept;
+                }
+                root.edit-key(e)
             }
         }
     }
@@ -178,6 +232,11 @@ export component AeroTextArea inherits Rectangle {
     in property <string> tip;
     in property <length> max-h: Theme.touch ? 116px : 96px;
     out property <bool> has-focus: input.has-focus;
+    property <bool> can-edit: root.enabled && !root.read-only;
+    property <length> menu-x;
+    property <length> menu-y;
+    // Before pasting. True: something else was done with the clipboard, so leave its text out.
+    callback pasting() -> bool;
     callback edited(string);
     callback focus-changed(bool);
     callback key-pressed(KeyEvent) -> EventResult;
@@ -198,6 +257,29 @@ export component AeroTextArea inherits Rectangle {
         input.clear-selection();
     }
 
+    // What the TextInput leaves out: the other Windows shortcuts for the clipboard.
+    function edit-key(e: KeyEvent) -> EventResult {
+        if e.modifiers.alt || e.modifiers.meta {
+            return reject;
+        }
+        if (e.modifiers.control && (e.text == "v" || e.text == "V")) || (e.modifiers.shift && !e.modifiers.control && e.text == Key.Insert) {
+            root.paste();
+            return accept;
+        }
+        if e.modifiers.control && !e.modifiers.shift && e.text == Key.Insert {
+            input.copy();
+            return accept;
+        }
+        if e.modifiers.shift && !e.modifiers.control && e.text == Key.Delete && root.can-edit && input.has-selection {
+            input.cut();
+            return accept;
+        }
+        reject
+    }
+    function paste() {
+        if root.can-edit && !root.pasting() { input.paste(); }
+    }
+
     horizontal-stretch: 1;
     height: min(root.max-h, max(Theme.button-height, input.preferred-height + (Theme.touch ? 14px : 8px)));
     border-width: 1px;
@@ -212,6 +294,15 @@ export component AeroTextArea inherits Rectangle {
         clicked => {
             input.focus();
         }
+        pointer-event(e) => {
+            // Phones have their own selection handles and menu.
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.enabled && !Theme.touch {
+                input.focus();
+                root.menu-x = self.mouse-x;
+                root.menu-y = self.mouse-y;
+                menu.show();
+            }
+        }
         scroll-event(e) => {
             let max-scroll = max(0px, input.preferred-height - area.height);
             if e.delta-y == 0 || max-scroll <= 0px {
@@ -223,6 +314,21 @@ export component AeroTextArea inherits Rectangle {
             accept
         }
     }
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: 168px;
+        EditMenu {
+            can-edit: root.can-edit;
+            can-copy: input.has-selection;
+            has-text: root.text != "";
+            cut => { input.cut(); input.focus(); }
+            copy => { input.copy(); input.focus(); }
+            paste => { root.paste(); input.focus(); }
+            select-all => { input.focus(); input.select-all(); }
+        }
+    }
+
     area := Flickable {
         x: 6px;
         y: Theme.touch ? 7px : 4px;
@@ -262,7 +368,10 @@ export component AeroTextArea inherits Rectangle {
                 root.edited(self.text);
             }
             key-pressed(e) => {
-                root.key-pressed(e)
+                if root.key-pressed(e) == EventResult.accept {
+                    return accept;
+                }
+                root.edit-key(e)
             }
         }
     }

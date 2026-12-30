@@ -118,6 +118,7 @@ export component PartyPanel inherits DialogFrame {
                 }
                 if PartyState.is-host: AeroButton {
                     compact: true;
+                    icon: @image-url("icons/stop.svg");
                     text: "End party";
                     danger: true;
                     tip: "Stop the watch party for everyone";
@@ -137,6 +138,7 @@ export component PartyPanel inherits DialogFrame {
                         horizontal-stretch: 1;
                     }
                     AeroButton {
+                        icon: @image-url("icons/trash.svg");
                         text: "Clear";
                         compact: true;
                         tip: "Remove all waiting clips";
@@ -192,6 +194,7 @@ export component PartyPanel inherits DialogFrame {
                                     max-width: 110px;
                                 }
                                 AeroButton {
+                                    icon: @image-url("icons/play-next.svg");
                                     text: "Next";
                                     tip: "Move this clip to the front of the queue";
                                     compact: true;
@@ -201,6 +204,7 @@ export component PartyPanel inherits DialogFrame {
                                     }
                                 }
                                 AeroButton {
+                                    icon: @image-url("icons/play.svg");
                                     text: "Play";
                                     tip: "Replace the current clip with this one for everyone";
                                     compact: true;

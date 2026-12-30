@@ -45,6 +45,7 @@ component InviteBox inherits GroupBox {
     HorizontalLayout {
         alignment: start;
         AeroButton {
+            icon: @image-url("icons/person-add.svg");
             text: "Create Invite Link";
             primary: true;
             enabled: !AccountState.invite-busy && AccountState.invite-problem == "";
@@ -108,6 +109,7 @@ component InviteView inherits HorizontalLayout {
         AeroButton {
             compact: true;
             danger: true;
+            icon: @image-url("icons/trash.svg");
             text: "Revoke...";
             clicked => {
                 AccountState.ask-revoke-invite(root.data.id);
@@ -133,6 +135,7 @@ component MemberActions inherits VerticalLayout {
             }
         }
         AeroButton {
+            icon: @image-url("icons/edit.svg");
             text: "Rename";
             enabled: AccountState.rename-draft != "" && AccountState.rename-draft != root.data.name;
             clicked => {
@@ -145,6 +148,7 @@ component MemberActions inherits VerticalLayout {
         alignment: end;
         AeroButton {
             compact: true;
+            icon: root.data.muted ? @image-url("icons/mic.svg") : @image-url("icons/mic-off.svg");
             text: root.data.muted ? "Unmute" : "Mute";
             tip: root.data.muted ? "Let everyone hear them again" : "Nobody hears them, on any of their devices, until an admin unmutes them";
             clicked => {
@@ -153,6 +157,7 @@ component MemberActions inherits VerticalLayout {
         }
         if !root.data.bot && !root.data.disabled: AeroButton {
             compact: true;
+            icon: @image-url("icons/shield.svg");
             text: root.data.admin ? "Remove Admin..." : "Make Admin...";
             clicked => {
                 AccountState.ask-set-admin(root.data.id, !root.data.admin);
@@ -164,6 +169,7 @@ component MemberActions inherits VerticalLayout {
         alignment: end;
         if !root.data.disabled: AeroButton {
             compact: true;
+            icon: @image-url("icons/key.svg");
             text: "Recover...";
             tip: "Make a link that lets this person back into their account after losing every device";
             clicked => {
@@ -173,6 +179,7 @@ component MemberActions inherits VerticalLayout {
         if !root.data.disabled: AeroButton {
             compact: true;
             danger: true;
+            icon: @image-url("icons/exit.svg");
             text: "Sign Out...";
             tip: "Remove all their devices, for example after a phone was stolen";
             clicked => {
@@ -182,6 +189,7 @@ component MemberActions inherits VerticalLayout {
         AeroButton {
             compact: true;
             danger: !root.data.disabled;
+            icon: @image-url("icons/ban.svg");
             text: root.data.disabled ? "Unban..." : "Ban...";
             clicked => {
                 AccountState.ask-set-disabled(root.data.id, !root.data.disabled);

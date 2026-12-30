@@ -159,3 +159,50 @@ fn only_those_who_may_get_channel_and_delete_buttons() {
     screen.shot("chat-admin", 760, 500);
     assert!(screen.reaches(&deleted, chat.0, chat.1));
 }
+
+#[test]
+fn the_other_menus_end_in_their_last_item() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    let store = ui.global::<Store>();
+    let menu = ui.global::<MenuState>();
+    store.set_connected(true);
+    store.set_current_channel(1);
+    store.set_can_manage_channels(true);
+    store.set_arcade_racing(true);
+    store.set_arcade_draw(true);
+    store.set_arcade_chickens(true);
+    menu.set_title(NAME.into());
+    menu.set_username("maximiliana.featherstonehaugh-wo".into());
+    menu.set_is_self(true);
+    menu.set_can_move_up(true);
+    menu.set_x(20.);
+    menu.set_y(150.);
+
+    let (done, raise) = flag();
+    let raise = Rc::new(raise);
+    let r = raise.clone();
+    store.on_copy_text(move |_| r());
+    let r = raise.clone();
+    store.on_open_channel_dialog(move |mode, _| {
+        if mode == 1 {
+            r();
+        }
+    });
+    store.on_open_arcade(move |game| {
+        if game == 3 {
+            raise();
+        }
+    });
+    for (kind, name) in [(1, "menu-self"), (2, "menu-channel"), (4, "menu-arcade")] {
+        menu.set_kind(kind);
+        screen.shot(name, 760, 500);
+        let reached = (15..50).any(|row| {
+            menu.set_kind(kind);
+            screen.settle();
+            screen.reaches(&done, (60, 90), (row * 10, row * 10 + 10))
+        });
+        assert!(reached, "{name}");
+    }
+}

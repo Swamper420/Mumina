@@ -52,7 +52,7 @@ pub fn act(app: &Rc<FilesPresenter>, ui: &Rc<FilesUi>, action: FileAction, ids: 
         FileAction::Post => post(app, ui, &first),
         FileAction::Jump => go_to_message(app, ui, &first),
         FileAction::Party => play_for_everyone(app, ui, &first),
-        FileAction::CopyName => app.ui.invoke_copy_to_clipboard(ui.subject(&ids).item.name),
+        FileAction::CopyName => crate::clipboard::copy_text(app, ui.subject(&ids).item.name),
         FileAction::ByUploader => {
             if let Some(file) = ui.file(&first) {
                 // Search terms end at a space.

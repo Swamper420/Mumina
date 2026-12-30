@@ -388,6 +388,22 @@ export component AeroButton inherits Rectangle {
     }
 }
 
+/// Copies something, and shows a check mark for a moment.
+export component CopyButton inherits AeroButton {
+    callback copy();
+    property <bool> done;
+    icon: root.done ? @image-url("icons/check.svg") : @image-url("icons/copy.svg");
+    clicked => {
+        root.done = true;
+        root.copy();
+    }
+    Timer {
+        interval: 1400ms;
+        running: root.done;
+        triggered => { root.done = false; }
+    }
+}
+
 /// Flat caption-style icon button (title bar, toolbars).
 export component FlatIconButton inherits Rectangle {
     in property <image> icon;
