@@ -198,7 +198,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v10.3.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.3.0.md](./docs/release-notes/v10.3.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), and [ADR 0025](./docs/adr/0025-superuser.md).
+- **Current release:** `v10.4.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.4.0.md](./docs/release-notes/v10.4.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), [ADR 0025](./docs/adr/0025-superuser.md), and [ADR 0026](./docs/adr/0026-photo-and-video-editor.md).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

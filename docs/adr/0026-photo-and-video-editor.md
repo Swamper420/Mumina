@@ -1,6 +1,6 @@
 # 0026. Editing photos and videos before sending, and a camera on Android
 
-Accepted. Extends the attachments of [ADR 0003](0003-native-attachment-playback.md) and the Android client of [ADR 0013](0013-android-client.md).
+Accepted for v10.4.0. Extends the attachments of [ADR 0003](0003-native-attachment-playback.md) and the Android client of [ADR 0013](0013-android-client.md).
 
 ## Context
 
