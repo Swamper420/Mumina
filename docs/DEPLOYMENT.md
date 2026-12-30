@@ -273,6 +273,18 @@ runs: it downloads the DPDFNet model on demand and uses a system FFmpeg if one i
 `.github/workflows/release.yml` does all of this on tags, signs the AppImage and installer, and
 publishes `latest.json` for the in-app updater (**Settings → General**).
 
+It also makes small patches from the last 5 stable releases, so that most client updates are a few
+MB instead of 80 to 140 MB. They are in the [`deltas`](https://github.com/Swamper420/Mumina/releases/tag/deltas)
+pre-release, which is reused by every release: do not delete it, and do not mark it as a normal
+release. Without patches, clients download the full file. To try it on published releases, without
+signing or uploading anything:
+
+```bash
+cargo build --release -p mumina-delta
+gh release download v10.1.1 -p '*.AppImage' -p '*.apk' -p '*-setup.exe' -D release
+scripts/make_deltas.py create --version 10.1.1 --any-source --dry-run
+```
+
 ### 7.0 Android (`.apk`)
 
 The Android app (`apps/android`, arm64 phones with Android 8 or newer) is the same Slint client

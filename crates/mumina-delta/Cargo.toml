@@ -1,0 +1,25 @@
+[package]
+name = "mumina-delta"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Binary patches between two Mumina client releases (create in CI, apply in the client updater)"
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2.workspace = true
+hex.workspace = true
+memmap2.workspace = true
+qbsdiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+# Only AppImages hold zstd blocks that have to be reproduced byte for byte.
+[target.'cfg(target_os = "linux")'.dependencies]
+zstd.workspace = true
+zstd-sys.workspace = true

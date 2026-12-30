@@ -17,6 +17,7 @@ members = [
     "crates/mumina-e2e-tests",
     "crates/mumina-bot",
     "crates/mumina-update",
+    "crates/mumina-delta",
     "crates/mumina-web-core",
     "apps/desktop",
     "apps/desktop/ui",
@@ -25,7 +26,7 @@ members = [
 ]
 
 [workspace.package]
-version = "10.1.1"
+version = "10.2.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
@@ -50,6 +51,8 @@ mumina-games-server = { path = "crates/mumina-games-server" }
 mumina-session = { path = "crates/mumina-session" }
 mumina-client-core = { path = "crates/mumina-client-core" }
 mumina-games-client = { path = "crates/mumina-games-client" }
+mumina-delta = { path = "crates/mumina-delta" }
+mumina-update = { path = "crates/mumina-update" }
 
 # Serialization & bytes
 base64 = "0.23"
@@ -93,6 +96,15 @@ flate2 = "1"
 minisign-verify = "0.3"
 semver = "1"
 tar = { version = "0.4", default-features = false }
+
+# Delta updates (client patches)
+memmap2 = "0.9"
+minisign = "0.10"
+qbsdiff = "1.4"
+zstd = { version = "0.13", default-features = false }
+# Exactly the zstd in appimagetool's mksquashfs: other releases compress differently, which makes
+# AppImage patches about ten times larger (crates/mumina-delta/src/layout.rs).
+zstd-sys = { version = "=2.0.9", default-features = false }
 
 # HTTP client
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }

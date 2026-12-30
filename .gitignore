@@ -23,6 +23,11 @@ mumina-server.toml
 *.pt
 *.safetensors
 
+# Client patches made by hand (scripts/make_deltas.py)
+/release/
+/deltas/
+/deltas.json
+
 # Graphify generated heavy visuals & internal caches (keep graph.json & GRAPH_REPORT.md)
 graphify-out/graph.html
 graphify-out/cache/

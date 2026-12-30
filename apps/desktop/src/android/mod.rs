@@ -191,6 +191,14 @@ pub fn open_path(path: &Path) -> std::io::Result<()> {
         .map_err(std::io::Error::other)
 }
 
+/// The installed APK, which updates are patched from.
+pub fn installed_apk() -> Option<PathBuf> {
+    jvm::call_string(jni_str!("getPackageCodePath"), None)
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
+}
+
 /// Open the system package installer for a verified update APK.
 pub fn install_apk(path: &Path) -> std::io::Result<()> {
     jvm::call_with_string(jni_str!("installApk"), &path.to_string_lossy())
