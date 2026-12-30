@@ -674,6 +674,72 @@ code {
   gap: 7px;
 }
 
+/* Visual Tour Spotlights */
+.spotlight {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
+  gap: 34px;
+  align-items: center;
+  margin-top: 34px;
+}
+
+.spotlight + .spotlight {
+  margin-top: 56px;
+}
+
+.spotlight-reverse .spotlight-frame {
+  order: 2;
+}
+
+.spotlight-reverse .spotlight-copy {
+  order: 1;
+}
+
+.spotlight-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: #050608;
+  border: 1px solid #3c4856;
+  border-radius: 7px;
+  overflow: hidden;
+  cursor: zoom-in;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 24px 58px rgba(0, 0, 0, 0.72),
+    0 0 0 1px #000;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.spotlight-frame:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 30px 68px rgba(0, 0, 0, 0.8),
+    0 0 24px rgba(86, 164, 232, 0.18),
+    0 0 0 1px #56a4e8;
+}
+
+.spotlight-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spotlight-copy h3 {
+  margin: 12px 0 10px;
+  font-size: clamp(1.3rem, 2.2vw, 1.65rem);
+  line-height: 1.2;
+  color: var(--text-bright);
+}
+
+.spotlight-copy p {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 14.5px;
+}
+
 /* Cards */
 .card-grid {
   display: grid;
@@ -1002,6 +1068,20 @@ code {
   .showcase-stage {
     border-right: none;
     border-bottom: 1px solid #22262c;
+  }
+
+  .spotlight,
+  .spotlight-reverse {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .spotlight-reverse .spotlight-frame {
+    order: 0;
+  }
+
+  .spotlight-reverse .spotlight-copy {
+    order: 0;
   }
 
   .card-grid,

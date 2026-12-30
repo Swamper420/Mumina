@@ -26,6 +26,7 @@
 
       <nav class="nav" aria-label="Primary">
         <a href="#showcase">Showcase</a>
+        <a href="#tour">Files &amp; Music</a>
         <a href="#features">Features</a>
         <a href="#games">Games</a>
         <a href="#security">Security</a>
@@ -155,8 +156,60 @@
       </div>
     </section>
 
+    <!-- Visual Tour: Files & Music Player -->
+    <section id="tour" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>More than voice &amp; chat</h2>
+          <p>Every tool your group actually uses lives in its own native Dark Aero window — fast, clean, and right next to voice.</p>
+        </div>
+
+        <div class="spotlight">
+          <button type="button" class="spotlight-frame" data-lightbox="1" aria-label="Open full-size Shared Files screenshot">
+            <img src="assets/files.png" alt="Mumina Shared Files showing nested folders, trip photos, video clip thumbnail, and file details panel" />
+            <span class="render-badge">Files &middot; Click to zoom</span>
+          </button>
+          <div class="spotlight-copy">
+            <span class="info-pill">Shared Files</span>
+            <h3>Your group&rsquo;s folder tree, built right in</h3>
+            <p>
+              Stop digging through old chat messages to find last summer&rsquo;s photos or a PDF.
+              Everything uploaded in chat appears under <strong>Files</strong>, ready to sort into nested shared folders with crisp previews.
+            </p>
+            <ul class="check-list">
+              <li>Instant thumbnails for photos and video clips</li>
+              <li>Right-hand inspector with size, resolution, uploader &amp; date</li>
+              <li>One-click <em>Post in channel</em>, move, download, or delete</li>
+              <li>Resumable chunked transfers with AEAD encryption on disk</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="spotlight spotlight-reverse">
+          <button type="button" class="spotlight-frame" data-lightbox="2" aria-label="Open full-size Music Jukebox screenshot">
+            <img src="assets/music.png" alt="Mumina Music Jukebox showing playlists with collage cover art, sidebar library, and bottom playback controls" />
+            <span class="render-badge">Music Jukebox &middot; Click to zoom</span>
+          </button>
+          <div class="spotlight-copy">
+            <span class="info-pill">Music Jukebox</span>
+            <h3>Shared playlists with real cover art</h3>
+            <p>
+              Browse your group&rsquo;s music library, paste a link to queue a song, or save the queue as a playlist.
+              Every client controls the same live playback bar while listening together in voice.
+            </p>
+            <ul class="check-list">
+              <li>Dedicated views for Queue, Playlists, Artists &amp; Albums, Songs &amp; History</li>
+              <li>Auto-built 2&times;2 collage covers for playlists and live mini-player in the sidebar</li>
+              <li>Synced seek, shuffle, repeat, and per-person bot volume slider</li>
+              <li>Powered by the bundled <code>mumina-music-bot</code> binary</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Features Grid -->
-    <section id="features" class="section section-alt">
+    <section id="features" class="section">
       <div class="container">
         <div class="section-head">
           <h2>Everything a small group needs</h2>

@@ -6,7 +6,10 @@
 
 <p align="center">
   Voice, screen sharing and chat for a small group, on your own server.<br/>
-  Clients for Linux, Windows and Android.
+  Clients for Linux, Windows and Android.<br/>
+  <a href="https://swamper420.github.io/Mumina/"><strong>Website</strong></a> &middot;
+  <a href="https://github.com/Swamper420/Mumina/releases/latest"><strong>Releases</strong></a> &middot;
+  <a href="docs/DEPLOYMENT.md"><strong>Self-Host Guide</strong></a>
 </p>
 
 <p align="center">
