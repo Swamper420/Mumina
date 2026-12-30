@@ -8,6 +8,7 @@ pub use mumina_crypto::new_message_id;
 pub mod clipboard;
 pub mod controller;
 pub mod diagnostics;
+mod hidden_data;
 pub mod hotkeys;
 pub mod media_player;
 pub mod models;

@@ -1,5 +1,5 @@
 use super::ClientController;
-use crate::{ClientError, session::ClientSession};
+use crate::{ClientError, hidden_data, session::ClientSession};
 use mumina_crypto::format_pubkey_fingerprint;
 use mumina_protocol::{AttachmentMetaDto, ChannelId};
 use std::{
@@ -13,9 +13,14 @@ use std::{
 pub struct ChatUploadBatch {
     pub(super) session: Arc<ClientSession>,
     upload_limit_bps: Arc<AtomicU64>,
+    remove_hidden: bool,
 }
 
 impl ClientController {
+    pub(super) async fn removes_hidden_data(&self) -> bool {
+        self.state.read().await.engine.settings().remove_hidden_data
+    }
+
     pub async fn chat_upload_batch(
         &self,
         server: [u8; 32],
@@ -35,6 +40,7 @@ impl ClientController {
         Ok(ChatUploadBatch {
             session,
             upload_limit_bps: Arc::clone(&self.upload_limit_bps),
+            remove_hidden: self.removes_hidden_data().await,
         })
     }
 }
@@ -46,6 +52,7 @@ impl ChatUploadBatch {
         mime_type: String,
         bytes: Vec<u8>,
     ) -> Result<AttachmentMetaDto, ClientError> {
+        let bytes = hidden_data::clean_bytes(bytes, self.remove_hidden).await?;
         self.session
             .upload_media_bytes(channel_id, filename, mime_type, bytes)
             .await
@@ -59,8 +66,9 @@ impl ChatUploadBatch {
         observer: &crate::TransferObserver,
     ) -> Result<crate::UploadOutcome, ClientError> {
         let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
+        let clean = hidden_data::clean_file(path, self.remove_hidden).await?;
         self.session
-            .upload_media_file_with_progress(channel_id, path, mime_type, &obs)
+            .upload_media_file_with_progress(channel_id, clean.path(), mime_type, &obs)
             .await
     }
 }

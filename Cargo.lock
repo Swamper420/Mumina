@@ -3908,6 +3908,7 @@ dependencies = [
  "mumina-audio",
  "mumina-crypto",
  "mumina-net",
+ "mumina-photo",
  "mumina-protocol",
  "mumina-session",
  "mumina-video",
@@ -4099,6 +4100,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mumina-photo"
+version = "10.3.0"
+dependencies = [
+ "ab_glyph",
+ "image",
+]
+
+[[package]]
 name = "mumina-protocol"
 version = "10.3.0"
 dependencies = [
@@ -4210,6 +4219,7 @@ dependencies = [
  "ndk-sys 0.6.0+11769913",
  "pkg-config",
  "serde",
+ "tempfile",
  "thiserror 2.0.27",
  "tracing",
  "x11rb 0.14.0",

@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 
 use super::{ClientController, ControllerEvent, SharedFolderView};
 use crate::files::{SharedFiles, SharedFilesStatus};
+use crate::hidden_data;
 use crate::session::ClientSession;
 use crate::{ClientError, UploadDest};
 
@@ -135,10 +136,11 @@ impl ClientController {
     ) -> Result<crate::UploadOutcome, ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
         let obs = observer.with_default_limit(Arc::clone(&self.upload_limit_bps));
+        let clean = hidden_data::clean_file(path, self.removes_hidden_data().await).await?;
         session
             .upload_file_to(
                 place.channel_id,
-                path,
+                clean.path(),
                 None,
                 &obs,
                 UploadDest::Library(place.folder_id),
@@ -155,6 +157,7 @@ impl ClientController {
         bytes: Vec<u8>,
     ) -> Result<(), ClientError> {
         let (session, _) = self.active_session_and_pubkey().await?;
+        let bytes = hidden_data::clean_bytes(bytes, self.removes_hidden_data().await).await?;
         session
             .upload_bytes_to(
                 place.channel_id,

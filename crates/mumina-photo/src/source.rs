@@ -1,0 +1,74 @@
+//! Opens a picture upright.
+
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+
+use crate::PhotoError;
+
+/// A decoded picture and what is needed to write it again.
+pub struct Picture {
+    pub pixels: RgbaImage,
+    /// Colour profile of the file.
+    pub icc: Option<Vec<u8>>,
+    /// Compressed without loss (a screenshot, usually), so the result should be too.
+    pub lossless: bool,
+}
+
+impl Picture {
+    /// A picture another decoder opened, for formats [`open`] does not know.
+    #[must_use]
+    pub fn from_pixels(pixels: RgbaImage) -> Self {
+        Self {
+            pixels,
+            icc: None,
+            lossless: false,
+        }
+    }
+
+    /// A smaller copy with sides of at most `max`, and its scale. The same picture if it fits.
+    #[must_use]
+    pub fn proxy(pixels: RgbaImage, max: u32) -> (RgbaImage, f32) {
+        let (w, h) = pixels.dimensions();
+        let long = w.max(h);
+        if long <= max {
+            return (pixels, 1.0);
+        }
+        let scale = max as f32 / long as f32;
+        let side = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+        let small = image::imageops::thumbnail(&pixels, side(w), side(h));
+        (small, scale)
+    }
+}
+
+/// Decode PNG, JPEG, WebP or BMP and turn it the way its orientation note says.
+pub fn open(bytes: &[u8], limits: image::Limits) -> Result<Picture, PhotoError> {
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| PhotoError(e.to_string()))?;
+    reader.limits(limits);
+    let format = reader.format();
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let icc = decoder.icc_profile().ok().flatten();
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(Picture {
+        pixels: image.into_rgba8(),
+        icc,
+        lossless: matches!(format, Some(ImageFormat::Png | ImageFormat::Bmp)),
+    })
+}
+
+/// Whether the editor can open this file. Animated pictures would lose their movement.
+#[must_use]
+pub fn can_edit(mime: &str, start: &[u8]) -> bool {
+    let has = |what: &[u8]| start.windows(what.len()).any(|w| w == what);
+    match mime.to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" | "image/bmp" | "image/avif" => true,
+        "image/png" => !has(b"acTL"),
+        "image/webp" => {
+            !(start.get(12..16) == Some(b"VP8X") && start.get(20).is_some_and(|f| f & 2 != 0))
+        }
+        _ => false,
+    }
+}

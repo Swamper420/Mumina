@@ -5,6 +5,7 @@ members = [
     "crates/mumina-racing",
     "crates/mumina-chicken",
     "crates/mumina-draw",
+    "crates/mumina-photo",
     "crates/mumina-crypto",
     "crates/mumina-audio",
     "crates/mumina-video",
@@ -43,6 +44,7 @@ mumina-protocol = { path = "crates/mumina-protocol" }
 mumina-racing = { path = "crates/mumina-racing" }
 mumina-chicken = { path = "crates/mumina-chicken" }
 mumina-draw = { path = "crates/mumina-draw" }
+mumina-photo = { path = "crates/mumina-photo" }
 mumina-crypto = { path = "crates/mumina-crypto" }
 mumina-audio = { path = "crates/mumina-audio" }
 mumina-video = { path = "crates/mumina-video" }
