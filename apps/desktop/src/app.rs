@@ -380,7 +380,7 @@ impl SettingsPresenter {
 
     pub fn attach_pack(&self, path: std::path::PathBuf) {
         if let Some(main) = self.main.upgrade() {
-            crate::attach::attach_path(&main, path);
+            crate::attach::attach_paths(&main, vec![path]);
         }
     }
 

@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use base64::Engine as _;
 use mumina_client_core::{
     AttachmentMetaDto, ClipboardAttachment, SOUND_PACK_EXTENSION, TransferObserver, TransferPhase,
     TransferProgress,
@@ -15,6 +14,7 @@ use tokio::sync::watch;
 
 use crate::app::MainPresenter;
 use crate::chat::{delivery, format_bytes};
+use crate::clipboard::paste_kind;
 use crate::staged::{self, Pending, Source};
 use crate::{MediaState, pixels};
 
@@ -31,10 +31,11 @@ pub fn install(app: &Rc<MainPresenter>) {
     store.on_attach_file(move || pick_file(&a));
     let a = Rc::clone(app);
     store.on_paste_attachment(move || {
-        paste(&a);
-        // Let the text paste go through; a file or image found on the clipboard is attached
-        // asynchronously.
-        false
+        let kind = paste_kind();
+        if kind.attach {
+            paste(&a);
+        }
+        !kind.text
     });
     crate::staged::install(app);
     let a = Rc::clone(app);
@@ -134,69 +135,81 @@ fn pick_file(app: &Rc<MainPresenter>) {
             if app.model.chat.conversation().chat.draft_key() != key.as_ref() {
                 return;
             }
-            for path in paths
-                .into_iter()
-                .take(mumina_protocol::MAX_MESSAGE_ATTACHMENTS)
-            {
-                attach_path(app, path);
-            }
+            attach_paths(app, paths);
         },
     );
 }
 
-/// Stage a local file (from the picker, a drop, or the clipboard).
-pub fn attach_path(app: &Rc<MainPresenter>, path: PathBuf) {
+/// Stage local files (from the picker, a drop, or the clipboard) in their order.
+pub fn attach_paths(app: &Rc<MainPresenter>, mut paths: Vec<PathBuf>) {
     if !app.store().get_connected() {
         return;
     }
     let ctrl = app.ctrl();
     let key = app.model.chat.conversation().chat.draft_key().cloned();
+    // One more than fits: staging it says how many do.
+    paths.truncate(mumina_protocol::MAX_MESSAGE_ATTACHMENTS + 1);
     app.spawn(
-        async move { ctrl.inspect_local_file(path).await },
-        move |app, res| match res {
-            _ if app.model.chat.conversation().chat.draft_key() != key.as_ref() => {}
-            Ok(info) => staged::add(
-                app,
-                Pending::file(
-                    PathBuf::from(info.path),
-                    info.filename,
-                    info.mime_type,
-                    info.byte_len,
-                ),
-            ),
-            Err(e) => app.error(format!("Cannot attach file: {e}")),
+        async move {
+            let mut files = Vec::with_capacity(paths.len());
+            for path in paths {
+                files.push(ctrl.inspect_local_file(path).await);
+            }
+            files
+        },
+        move |app, files| {
+            if app.model.chat.conversation().chat.draft_key() != key.as_ref() {
+                return;
+            }
+            for file in files {
+                match file {
+                    Ok(info) => staged::add(
+                        app,
+                        Pending::file(
+                            PathBuf::from(info.path),
+                            info.filename,
+                            info.mime_type,
+                            info.byte_len,
+                        ),
+                    ),
+                    Err(e) => app.error(format!("Cannot attach file: {e}")),
+                }
+            }
         },
     );
 }
 
+/// Attach the files or the picture on the clipboard, if there are any.
 fn paste(app: &Rc<MainPresenter>) {
     let key = app.model.chat.conversation().chat.draft_key().cloned();
     let read = crate::clipboard::reader(app);
     app.spawn(
-        async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
+        async move { tokio::task::spawn_blocking(read).await },
         move |app, found| match found {
             _ if app.model.chat.conversation().chat.draft_key() != key.as_ref() => {}
-            Some(ClipboardAttachment::FilePath { path }) => {
-                // The text paste may have inserted the path or URI as well; drop it again.
+            Ok(Ok(Some(ClipboardAttachment::Files(paths)))) => {
+                // The text paste may have inserted the paths or URIs as well; drop them again.
                 let store = app.store();
                 let text = store.get_composer().to_string();
-                let cleaned = text
-                    .replace(&format!("file://{path}"), "")
-                    .replace(&path, "");
-                if cleaned != text {
-                    store.set_composer(cleaned.trim().to_string().into());
+                let mut cleaned = text.clone();
+                for path in paths.iter().map(|p| p.display().to_string()) {
+                    cleaned = cleaned
+                        .replace(&format!("file://{path}"), "")
+                        .replace(&path, "");
                 }
-                attach_path(app, PathBuf::from(path));
+                if cleaned != text {
+                    store.set_composer(cleaned.trim().into());
+                }
+                attach_paths(app, paths);
             }
-            Some(ClipboardAttachment::Image {
+            Ok(Ok(Some(ClipboardAttachment::Image {
                 filename,
                 mime_type,
-                data_base64,
-            }) => match base64::engine::general_purpose::STANDARD.decode(data_base64) {
-                Ok(bytes) => staged::add(app, Pending::bytes(filename, mime_type, bytes)),
-                Err(e) => app.error(format!("Clipboard image is invalid: {e}")),
-            },
-            None => {}
+                bytes,
+            }))) => staged::add(app, Pending::bytes(filename, mime_type, bytes)),
+            Ok(Ok(None)) => {}
+            Ok(Err(e)) => app.error(e.to_string()),
+            Err(e) => tracing::warn!("reading the clipboard failed: {e}"),
         },
     );
 }

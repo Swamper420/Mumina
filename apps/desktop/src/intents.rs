@@ -48,7 +48,7 @@ pub fn install(app: &Rc<MainPresenter>) {
         a.spawn_snapshot(async move { ctrl.edit_settings(|s| s.echo_cancellation = on).await });
     });
     let a = Rc::clone(app);
-    store.on_copy_text(move |text| a.ui.invoke_copy_to_clipboard(text));
+    store.on_copy_text(move |text| crate::clipboard::copy_text(&a, text));
     let a = Rc::clone(app);
     store.on_open_link(move |url| crate::links::open(&a, &url));
     let a = Rc::clone(app);

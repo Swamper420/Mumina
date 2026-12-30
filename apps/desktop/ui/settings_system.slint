@@ -1,7 +1,7 @@
 // Advanced Mode system tabs: network, screen share, identity & certificates, diagnostics.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
+import { AeroButton, CopyButton, AeroLineEdit, AeroSlider, FieldRow, GroupBox, Muted, NumberRow } from "widgets.slint";
 import { SettingsState, SettingsCheckBox, SettingsComboBox, SettingsLineEdit } from "settings_state.slint";
 
 component SpeedLimitRow inherits NumberRow {
@@ -143,9 +143,9 @@ export component IdentityTab inherits VerticalLayout {
                 read-only: true;
                 text: SettingsState.identity-fingerprint;
             }
-            AeroButton {
+            CopyButton {
                 text: "Copy";
-                clicked => {
+                copy => {
                     SettingsState.copy-text(SettingsState.identity-fingerprint);
                 }
             }
@@ -153,15 +153,16 @@ export component IdentityTab inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             AeroButton {
+                icon: @image-url("icons/key.svg");
                 text: "Export Private Key";
                 tip: "Reveal this device's key (hex) as a backup. Keep it secret. To use another device, link it under Account & Devices instead.";
                 clicked => {
                     SettingsState.export-identity();
                 }
             }
-            if SettingsState.identity-export != "": AeroButton {
+            if SettingsState.identity-export != "": CopyButton {
                 text: "Copy Key";
-                clicked => {
+                copy => {
                     SettingsState.copy-text(SettingsState.identity-export);
                 }
             }
@@ -187,6 +188,7 @@ export component IdentityTab inherits VerticalLayout {
                 text <=> SettingsState.identity-import;
             }
             AeroButton {
+                icon: @image-url("icons/import.svg");
                 text: "Import";
                 enabled: SettingsState.identity-import != "";
                 clicked => {
@@ -262,6 +264,7 @@ export component DiagnosticsTab inherits VerticalLayout {
                 text: SettingsState.log-dir;
             }
             AeroButton {
+                icon: @image-url("icons/folder.svg");
                 text: "Open";
                 clicked => {
                     SettingsState.open-log-folder();
@@ -277,6 +280,7 @@ export component DiagnosticsTab inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             AeroButton {
+                icon: @image-url("icons/save.svg");
                 text: "Export Diagnostic Bundle";
                 enabled: !SettingsState.busy;
                 clicked => {

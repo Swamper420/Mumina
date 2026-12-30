@@ -170,7 +170,7 @@ pub fn install(app: &Rc<SettingsPresenter>) {
         }
     });
     let a = Rc::clone(app);
-    ss.on_copy_text(move |text| a.ui.invoke_copy_to_clipboard(text));
+    ss.on_copy_text(move |text| crate::clipboard::copy_text(&a, text));
 }
 
 /// Set the draft push-to-talk key (from the key capture or a mouse side button).

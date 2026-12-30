@@ -45,9 +45,11 @@ pub use chat::{
     inspect_local_file, sanitize_download_filename,
 };
 pub use clipboard::{
-    ClipboardAttachment, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers, parse_file_uri_list,
-    read_clipboard_attachment,
+    ClipboardAttachment, ClipboardError, MAX_CLIPBOARD_IMAGE_BYTES, attachment_from_offers,
+    parse_file_uri_list, read_clipboard_attachment,
 };
+#[cfg(target_os = "windows")]
+pub use clipboard::{clipboard_prefers_attachment, write_clipboard_text};
 pub use controller::{
     BotPanelView, BotPanelsView, ChatUploadBatch, ClientController, ClientSnapshot,
     ConnectCredential, ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe,

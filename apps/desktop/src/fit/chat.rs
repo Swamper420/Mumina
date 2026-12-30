@@ -229,3 +229,23 @@ fn older_search_hits_can_be_loaded() {
 fn older_search_hits_can_be_loaded_on_a_phone() {
     older_hits(true);
 }
+
+#[test]
+fn a_message_can_be_copied_from_its_hover_buttons() {
+    let (screen, ui, (w, h)) = open(false);
+    let store = ui.global::<Store>();
+    let (copied, raise) = flag();
+    store.on_copy_text(move |text| {
+        assert!(text.starts_with("Message number"));
+        raise();
+    });
+    let position = LogicalPosition::new(500., 300.);
+    screen
+        .0
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    screen.shot("chat-hover", w, h);
+    assert!((580..750).step_by(8).any(|x| {
+        let row = (280, 320);
+        screen.reaches(&copied, (x, x + 1), row)
+    }));
+}

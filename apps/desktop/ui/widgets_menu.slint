@@ -1,0 +1,132 @@
+// Dark Aero widget kit, part 8: the rows of context menus, and the menu of text fields.
+
+import { Theme } from "theme.slint";
+import { Icon, Muted, Separator, UiSound } from "widgets_base.slint";
+
+/// Clickable row inside a context menu.
+export component ContextMenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    // The shortcut that does the same.
+    in property <string> hint;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    // -1 = automatic (danger -> 3, else 1), 0 = silent, 1..7 = explicit UiSound id.
+    in property <int> sound: -1;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+
+    function activate() {
+        if root.enabled {
+            if root.sound > 0 {
+                UiSound.play(root.sound);
+            } else if root.sound < 0 {
+                UiSound.play(root.danger ? 3 : 1);
+            }
+            root.clicked();
+        }
+    }
+
+    height: Theme.touch ? 36px : 22px;
+    background: ta.has-hover && root.enabled ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
+    border-radius: Theme.radius-xs;
+    HorizontalLayout {
+        padding-left: Theme.touch ? 10px : 8px;
+        padding-right: Theme.touch ? 10px : 8px;
+        spacing: Theme.touch ? 11px : 8px;
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: Theme.touch ? 16px : 12px;
+            tone: !root.enabled ? Theme.text-muted.with-alpha(0.5)
+                : root.danger ? Theme.text-danger
+                : ta.has-hover ? Theme.text-bright
+                : Theme.text-secondary;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: !root.enabled ? Theme.text-muted : root.danger ? Theme.text-danger : Theme.text;
+            font-size: Theme.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.hint != "" && !Theme.touch: Text {
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.activate(); }
+    }
+}
+
+/// Optional header line at the top of a context menu.
+export component ContextMenuHeader inherits Rectangle {
+    in property <string> text;
+    height: Theme.touch ? 26px : 20px;
+    Muted {
+        x: Theme.touch ? 10px : 8px;
+        width: parent.width - (Theme.touch ? 20px : 16px);
+        height: parent.height;
+        text: root.text;
+        overflow: elide;
+    }
+}
+
+/// Right-click menu of a text field, shown in a `PopupWindow`.
+export component EditMenu inherits Rectangle {
+    in property <bool> can-edit;
+    in property <bool> can-copy;
+    in property <bool> has-text;
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+
+    background: Theme.popup-bg;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    border-radius: Theme.radius-sm;
+    drop-shadow-blur: 6px;
+    drop-shadow-color: Theme.popup-shadow;
+    VerticalLayout {
+        padding: 3px;
+        spacing: 1px;
+        ContextMenuItem {
+            text: "Cut";
+            icon: @image-url("icons/cut.svg");
+            hint: "Ctrl+X";
+            enabled: root.can-edit && root.can-copy;
+            clicked => { root.cut(); }
+        }
+        ContextMenuItem {
+            text: "Copy";
+            icon: @image-url("icons/copy.svg");
+            hint: "Ctrl+C";
+            enabled: root.can-copy;
+            clicked => { root.copy(); }
+        }
+        ContextMenuItem {
+            text: "Paste";
+            icon: @image-url("icons/paste.svg");
+            hint: "Ctrl+V";
+            enabled: root.can-edit;
+            clicked => { root.paste(); }
+        }
+        Separator { }
+        ContextMenuItem {
+            text: "Select all";
+            icon: @image-url("icons/select-all.svg");
+            hint: "Ctrl+A";
+            enabled: root.has-text;
+            clicked => { root.select-all(); }
+        }
+    }
+}

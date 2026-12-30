@@ -20,9 +20,18 @@ fn send_action(empty: bool, files: bool, uploading: bool) -> SendAction {
     }
 }
 
+/// Text copied from Windows programs ends its lines with CR LF; messages use LF alone.
+fn message_body(typed: &str) -> String {
+    typed
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string()
+}
+
 pub(super) fn send_message(app: &Rc<ChatPresenter>) {
     let store = app.store();
-    let body = store.get_composer().trim().to_string();
+    let body = message_body(&store.get_composer());
     let (channel, editing, has_attachment) = {
         let st = app.conversation();
         (st.chat.selected, st.chat.editing, app.has_pending())
@@ -429,6 +438,11 @@ mod tests {
         assert!(chat.pending_read.is_empty());
         assert!(!chat.begin_read(1, 9));
         assert_eq!(chat.last_read_id.get(&1), Some(&10));
+    }
+
+    #[test]
+    fn messages_have_plain_line_ends() {
+        assert_eq!(message_body(" a\r\nb\rc\n\r\n"), "a\nb\nc");
     }
 
     #[test]

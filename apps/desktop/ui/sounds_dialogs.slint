@@ -104,6 +104,7 @@ component MakeDialog inherits SoundFrame {
             clicked => { SoundsState.play-clip(); }
         }
         if SoundsState.phase == MakePhase.review && !SoundsState.from-file: AeroButton {
+            icon: @image-url("icons/refresh.svg");
             text: Theme.touch ? "Again" : "Record again";
             sound: 0;
             clicked => { SoundsState.record(); }
@@ -115,18 +116,21 @@ component MakeDialog inherits SoundFrame {
             clicked => { SoundsState.close(); }
         }
         if SoundsState.phase == MakePhase.ready && !SoundsState.from-file: AeroButton {
+            icon: @image-url("icons/record.svg");
             text: "Record";
             primary: true;
             sound: 0;
             clicked => { SoundsState.record(); }
         }
         if SoundsState.phase == MakePhase.recording: AeroButton {
+            icon: @image-url("icons/stop.svg");
             text: "Stop";
             primary: true;
             sound: 0;
             clicked => { SoundsState.stop(); }
         }
         if SoundsState.phase == MakePhase.review: AeroButton {
+            icon: @image-url("icons/check.svg");
             text: "Use this sound";
             primary: true;
             clicked => { SoundsState.keep-clip(); }
@@ -173,6 +177,7 @@ component ExportDialog inherits SoundFrame {
             clicked => { SoundsState.close(); }
         }
         AeroButton {
+            icon: @image-url("icons/save.svg");
             text: "Save the file";
             primary: true;
             enabled: SoundsState.pack-name != "" && !SoundsState.busy;
@@ -282,6 +287,7 @@ component ImportDialog inherits SoundFrame {
             clicked => { SoundsState.close(); }
         }
         AeroButton {
+            icon: @image-url("icons/import.svg");
             text: "Import";
             primary: true;
             enabled: !SoundsState.busy;

@@ -113,7 +113,7 @@ pub(super) fn wire(app: &Rc<MusicPresenter>, ui: &Rc<MusicWin>, ms: &MusicState<
         app.open_link(&url);
     });
     on!(on_copy_link, |ui, app, url| {
-        app.ui.invoke_copy_to_clipboard(url);
+        crate::clipboard::copy_text(&app, url);
         ui.show_status("Link copied.", false);
     });
     on!(on_library_changed, |ui, app| {

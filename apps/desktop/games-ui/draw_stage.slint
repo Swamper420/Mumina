@@ -453,6 +453,7 @@ export component GameOverPanel inherits Overlay {
         spacing: 8px;
         padding-top: 6px;
         AeroButton {
+            icon: @image-url("../ui/icons/refresh.svg");
             text: "Play Again";
             primary: true;
             enabled: DrawState.players.length >= 2;
@@ -511,6 +512,7 @@ export component NoGamePanel inherits Overlay {
             }
         }
         AeroButton {
+            icon: @image-url("../ui/icons/plus.svg");
             text: "Create Room";
             primary: true;
             clicked => {

@@ -191,6 +191,11 @@ jobs:
         timeout-minutes: 10
         run: cargo test -p mumina-delta -p mumina-update --features mumina-update/client --test roundtrip --test client --test swap
 
+      # Skipped by default, because they overwrite the clipboard.
+      - name: Test the Windows clipboard
+        timeout-minutes: 10
+        run: cargo test -p mumina-client-core --lib clipboard -- --include-ignored --test-threads=1
+
       - name: Test video crate (H.264 shim round trips via FFmpeg DLLs)
         # Concurrent encoder probes stalled on the Windows runner. Keep each
         # test's codec sessions separate and show the active test if it hangs.
