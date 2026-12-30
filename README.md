@@ -29,6 +29,7 @@
 - **Voice:** Opus over QUIC, noise cancellation (DPDFNet) and echo cancellation that run on your own device, push-to-talk or voice activation, and a volume slider for each person.
 - **Screen and camera sharing:** Share a screen or camera with hardware H.264 where available. Android can share the phone screen and, on Android 10+, sound from apps that allow capture.
 - **Chat that stays:** replies, pins, mentions, reactions, custom emoji and search. History is stored on the server.
+- **Photos and videos:** crop, draw on, blur or black out a photo, and cut or shrink a video before you send it. Location and camera details are removed. The Android app has its own camera.
 - **Files:** send any file in chat and find it later under Files, or sort files into shared folders. Interrupted transfers resume.
 - **Watch parties and music:** play a video in sync for the whole channel with GPU playback on supported desktops, or let the music bot take requests.
 - **Bots:** write your own in Rust, or in any language that can read and write JSON lines.

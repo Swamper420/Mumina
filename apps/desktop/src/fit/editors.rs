@@ -197,6 +197,16 @@ fn video_editor(name: &str, touch: bool, w: u32, h: u32) {
         state.get_view_height()
     );
 
+    if h > 480 {
+        // The hint comes and goes while a handle is dragged. Nothing may move because of it.
+        let tall = state.get_view_height();
+        let note = state.get_note();
+        state.set_note("".into());
+        screen.settle();
+        assert_eq!(state.get_view_height(), tall);
+        state.set_note(note);
+        screen.settle();
+    }
     if h > 400 {
         // The handle at the start follows the pointer, and stops before the other one.
         let y = {
@@ -208,7 +218,7 @@ fn video_editor(name: &str, touch: bool, w: u32, h: u32) {
             };
             top + 8.0 + state.get_view_height() as f32 + 6.0 + 24.0
         };
-        let left = if touch { 8.0 } else { 20.0 };
+        let left = if touch { 36.0 } else { 20.0 };
         let grip = if touch { 18.0 } else { 12.0 };
         let track = w as f32 - 2.0 * (left + grip) - 2.0;
         let at = |ms: f32| left + 1.0 + grip + ms / 60_000.0 * track;
@@ -290,6 +300,9 @@ fn tiles(name: &str, touch: bool, w: u32, h: u32) {
     let asked = Rc::new(Cell::new(None));
     let log = asked.clone();
     store.on_edit_attachment(move |i, smaller| log.set(Some((i, smaller))));
+    let looked = Rc::new(Cell::new(None));
+    let log = looked.clone();
+    store.on_preview_attachment(move |i| log.set(Some(i)));
     let (stopped, raise) = flag();
     store.on_stop_attachment_edit(move |i| {
         assert_eq!(i, 2);
@@ -303,6 +316,7 @@ fn tiles(name: &str, touch: bool, w: u32, h: u32) {
     };
     assert!(screen.reaches(&stopped, (left, iw), (bottom, ih - 60)));
     assert!(matches!(asked.get(), Some((0..=1, _))));
+    assert!(looked.get().is_some());
 
     store.set_attachment_offer(-1);
     store.set_attachment_warning("".into());
@@ -322,4 +336,36 @@ fn attachments_offer_editing() {
 fn attachments_offer_editing_on_a_phone() {
     let (name, touch, w, h) = SIZES[1];
     tiles(name, touch, w, h);
+}
+
+/// On a phone with a camera the attach button asks; everywhere else it opens the picker.
+#[test]
+fn the_camera_is_behind_the_attach_button() {
+    let (w, h) = (360, 760);
+    let (screen, ui) = open(true, (w, h));
+    let store = ui.global::<Store>();
+    let menu = ui.global::<MenuState>();
+    let (picked, raise) = flag();
+    store.on_attach_file(raise);
+    let (opened, raise) = flag();
+    store.on_take_picture(raise);
+    let button = (24.0, h as f32 - 78.0);
+    screen.point(button, button);
+    assert!(picked.take() && menu.get_kind() == 0);
+
+    store.set_has_camera(true);
+    screen.point(button, button);
+    assert!(!picked.get() && menu.get_kind() == 6);
+    screen.shot("attach-menu", w, h);
+    // Above the button, the camera first.
+    let near = |up: f32| (100.0, h as f32 - 98.0 - up);
+    screen.point(near(62.0), near(62.0));
+    assert!(opened.get() && !picked.get() && menu.get_kind() == 0);
+    screen.point(button, button);
+    screen.point(near(24.0), near(24.0));
+    assert!(picked.get() && menu.get_kind() == 0);
+    // Back closes the menu and nothing else.
+    screen.point(button, button);
+    ui.invoke_handle_back();
+    assert!(menu.get_kind() == 0 && store.get_mobile_pane() == 1);
 }

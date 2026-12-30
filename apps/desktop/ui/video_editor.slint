@@ -251,7 +251,12 @@ export component VideoEditor inherits ModalBackdrop {
                             tone: Theme.text-danger;
                             closable: false;
                         }
-                        Timeline { }
+                        HorizontalLayout {
+                            // Android goes back when a finger is dragged in from the very edge.
+                            padding-left: Theme.touch ? 28px : 0px;
+                            padding-right: self.padding-left;
+                            Timeline { }
+                        }
                         HorizontalLayout {
                             spacing: 8px;
                             AeroButton {
@@ -277,7 +282,10 @@ export component VideoEditor inherits ModalBackdrop {
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
-            if VideoEditState.note != "": Label {
+            // Keeps its room where there is enough, or the timeline would jump under the finger.
+            if VideoEditState.note != "" || root.height > 480px: Label {
+                min-height: root.height > 480px ? 2.8 * Theme.font-size-small : 0px;
+                vertical-alignment: top;
                 text: VideoEditState.note;
                 color: Theme.text-secondary;
                 font-size: Theme.font-size-small;

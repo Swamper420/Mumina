@@ -3,7 +3,8 @@
 
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroTextArea, Banner, FlatIconButton, Gloss, ListView, Muted, LinkButton } from "widgets.slint";
-import { PageId, Store } from "store.slint";
+import { MenuState, PageId, Store } from "store.slint";
+import { AttachMenuSize } from "attach_menu.slint";
 import { MessageRow } from "chat_message.slint";
 import { WelcomeCard } from "chat_welcome.slint";
 import { ChatEmojiPicker, EmojiAutocompleteBar } from "emoji.slint";
@@ -622,13 +623,20 @@ export component ChatPane inherits Rectangle {
                 if Store.pending-attachments.length > 0 || Store.uploading: ComposerAttachments { }
                 HorizontalLayout {
                     spacing: 4px;
-                    AeroButton {
+                    attach := AeroButton {
                         icon: @image-url("icons/attach.svg");
                         text: Theme.touch ? "" : "Attach...";
                         enabled: Store.selected-channel >= 0 && !Store.uploading && Store.editing-index < 0;
                         tip: "Attach a file, image or video (you can also paste with Ctrl+V or drop files on the window)";
+                        active: MenuState.kind == 6;
                         clicked => {
-                            Store.attach-file();
+                            if Store.has-camera {
+                                MenuState.x = attach.absolute-position.x;
+                                MenuState.y = attach.absolute-position.y - AttachMenuSize.height - 4px;
+                                MenuState.kind = 6;
+                            } else {
+                                Store.attach-file();
+                            }
                         }
                     }
                     AeroButton {

@@ -61,6 +61,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Photos and videos for the chat. Stays upright; its files are turned as held. -->
+        <activity
+            android:name=".CameraActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale" />
+
         <service
             android:name=".MuminaVoiceService"
             android:exported="false"

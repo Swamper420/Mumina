@@ -1,0 +1,31 @@
+// What to attach, on a phone with a camera (`Store.has-camera`). Elsewhere the attach button opens
+// the file picker right away.
+
+import { ContextMenuItem } from "widgets.slint";
+import { MenuState, Store } from "store.slint";
+
+/// How much room the menu needs above the button.
+export global AttachMenuSize {
+    out property <length> height: 114px;
+}
+
+/// Part of the context menu (`MenuState.kind == 6`).
+export component AttachMenu inherits VerticalLayout {
+    spacing: 1px;
+    ContextMenuItem {
+        icon: @image-url("icons/photo.svg");
+        text: "Take a photo or video";
+        clicked => {
+            MenuState.kind = 0;
+            Store.take-picture();
+        }
+    }
+    ContextMenuItem {
+        icon: @image-url("icons/folder.svg");
+        text: "Choose files";
+        clicked => {
+            MenuState.kind = 0;
+            Store.attach-file();
+        }
+    }
+}

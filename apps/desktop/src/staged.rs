@@ -14,6 +14,7 @@ use slint::SharedString;
 use tokio::sync::watch;
 
 mod look;
+mod preview;
 #[cfg(test)]
 mod tests;
 
@@ -220,6 +221,17 @@ pub fn install(app: &Rc<MainPresenter>) {
             crate::photo_editor::open(&a, id);
         } else {
             crate::video_editor::open(&a, id, smaller);
+        }
+    });
+    let a = Rc::clone(app);
+    store.on_preview_attachment(move |index| {
+        let shown = usize::try_from(index).ok().and_then(|index| {
+            let st = a.model.st.borrow();
+            let p = st.media.pending.get(index)?;
+            Some((p.id, p.file.clone()))
+        });
+        if let Some((id, file)) = shown {
+            preview::open(&a, id, file);
         }
     });
     let a = Rc::clone(app);

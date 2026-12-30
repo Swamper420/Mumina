@@ -298,7 +298,7 @@ fn describe(
         }
     }
     if !video_edit::cuts_exactly(plan) {
-        notes.push("Uncompressed cuts can only start at certain pictures, so it may start a little earlier. Choose a size to cut exactly.");
+        notes.push("Without converting, a video can only start at certain pictures, so it may begin a little earlier. Choose a size to cut exactly.");
     }
     let sent = if unchanged {
         video.source.bytes
@@ -332,8 +332,14 @@ fn start_player(app: &Rc<MainPresenter>, id: u64, video: &EditableVideo, start: 
     let path = video.path.clone();
     app.spawn(
         async move {
-            ctrl.open_local_media_player(path, target.max_width, target.max_height, target.format)
-                .await
+            ctrl.open_local_media_player(
+                path,
+                target.max_width,
+                target.max_height,
+                target.format,
+                false,
+            )
+            .await
         },
         move |app, result| {
             let state = app.ui.global::<VideoEditState>();

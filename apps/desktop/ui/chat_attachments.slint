@@ -10,6 +10,7 @@ component AttachmentTile inherits Rectangle {
     in property <int> index;
     in property <length> picture-height;
     property <bool> can-edit: root.item.can-edit && !Store.uploading;
+    property <bool> can-look: root.item.kind >= 1 && root.item.kind <= 3 && !Store.uploading;
     border-radius: 3px;
     border-width: 1px;
     border-color: root.item.warning ? Theme.text-warn : Theme.border-control;
@@ -72,24 +73,27 @@ component AttachmentTile inherits Rectangle {
         overflow: elide;
     }
     TipArea {
-        tip: root.item.name + " (" + root.item.size + ")" + (root.can-edit ? "\nClick to edit" : "");
-        mouse-cursor: root.can-edit ? pointer : default;
+        tip: root.item.name + " (" + root.item.size + ")" + (root.can-look ? "\nClick to view" : "");
+        mouse-cursor: root.can-look ? pointer : default;
         clicked => {
-            if root.can-edit { Store.edit-attachment(root.index, false); }
+            if root.can-look { Store.preview-attachment(root.index); }
         }
     }
     if root.can-edit: Rectangle {
         x: parent.width - self.width - 3px;
         y: root.picture-height - self.height - 3px;
-        width: Theme.touch ? 26px : 20px;
+        width: Theme.touch ? 32px : 20px;
         height: self.width;
         border-radius: Theme.radius-xs;
         background: Theme.overlay-scrim;
-        Image {
-            source: @image-url("icons/edit.svg");
-            width: Theme.touch ? 14px : 11px;
-            height: self.width;
-            colorize: root.item.edited ? Theme.text-accent : Theme.text;
+        FlatIconButton {
+            width: 100%;
+            height: 100%;
+            icon: @image-url("icons/edit.svg");
+            icon-size: Theme.touch ? 15px : 11px;
+            active: root.item.edited;
+            tip: "Edit " + root.item.name;
+            clicked => { Store.edit-attachment(root.index, false); }
         }
     }
     if root.item.busy: Rectangle {

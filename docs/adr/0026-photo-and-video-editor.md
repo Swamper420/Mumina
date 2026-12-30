@@ -1,0 +1,29 @@
+# 0026. Editing photos and videos before sending, and a camera on Android
+
+Accepted. Extends the attachments of [ADR 0003](0003-native-attachment-playback.md) and the Android client of [ADR 0013](0013-android-client.md).
+
+## Context
+
+A phone video is easily hundreds of MB, and a photo often shows more than it should: a face, an address, or in its hidden data the place where it was taken. Until now people needed another program to cut, shrink or black out something, and on Android another app to take the picture at all.
+
+## Decision
+
+1. **Editing happens on the attachment above the message box.** A click on it shows it full size, or plays it, as it will be sent; the pencil opens the editor. The original file is never changed. The edit can be opened again until the message is sent.
+2. **Desktop and Android only.** The web client sends files as they are.
+3. **Hidden data is removed by default** (`remove_hidden_data`): location, camera details and embedded previews of JPEG, PNG, WebP, HEIC, AVIF and MP4/MOV. Picture and sound are copied bit for bit. The setting is under *Photos and videos*. Other kinds of files are sent unchanged.
+4. **The photo editor is a list of steps** (`mumina-photo`): crop, turn, pen, arrow, text, blur, black out. Undo and redo move along the list, and the full-size picture is only painted at the end. Black out replaces the pixels and is the one to use for secrets. Blur is for looks: strong blur can sometimes be guessed back.
+5. **The video editor cuts, resizes and removes the sound.** Sizes are the original, 4K to 480p, or "Fit under … MB". Each size has three qualities. The expected size is shown before converting. Without a new size the video is only cut and its pictures are copied, which is quick and lossless.
+6. **HEVC on the device's own encoder first, then H.264 on it, then software.** What a device claims proves little, so an encoder counts only after it has encoded test pictures. *Plays everywhere* chooses H.264, because some browsers and older computers cannot play HEVC.
+7. **Bitrates grow slower than the number of pixels**, and never exceed what the source is worth. If the result is larger than the original, the original is sent.
+8. **Nothing shrinks by itself.** Large videos get a hint with a button.
+9. **Conversions run in the background**, one at a time, with progress and a stop button. A message sent meanwhile waits for them. Results live in the app's cache folder and are deleted when they are no longer needed, at the latest after a week.
+10. **The camera is a screen inside the Android app** (`CameraActivity`), not the phone's own camera app. It is opened from the attach button, which asks there whether to take a picture or choose files. It takes one photo or one video, which lands above the message box like a picked file. It writes no location and nothing to the gallery. Videos are at most 1080p, in HEVC if the phone can record it and in H.264 otherwise. It is plain Java on Camera2 and `MediaRecorder`: CameraX would need Gradle and many libraries. The screen itself stays upright, and files are marked with how the phone was held.
+
+Left out: filters, stickers, layers and joining several clips.
+
+## Consequences
+
+- The Android FFmpeg build now has encoders: MediaCodec for HEVC and H.264, AAC, and the MP4 writer. It stays LGPL, so Android has no x264. A phone without a working encoder can only cut.
+- A cut without converting can only start at a key frame, so it may begin slightly before the handle. The editor says so.
+- HDR videos are converted to ordinary colours.
+- A photo that was taken but not sent is gone after the app restarts.

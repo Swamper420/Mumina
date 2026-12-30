@@ -88,17 +88,18 @@ impl ClientController {
         }
     }
 
-    /// The same player for a file on this device, paused: the video editor's preview.
+    /// The same player for a file on this device, before it is sent.
     pub async fn open_local_media_player(
         &self,
         path: PathBuf,
         max_width: u16,
         max_height: u16,
         format: DecodedPixelFormat,
+        autoplay: bool,
     ) -> Result<MediaPlayerInfo, ClientError> {
         let volume = f32::from(self.settings().await.output_volume_pct.min(200)) / 100.0;
         let options = self
-            .player_options(max_width, max_height, format, false, volume)
+            .player_options(max_width, max_height, format, autoplay, volume)
             .await;
         let hub = Arc::clone(&self.media_players);
         tokio::task::spawn_blocking(move || {

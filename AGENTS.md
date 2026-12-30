@@ -57,9 +57,10 @@ crates/
   mumina-racing/        Pure racing simulation, circuit geometry and course/car pixel renderer. ZERO I/O, ZERO tokio, ZERO Slint.
   mumina-draw/          Pure Draw & Guess engine, word matcher and canvas rasterizer. ZERO I/O, ZERO tokio, ZERO Slint.
   mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds, roaming simulation. ZERO I/O, ZERO tokio.
+  mumina-photo/         Pure photo editing (steps, painter, gestures) and removal of hidden data from photos and videos. ZERO tokio, ZERO Slint.
   mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD. ZERO net/tokio.
   mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/GUI.
-  mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim. ZERO net/tokio/GUI.
+  mumina-video/         Cross-platform screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, video converter (`convert/`). ZERO net/tokio/GUI.
   mumina-net/           quinn QUIC client/server, rustls TOFU verifier, stream mux, datagram IO.
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-session/       Shared headless QUIC sessions, auth, chat, transfers, files, bot panels and watch-party clocks. NO audio/video or GUI dependencies.

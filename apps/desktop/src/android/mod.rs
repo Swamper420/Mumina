@@ -155,20 +155,38 @@ fn on_back() {
     }
 }
 
+/// Whether there is a camera to take pictures with.
+pub fn has_camera() -> bool {
+    jvm::call_bool(jni_str!("hasCamera")).unwrap_or(false)
+}
+
+/// Open the camera screen and wait for the photo or video. Empty when it was closed.
+pub async fn take_picture() -> Vec<PathBuf> {
+    ask_for_files(|| jvm::call_void(jni_str!("takePicture"), jni_sig!("()V"), &[])).await
+}
+
 /// Show the system document picker and wait for the chosen files (copied into the cache).
 /// An empty list means it was cancelled.
 pub async fn pick_files(multiple: bool) -> Vec<PathBuf> {
+    ask_for_files(|| {
+        jvm::call_void(
+            jni_str!("pickFiles"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(multiple)],
+        )
+    })
+    .await
+}
+
+/// `open` shows a screen whose files arrive in [`on_files_picked`].
+async fn ask_for_files(open: impl FnOnce() -> jni::errors::Result<()>) -> Vec<PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     if let Ok(mut pending) = PICK.lock() {
         // A newer request replaces an abandoned one; its receiver gets an empty list.
         *pending = Some(tx);
     }
-    if let Err(e) = jvm::call_void(
-        jni_str!("pickFiles"),
-        jni_sig!("(Z)V"),
-        &[JValue::Bool(multiple)],
-    ) {
-        tracing::warn!("cannot open the file picker: {e}");
+    if let Err(e) = open() {
+        tracing::warn!("cannot ask for files: {e}");
         return Vec::new();
     }
     rx.await.unwrap_or_default()

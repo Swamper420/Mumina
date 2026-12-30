@@ -74,6 +74,7 @@ impl Desk {
         super::install(&app);
         crate::photo_editor::install(&app);
         crate::video_editor::install(&app);
+        crate::media::install(&app);
         Self { app, rt, dir }
     }
 
@@ -165,6 +166,22 @@ fn a_photo_is_drawn_on_and_turned_back() {
     assert_eq!(sent.get_pixel(60, 30).0, [0; 3]);
     assert_eq!(sent.get_pixel(180, 90).0, [255; 3]);
 
+    // A look at it shows what is sent, with the change.
+    let media = app.ui.global::<crate::MediaState>();
+    store.invoke_preview_attachment(0);
+    assert!(media.get_lightbox_open() && !media.get_lightbox_can_save());
+    let weak = app.ui.as_weak();
+    desk.until("the full picture", move || {
+        let ui = weak.unwrap();
+        !ui.global::<crate::MediaState>().get_lightbox_loading()
+    });
+    assert_eq!(media.get_lightbox_error(), "");
+    let shown = media.get_lightbox_image().to_rgba8().unwrap();
+    assert_eq!((shown.width(), shown.height()), (200, 100));
+    let pixel = shown.as_slice()[30 * 200 + 60];
+    assert_eq!((pixel.r, pixel.g, pixel.b), (0, 0, 0));
+    media.set_lightbox_open(false);
+
     // Opened again, the change can still be taken back, and then it is the old file.
     edit();
     assert!(state.get_can_undo());
@@ -205,6 +222,21 @@ fn a_video_is_converted_while_the_draft_waits() {
     );
     desk.until_tile("the pencil", |t| t.can_edit && t.has_preview);
     let store = app.store();
+    // It can be watched before it is sent.
+    let media = app.ui.global::<crate::MediaState>();
+    store.invoke_preview_attachment(0);
+    assert!(media.get_player_open() && !media.get_player_can_party());
+    let weak = app.ui.as_weak();
+    desk.until("the player", move || {
+        let ui = weak.unwrap();
+        let media = ui.global::<crate::MediaState>();
+        !media.get_player_loading() && media.get_player_position() > 0.0
+    });
+    assert_eq!(media.get_player_title(), "lake.mp4");
+    assert!((3_900.0..4_200.0).contains(&media.get_player_duration()));
+    media.invoke_close_player();
+    assert!(!media.get_player_open());
+
     let state = app.ui.global::<crate::VideoEditState>();
     store.invoke_edit_attachment(0, true);
     assert!(state.get_open());
