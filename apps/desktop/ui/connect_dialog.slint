@@ -84,6 +84,7 @@ component SavedServers inherits VerticalLayout {
                             alignment: center;
                             AeroButton {
                                 compact: true;
+                                icon: @image-url("icons/connect.svg");
                                 text: "Connect";
                                 primary: true;
                                 enabled: !ConnectState.busy;
@@ -216,6 +217,7 @@ component CertificateCard inherits Rectangle {
                 }
             }
             if !root.mismatch: AeroButton {
+                icon: @image-url("icons/shield.svg");
                 text: "Trust & Connect";
                 primary: true;
                 enabled: !ConnectState.busy;

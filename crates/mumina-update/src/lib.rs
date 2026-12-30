@@ -1,6 +1,7 @@
 //! Signed self-updater for the Mumina **server** and **bot** release bundles (Linux + systemd).
 //!
-//! The desktop client updates itself, reusing this crate's release source and [`Verifier`].
+//! The desktop and Android client updates itself with the `client` feature's module, which shares
+//! this crate's release source and [`Verifier`] and prefers small patches over full downloads.
 //! Servers and bots run as hardened systemd services that cannot write their own binaries, so a
 //! separate `mumina-update` binary, run as root by `mumina-update.timer`, keeps them current:
 //!
@@ -14,6 +15,8 @@
 //!    running services, and point it back if any of them fails to stay up.
 
 pub mod bundle;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod install;
 pub mod release;
 pub mod signature;

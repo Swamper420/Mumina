@@ -54,7 +54,7 @@ pub fn install(app: &Rc<AccountInvitesPresenter>) {
     st.set_invite_expiry_names(string_model(text::EXPIRIES.map(|(name, _)| name)));
     pairing::install(app);
     let a = Rc::clone(app);
-    st.on_copy(move |text| a.ui.invoke_copy_to_clipboard(text));
+    st.on_copy(move |text| crate::clipboard::copy_text(&a, text));
     let a = Rc::clone(app);
     st.on_save_display_name(move || save_display_name(&a));
     let a = Rc::clone(app);

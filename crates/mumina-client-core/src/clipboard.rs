@@ -1,42 +1,100 @@
 //! Cross-platform OS clipboard attachment reader for files and images (copied files from a file
 //! manager, screenshots). Text paste is the UI toolkit's job; this finds what it cannot paste.
 //!
-//! - Windows: Win32 clipboard (`CF_HDROP`, PNG, `CF_DIB`).
+//! - Windows: Win32 clipboard (`CF_HDROP`, PNG, `CF_DIB`), and writing text to it.
 //! - Linux: a native X11 client (`x11rb`, no `xclip` needed), then `wl-paste` / `xclip` as a
 //!   last resort. Wayland itself only lets the focused window read the clipboard, so the desktop
 //!   app reads it over its own connection and calls [`attachment_from_offers`] with the result.
 
-use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
-/// An attachment discovered on the OS clipboard.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// What is on the OS clipboard besides text.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipboardAttachment {
-    /// Local filesystem path copied from a file manager (Explorer, Nautilus, Dolphin, etc.).
-    FilePath { path: String },
-    /// Raw image payload copied to the clipboard (e.g. screenshot tool).
+    /// Files copied in a file manager (Explorer, Nautilus, Dolphin, etc.).
+    Files(Vec<PathBuf>),
+    /// A picture itself (e.g. from a screenshot tool).
     Image {
         filename: String,
         mime_type: String,
-        data_base64: String,
+        bytes: Vec<u8>,
     },
 }
 
-/// Inspect the OS clipboard for a copied file path or image. Blocking; call via `spawn_blocking`.
-#[must_use]
-pub fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+impl ClipboardAttachment {
+    fn png(bytes: Vec<u8>) -> Result<Self, ClipboardError> {
+        if bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+            return Err(ClipboardError::ImageTooLarge);
+        }
+        Ok(Self::Image {
+            filename: "clipboard-image.png".into(),
+            mime_type: "image/png".into(),
+            bytes,
+        })
+    }
+}
+
+/// Why the clipboard could not be used, in words for the person who tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ClipboardError {
+    #[error("Another program is using the clipboard. Try again in a moment.")]
+    Busy,
+    #[error("The copied picture is too large. Save it as a file and attach that instead.")]
+    ImageTooLarge,
+    #[error("The copied picture could not be read.")]
+    ImageUnreadable,
+    #[error("Windows did not accept the copied text.")]
+    Refused,
+}
+
+/// Inspect the OS clipboard for copied files or a picture. Blocking; call via `spawn_blocking`.
+pub fn read_clipboard_attachment() -> Result<Option<ClipboardAttachment>, ClipboardError> {
     #[cfg(target_os = "linux")]
     {
-        linux::read_clipboard_attachment()
+        Ok(linux::read_clipboard_attachment())
     }
     #[cfg(target_os = "windows")]
     {
-        windows::read_clipboard_attachment()
+        windows::read_attachment()
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        None
+        Ok(None)
     }
+}
+
+/// Whether pasting should attach what is on the clipboard instead of inserting its text. Quick
+/// enough for the UI thread, which has to know before the UI toolkit pastes the text.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn clipboard_prefers_attachment() -> bool {
+    windows::prefers_attachment()
+}
+
+/// Put text on the clipboard, waiting for a program that is using it. Blocking; call via
+/// `spawn_blocking`. Elsewhere the UI toolkit does this.
+#[cfg(target_os = "windows")]
+pub fn write_clipboard_text(text: &str) -> Result<(), ClipboardError> {
+    windows::write_text(text)
+}
+
+/// Text as Windows programs expect it on the clipboard: CR LF line ends and no NUL, which would
+/// cut it short.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_text(text: &str) -> String {
+    text.replace('\0', "")
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
+}
+
+/// Office copies cells and paragraphs together with a picture of them, and the text is what
+/// people mean. A browser copies a picture together with, at most, its address.
+fn text_beats_picture(text: &str) -> bool {
+    let text = text.trim();
+    let address =
+        !text.contains(char::is_whitespace) && (text.contains("://") || text.starts_with("data:"));
+    !text.is_empty() && !address
 }
 
 /// Largest clipboard image Mumina will attach.
@@ -55,25 +113,36 @@ const IMAGE_MIMES: [(&str, &str); 6] = [
     ("image/gif", "clipboard-image.gif"),
 ];
 
+/// Clipboard formats of plain text, best first.
+const TEXT_MIMES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+
 /// Pick the attachment from a clipboard that offers the `offered` MIME types (X11 targets or
 /// Wayland offer types), fetching payloads with `fetch`: a copied file that exists on disk wins,
-/// then an image no larger than [`MAX_CLIPBOARD_IMAGE_BYTES`].
+/// then an image no larger than [`MAX_CLIPBOARD_IMAGE_BYTES`], unless it only depicts the text.
 pub fn attachment_from_offers(
     offered: &[String],
     mut fetch: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Option<ClipboardAttachment> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-
     let offers = |mime: &str| offered.iter().any(|o| o.trim() == mime);
     for mime in FILE_LIST_MIMES {
         if offers(mime)
             && let Some(bytes) = fetch(mime)
-            && let Some(path) = parse_file_uri_list(&String::from_utf8_lossy(&bytes))
-                .into_iter()
-                .find(|p| std::path::Path::new(p).exists())
         {
-            return Some(ClipboardAttachment::FilePath { path });
+            let files: Vec<PathBuf> = parse_file_uri_list(&String::from_utf8_lossy(&bytes))
+                .into_iter()
+                .map(PathBuf::from)
+                .filter(|path| path.exists())
+                .collect();
+            if !files.is_empty() {
+                return Some(ClipboardAttachment::Files(files));
+            }
         }
+    }
+    if IMAGE_MIMES.iter().any(|(mime, _)| offers(mime))
+        && let Some(mime) = TEXT_MIMES.into_iter().find(|mime| offers(mime))
+        && fetch(mime).is_some_and(|text| text_beats_picture(&String::from_utf8_lossy(&text)))
+    {
+        return None;
     }
     for (mime, filename) in IMAGE_MIMES {
         if offers(mime)
@@ -84,7 +153,7 @@ pub fn attachment_from_offers(
             return Some(ClipboardAttachment::Image {
                 filename: filename.to_string(),
                 mime_type: mime.to_string(),
-                data_base64: BASE64_STANDARD.encode(&bytes),
+                bytes,
             });
         }
     }
@@ -147,46 +216,10 @@ fn from_hex(b: u8) -> Option<u8> {
     }
 }
 
-/// Wrap a raw Windows `CF_DIB` buffer in a 14-byte `BITMAPFILEHEADER` so it becomes a valid BMP.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn wrap_dib_as_bmp(dib: &[u8]) -> Option<Vec<u8>> {
-    if dib.len() < 40 {
-        return None;
-    }
-    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?);
-    if header_size < 40 || (header_size as usize) > dib.len() {
-        return None;
-    }
-    let bit_count = u16::from_le_bytes(dib[14..16].try_into().ok()?);
-    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
-    let clr_used = u32::from_le_bytes(dib[32..36].try_into().ok()?);
-
-    let color_table_bytes = if clr_used > 0 {
-        clr_used.saturating_mul(4)
-    } else if bit_count <= 8 {
-        (1u32 << bit_count).saturating_mul(4)
-    } else if compression == 3 && header_size == 40 {
-        // BI_BITFIELDS with BITMAPINFOHEADER carries 3 extra DWORD color masks after the header.
-        12
-    } else {
-        0
-    };
-
-    let pixel_offset = 14u32
-        .checked_add(header_size)?
-        .checked_add(color_table_bytes)?;
-    let total_size = 14u32.checked_add(u32::try_from(dib.len()).ok()?)?;
-
-    let mut bmp = Vec::with_capacity(14 + dib.len());
-    bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&total_size.to_le_bytes());
-    bmp.extend_from_slice(&0u16.to_le_bytes());
-    bmp.extend_from_slice(&0u16.to_le_bytes());
-    bmp.extend_from_slice(&pixel_offset.to_le_bytes());
-    bmp.extend_from_slice(dib);
-    Some(bmp)
-}
-
+#[cfg(any(target_os = "windows", test))]
+mod dib;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -252,165 +285,22 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "windows")]
-mod windows {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStringExt;
-    use std::path::PathBuf;
-
-    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-
-    use super::{ClipboardAttachment, wrap_dib_as_bmp};
-
-    const CF_DIB: u32 = 8;
-    const CF_HDROP: u32 = 15;
-    use super::MAX_CLIPBOARD_IMAGE_BYTES;
-
-    // Justification: Minimal Win32 clipboard FFI for reading Explorer file copies (CF_HDROP)
-    // and clipboard images (PNG / CF_DIB) without adding heavy external Windows crates.
-    #[allow(unsafe_code)]
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn OpenClipboard(hwnd: *mut c_void) -> i32;
-        fn CloseClipboard() -> i32;
-        fn IsClipboardFormatAvailable(format: u32) -> i32;
-        fn GetClipboardData(format: u32) -> *mut c_void;
-        fn RegisterClipboardFormatW(lpsz_format: *const u16) -> u32;
-    }
-
-    #[allow(unsafe_code)]
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalLock(hmem: *mut c_void) -> *const u8;
-        fn GlobalUnlock(hmem: *mut c_void) -> i32;
-        fn GlobalSize(hmem: *mut c_void) -> usize;
-    }
-
-    #[allow(unsafe_code)]
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn DragQueryFileW(hdrop: *mut c_void, i_file: u32, lpsz_file: *mut u16, cch: u32) -> u32;
-    }
-
-    struct ClipboardGuard;
-
-    impl Drop for ClipboardGuard {
-        fn drop(&mut self) {
-            // Justification: matches successful OpenClipboard call.
-            #[allow(unsafe_code)]
-            unsafe {
-                let _ = CloseClipboard();
-            }
-        }
-    }
-
-    #[allow(unsafe_code)]
-    unsafe fn copy_global_bytes(handle: *mut c_void) -> Option<Vec<u8>> {
-        if handle.is_null() {
-            return None;
-        }
-        let size = unsafe { GlobalSize(handle) };
-        if size == 0 || size > MAX_CLIPBOARD_IMAGE_BYTES {
-            return None;
-        }
-        let ptr = unsafe { GlobalLock(handle) };
-        if ptr.is_null() {
-            return None;
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
-        unsafe {
-            let _ = GlobalUnlock(handle);
-        }
-        Some(bytes)
-    }
-
-    /// Open the clipboard, retrying briefly: the UI toolkit opens it for the text part of the
-    /// same Ctrl+V, and only one thread may hold it at a time.
-    fn open_clipboard() -> Option<ClipboardGuard> {
-        for attempt in 0..20 {
-            // Justification: OpenClipboard has no preconditions; the guard closes it.
-            #[allow(unsafe_code)]
-            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
-                return Some(ClipboardGuard);
-            }
-            if attempt < 19 {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-        }
-        tracing::debug!("clipboard stayed busy; no attachment read");
-        None
-    }
-
-    pub(super) fn read_clipboard_attachment() -> Option<ClipboardAttachment> {
-        let _guard = open_clipboard()?;
-        // Justification: standard Win32 clipboard access while `_guard` keeps it open.
-        #[allow(unsafe_code)]
-        unsafe {
-            // 1. Explorer copied files (CF_HDROP)
-            if IsClipboardFormatAvailable(CF_HDROP) != 0 {
-                let hdrop = GetClipboardData(CF_HDROP);
-                if !hdrop.is_null() {
-                    let count = DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0);
-                    if count > 0 {
-                        let len = DragQueryFileW(hdrop, 0, std::ptr::null_mut(), 0);
-                        if len > 0 {
-                            let mut buf = vec![0u16; (len as usize) + 1];
-                            let copied = DragQueryFileW(hdrop, 0, buf.as_mut_ptr(), len + 1);
-                            if copied > 0 {
-                                let os = std::ffi::OsString::from_wide(&buf[..copied as usize]);
-                                let path = PathBuf::from(os);
-                                return Some(ClipboardAttachment::FilePath {
-                                    path: path.to_string_lossy().into_owned(),
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Registered "PNG" image format
-            let png_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
-            let cf_png = RegisterClipboardFormatW(png_name.as_ptr());
-            if cf_png != 0 && IsClipboardFormatAvailable(cf_png) != 0 {
-                let handle = GetClipboardData(cf_png);
-                if let Some(bytes) = copy_global_bytes(handle) {
-                    return Some(ClipboardAttachment::Image {
-                        filename: "clipboard-image.png".to_string(),
-                        mime_type: "image/png".to_string(),
-                        data_base64: BASE64_STANDARD.encode(&bytes),
-                    });
-                }
-            }
-
-            // 3. Fallback: CF_DIB wrapped as BMP
-            if IsClipboardFormatAvailable(CF_DIB) != 0 {
-                let handle = GetClipboardData(CF_DIB);
-                if let Some(dib) = copy_global_bytes(handle)
-                    && let Some(bmp) = wrap_dib_as_bmp(&dib)
-                {
-                    return Some(ClipboardAttachment::Image {
-                        filename: "clipboard-image.bmp".to_string(),
-                        mime_type: "image/bmp".to_string(),
-                        data_base64: BASE64_STANDARD.encode(&bmp),
-                    });
-                }
-            }
-
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)] // Where offers name files as URIs.
     #[test]
     fn offers_prefer_existing_files_then_images() {
         let dir = std::env::temp_dir();
         let file = dir.join(format!("mumina-clip-{}.txt", std::process::id()));
         std::fs::write(&file, b"x").unwrap();
-        let uri = format!("file://{}\n", file.display()).into_bytes();
+        let uri = format!(
+            "file://{}\nfile:///gone\nfile://{}\n",
+            file.display(),
+            dir.display()
+        )
+        .into_bytes();
         let offered: Vec<String> = ["TARGETS", "image/png", "text/uri-list"]
             .map(String::from)
             .to_vec();
@@ -426,9 +316,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert_eq!(
             found,
-            Some(ClipboardAttachment::FilePath {
-                path: file.display().to_string()
-            })
+            Some(ClipboardAttachment::Files(vec![file.clone(), dir.clone()]))
         );
         assert_eq!(asked, ["text/uri-list"]);
 
@@ -480,13 +368,34 @@ mod tests {
     }
 
     #[test]
-    fn wraps_minimal_dib_as_bmp() {
-        let mut dib = vec![0u8; 44];
-        dib[0..4].copy_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER
-        dib[14..16].copy_from_slice(&32u16.to_le_bytes()); // 32 bpp
-        let bmp = wrap_dib_as_bmp(&dib).expect("bmp");
-        assert_eq!(&bmp[0..2], b"BM");
-        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), 58);
-        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54);
+    fn a_picture_of_copied_text_is_not_attached() {
+        assert!(text_beats_picture("Name\tTotal\r\nJoe\t4\r\n"));
+        assert!(text_beats_picture("see https://example.org/cat.png"));
+        for no_words in [
+            "",
+            " \r\n",
+            "https://example.org/cat.png\r\n",
+            "data:image/png;x",
+        ] {
+            assert!(!text_beats_picture(no_words), "{no_words:?}");
+        }
+
+        let offered = ["image/png", "UTF8_STRING"].map(String::from);
+        let paste = |text: &str| {
+            attachment_from_offers(&offered, |mime| {
+                Some(if mime == "image/png" {
+                    vec![0x89, b'P']
+                } else {
+                    text.as_bytes().to_vec()
+                })
+            })
+        };
+        assert_eq!(paste("Name\tTotal\n"), None);
+        assert!(paste("https://example.org/cat.png").is_some());
+    }
+
+    #[test]
+    fn windows_programs_get_their_line_ends() {
+        assert_eq!(windows_text("a\nb\r\nc\0"), "a\r\nb\r\nc");
     }
 }

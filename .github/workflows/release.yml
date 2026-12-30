@@ -186,6 +186,16 @@ jobs:
       - name: Clippy (Windows client crates)
         run: cargo clippy -p mumina-video -p mumina-audio -p mumina-client-core -p mumina-desktop --all-targets -- -D warnings
 
+      # Windows locks running programs, so replacing one has to be tried here.
+      - name: Test client updates (patches, swapping a running program)
+        timeout-minutes: 10
+        run: cargo test -p mumina-delta -p mumina-update --features mumina-update/client --test roundtrip --test client --test swap
+
+      # Skipped by default, because they overwrite the clipboard.
+      - name: Test the Windows clipboard
+        timeout-minutes: 10
+        run: cargo test -p mumina-client-core --lib clipboard -- --include-ignored --test-threads=1
+
       - name: Test video crate (H.264 shim round trips via FFmpeg DLLs)
         # Concurrent encoder probes stalled on the Windows runner. Keep each
         # test's codec sessions separate and show the active test if it hangs.
@@ -489,7 +499,11 @@ jobs:
             "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-x86_64"
           echo "${APPIMAGE_RUNTIME_SHA256}  $RUNNER_TEMP/runtime-x86_64" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/tools/appimagetool"
-          export PATH="$RUNNER_TEMP/tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1
+          # With an mksquashfs that has the client's zstd, for small updates (ADR 0024).
+          (cd "$RUNNER_TEMP" && tools/appimagetool --appimage-extract > /dev/null)
+          ln -sf "$RUNNER_TEMP/squashfs-root/AppRun" "$RUNNER_TEMP/tools/appimagetool"
+          apps/desktop/packaging/linux/build-mksquashfs.sh "$RUNNER_TEMP/squashfs-root/usr/bin/mksquashfs"
+          export PATH="$RUNNER_TEMP/tools:$PATH"
           export APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime-x86_64"
           apps/desktop/packaging/linux/build-appimage.sh \
             target/release/mumina-desktop "$STAGE" "$VERSION" dist
@@ -671,6 +685,32 @@ jobs:
         with:
           path: artifacts
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Small patches from recent releases for the in-app updater, in the rolling `deltas`
+      # pre-release (docs/adr/0024-delta-updates.md). They are optional: without deltas.json the
+      # clients download the full file, so a failure here does not hold up the release.
+      - name: Create & upload client patches
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY not set; no client patches."
+            exit 0
+          fi
+          command -v 7z > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq p7zip-full; }
+          cargo build --release --locked -p mumina-delta
+          mkdir -p clients
+          find artifacts -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} clients/ \;
+          python3 scripts/make_deltas.py create --version "$TAG" --assets clients
+
       - name: Collect assets, updater manifest & checksums
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -700,6 +740,9 @@ jobs:
             const repo = process.env.REPO;
             const version = tag.replace(/^v/, "");
             const files = fs.readdirSync("release");
+            const deltas = fs.existsSync("deltas.json")
+              ? JSON.parse(fs.readFileSync("deltas.json", "utf8"))
+              : {};
             const platforms = {};
             const addPlatform = (key, ext) => {
               const bin = files.find((f) => f.endsWith(ext) && files.includes(`${f}.sig`));
@@ -708,6 +751,8 @@ jobs:
               platforms[key] = {
                 signature,
                 url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(bin)}`,
+                size: fs.statSync(path.join("release", bin)).size,
+                deltas: deltas[key] ?? [],
               };
             };
             addPlatform("linux-x86_64", ".AppImage");
@@ -743,3 +788,12 @@ jobs:
           PRERELEASE_ARGS=()
           if [[ "$TAG" == *-* ]]; then PRERELEASE_ARGS=(--prerelease); fi
           gh release create "$TAG" release/* "${PRERELEASE_ARGS[@]}" --title "Mumina ${TAG}" "${NOTES_ARGS[@]}"
+
+      - name: Delete patches to older releases
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/make_deltas.py prune --version "$TAG"

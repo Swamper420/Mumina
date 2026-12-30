@@ -816,6 +816,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "byteorder"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
 name = "byteorder-lite"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -826,6 +832,15 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+
+[[package]]
+name = "bzip2"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
+dependencies = [
+ "libbz2-rs-sys",
+]
 
 [[package]]
 name = "calloop"
@@ -887,6 +902,16 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
+]
+
+[[package]]
+name = "cdivsufsort"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edefce019197609da416762da75bb000bbd2224b2d89a7e722c2296cbff79b8c"
+dependencies = [
+ "cc",
+ "sacabase",
 ]
 
 [[package]]
@@ -1079,6 +1104,12 @@ checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "cmov"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "codespan-reporting"
@@ -1351,12 +1382,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
+
+[[package]]
 name = "ctor"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83cf0d42651b16c6dfe68685716d18480d18a9c39c62d76e8cf3eb6ed5d8bcbf"
 dependencies = [
  "dtor",
+]
+
+[[package]]
+name = "ctutils"
+version = "0.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
+dependencies = [
+ "cmov",
 ]
 
 [[package]]
@@ -1484,6 +1530,7 @@ dependencies = [
  "block-buffer 0.12.2",
  "const-oid",
  "crypto-common 0.2.2",
+ "ctutils",
 ]
 
 [[package]]
@@ -2320,6 +2367,15 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "hmac"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
+dependencies = [
+ "digest 0.11.3",
+]
 
 [[package]]
 name = "htmlparser"
@@ -3348,6 +3404,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "libbz2-rs-sys"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d7ec35daa100c021d93d843dffb47767f7a042751403fccb254424fb4ba9252"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3637,6 +3699,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minisign"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673628997152e29c7984beab736685413256c344d34596cb30203f9992360f33"
+dependencies = [
+ "ct-codecs",
+ "getrandom 0.4.4",
+ "rpassword",
+ "scrypt",
+ "sha2",
+]
+
+[[package]]
 name = "minisign-verify"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3704,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3712,7 +3787,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3733,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -3761,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3769,15 +3844,15 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "ashpd",
- "base64 0.23.1",
  "bytes",
  "ciborium",
  "directories",
  "futures-util",
  "hex",
+ "image",
  "mumina-audio",
  "mumina-crypto",
  "mumina-net",
@@ -3790,6 +3865,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror 2.0.27",
  "tokio",
  "toml",
  "tracing",
@@ -3799,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3810,11 +3886,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mumina-delta"
+version = "10.2.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "memmap2",
+ "qbsdiff",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.27",
+ "zstd",
+ "zstd-sys",
+]
+
+[[package]]
 name = "mumina-desktop"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "ab_glyph",
- "base64 0.23.1",
  "bytes",
  "dbus",
  "directories",
@@ -3853,7 +3944,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -3861,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -3873,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -3891,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -3910,7 +4001,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -3929,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -3939,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -3954,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -3964,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3972,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4012,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4030,12 +4121,14 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
  "flate2",
+ "minisign",
  "minisign-verify",
+ "mumina-delta",
  "reqwest",
  "rustls",
  "semver",
@@ -4050,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4069,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "10.1.1"
+version = "10.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4915,6 +5008,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pbkdf2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
+dependencies = [
+ "digest 0.11.3",
+ "hmac",
+]
+
+[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5211,6 +5314,18 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qbsdiff"
+version = "1.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdc7f24528be166f08f2c7becaca5618865499b6ded2565d5afcd795cc0d7596"
+dependencies = [
+ "byteorder",
+ "bzip2",
+ "rayon",
+ "suffix_array",
+]
 
 [[package]]
 name = "quick-error"
@@ -5660,6 +5775,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpassword"
+version = "7.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rspolib"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5679,6 +5805,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
  "thiserror 2.0.27",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fb768b4677f3225ac2d5817e9402bcac0e377ddb2c709013ff1e9728aa46c03"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5852,6 +5988,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "sacabase"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9883fc3d6ce3d78bb54d908602f8bc1f7b5f983afe601dabe083009d86267a84"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "salsa20"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
+dependencies = [
+ "cfg-if",
+ "cipher",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5883,6 +6038,18 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "scrypt"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
+dependencies = [
+ "cfg-if",
+ "pbkdf2",
+ "salsa20",
+ "sha2",
+]
 
 [[package]]
 name = "sctk-adwaita"
@@ -6557,6 +6724,15 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "suffix_array"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "907d9ca9637a22e3a7d7c7818f6105a7898857359e187ad3325d986684b9ec3f"
+dependencies = [
+ "cdivsufsort",
+]
 
 [[package]]
 name = "svgtypes"
@@ -8680,6 +8856,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.14.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "8.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.1.3+zstd.1.5.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

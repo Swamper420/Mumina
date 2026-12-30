@@ -147,13 +147,12 @@ fn side_button(event: &WindowEvent) -> Option<crate::pages::Side> {
     }
 }
 
-/// Files dropped on the main window: uploads on the Files page, else a chat attachment (the
-/// composer stages one file at a time).
+/// Files dropped on the main window: uploads on the Files page, else chat attachments.
 pub fn drop_files(app: &Rc<MainPresenter>, paths: Vec<std::path::PathBuf>) {
     if app.store().get_page() == crate::PageId::Files {
         crate::files::drop_on_page(&app.model.files, paths);
-    } else if let Some(path) = paths.into_iter().next() {
-        crate::attach::attach_path(app, path);
+    } else {
+        crate::attach::attach_paths(app, paths);
     }
 }
 

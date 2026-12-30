@@ -41,6 +41,7 @@ export component AdminMenu inherits VerticalLayout {
     spacing: 1px;
     Separator { }
     ContextMenuItem {
+        icon: MenuState.server-muted ? @image-url("icons/mic.svg") : @image-url("icons/mic-off.svg");
         text: MenuState.server-muted ? "Unmute for everyone" : "Mute for everyone";
         clicked => {
             MenuState.kind = 0;
@@ -48,6 +49,7 @@ export component AdminMenu inherits VerticalLayout {
         }
     }
     if Store.current-channel >= 0 && Store.current-channel != MenuState.channel-id: ContextMenuItem {
+        icon: @image-url("icons/import.svg");
         text: "Move to my channel";
         clicked => {
             MenuState.kind = 0;
@@ -55,12 +57,14 @@ export component AdminMenu inherits VerticalLayout {
         }
     }
     if MenuState.move-targets.length > 0: ContextMenuItem {
+        icon: @image-url("icons/arrow-right.svg");
         text: "Move to...";
         clicked => {
             MenuState.kind = 5;
         }
     }
     if MenuState.sharing: ContextMenuItem {
+        icon: @image-url("icons/stop.svg");
         text: "Stop their screen share";
         clicked => {
             MenuState.kind = 0;
@@ -68,6 +72,7 @@ export component AdminMenu inherits VerticalLayout {
         }
     }
     ContextMenuItem {
+        icon: @image-url("icons/exit.svg");
         text: "Kick...";
         danger: true;
         clicked => {
@@ -77,6 +82,7 @@ export component AdminMenu inherits VerticalLayout {
     }
     // The other devices of one's own account.
     if !MenuState.own-account: ContextMenuItem {
+        icon: @image-url("icons/ban.svg");
         text: "Ban...";
         danger: true;
         clicked => {
@@ -85,6 +91,7 @@ export component AdminMenu inherits VerticalLayout {
         }
     }
     ContextMenuItem {
+        icon: @image-url("icons/people.svg");
         text: "Manage members...";
         clicked => {
             MenuState.kind = 0;
@@ -97,6 +104,7 @@ export component AdminMenu inherits VerticalLayout {
 export component MoveMenu inherits VerticalLayout {
     spacing: 1px;
     for target in MenuState.move-targets: ContextMenuItem {
+        icon: @image-url("icons/channel-voice.svg");
         text: target.name;
         clicked => {
             MenuState.kind = 0;

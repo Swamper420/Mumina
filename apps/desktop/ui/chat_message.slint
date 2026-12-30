@@ -2,7 +2,7 @@
 
 import { EmojiStrip } from "emoji.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, Muted, Tag, TipArea } from "widgets.slint";
+import { AeroButton, CopyButton, Muted, Tag, TipArea } from "widgets.slint";
 import { ChatRow, ExtraAttachment, Store } from "store.slint";
 
 component AttachmentCard inherits Rectangle {
@@ -74,6 +74,7 @@ component AttachmentCard inherits Rectangle {
             alignment: center;
             AeroButton {
                 compact: true;
+                icon: @image-url("icons/party.svg");
                 text: "Watch together";
                 tip: "Start a synchronized watch party in your voice channel";
                 clicked => {
@@ -144,6 +145,7 @@ component AttachmentCard inherits Rectangle {
             }
             if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
                 compact: true;
+                icon: @image-url("icons/party.svg");
                 text: "Watch together";
                 clicked => {
                     Store.watch-together(root.index);
@@ -379,6 +381,7 @@ export component MessageRow inherits Rectangle {
                             alignment: center;
                             AeroButton {
                                 compact: true;
+                                icon: @image-url("icons/game.svg");
                                 text: "Open";
                                 clicked => {
                                     Store.open-game(root.data.game-channel);
@@ -445,6 +448,7 @@ export component MessageRow inherits Rectangle {
                                 clicked => { Store.open-attachment(root.index); }
                             }
                             if Store.can-watch-together: AeroButton {
+                                icon: @image-url("icons/party.svg");
                                 text: "Watch together";
                                 clicked => { Store.watch-together(root.index); }
                             }
@@ -554,6 +558,7 @@ export component MessageRow inherits Rectangle {
                                 alignment: center;
                                 AeroButton {
                                     compact: true;
+                                    icon: extra.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
                                     text: extra.kind == 1 ? "Open" : "Play";
                                     clicked => { Store.open-media(extra.media-id, extra.kind); }
                                 }
@@ -562,6 +567,7 @@ export component MessageRow inherits Rectangle {
                                 alignment: center;
                                 AeroButton {
                                     compact: true;
+                                    icon: @image-url("icons/party.svg");
                                     text: "Party";
                                     tip: "Watch together in your voice channel";
                                     clicked => { Store.watch-media(extra.media-id); }
@@ -609,7 +615,7 @@ export component MessageRow inherits Rectangle {
                 }
                 if !root.data.own: AeroButton {
                     compact: true;
-                    text: "@";
+                    icon: @image-url("icons/mention.svg");
                     tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
                     clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
                 }
@@ -661,17 +667,19 @@ export component MessageRow inherits Rectangle {
             spacing: 2px;
             AeroButton {
                 compact: true;
-                text: "Reply";
+                icon: @image-url("icons/reply.svg");
+                tip: "Reply";
                 clicked => { Store.touch-row = ""; Store.reply(root.index); Store.composer-focus += 1; }
             }
             AeroButton {
                 compact: true;
-                text: root.data.pinned ? "Unpin" : "Pin";
+                icon: root.data.pinned ? @image-url("icons/pin-off.svg") : @image-url("icons/pin.svg");
+                tip: root.data.pinned ? "Unpin" : "Pin to this channel";
                 clicked => { Store.touch-row = ""; Store.toggle-pin(root.index); }
             }
             if !root.data.own: AeroButton {
                 compact: true;
-                text: "@";
+                icon: @image-url("icons/mention.svg");
                 tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
                 clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
             }
@@ -682,11 +690,10 @@ export component MessageRow inherits Rectangle {
                 active: Store.reaction-target == root.data.id;
                 clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
             }
-            if root.data.body != "": AeroButton {
+            if root.data.body != "": CopyButton {
                 compact: true;
-                text: "Copy";
                 tip: "Copy the message text";
-                clicked => {
+                copy => {
                     Store.copy-text(root.data.body);
                 }
             }

@@ -29,10 +29,12 @@ export component RaceMenu inherits Rectangle {
                     color: Theme.text-secondary; horizontal-alignment: center; wrap: word-wrap;
                 }
                 AeroButton {
+                    icon: @image-url("../ui/icons/play.svg");
                     text: "Resume"; primary: true; horizontal-stretch: 1;
                     clicked => { RaceState.menu = false; RaceState.pause(false); root.focus-keys(); }
                 }
                 AeroButton {
+                    icon: @image-url("../ui/icons/refresh.svg");
                     text: "Restart race"; horizontal-stretch: 1; enabled: RaceState.host;
                     tip: RaceState.host ? "" : "Only the host can restart";
                     clicked => { RaceState.menu = false; RaceState.restart(); root.focus-keys(); }
@@ -43,6 +45,7 @@ export component RaceMenu inherits Rectangle {
                     clicked => { RaceState.menu = false; RaceState.lobby-return(); root.focus-keys(); }
                 }
                 if RaceState.online: AeroButton {
+                    icon: @image-url("../ui/icons/exit.svg");
                     text: "Leave server race"; danger: true; horizontal-stretch: 1;
                     clicked => { RaceState.menu = false; RaceState.multiplayer(); }
                 }
@@ -126,6 +129,7 @@ export component RaceResults inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 AeroButton {
+                    icon: @image-url("../ui/icons/refresh.svg");
                     text: "Race again"; primary: true; horizontal-stretch: 1; enabled: RaceState.host;
                     tip: RaceState.host ? "Same circuit, same grid (Enter)" : "Waiting for the host";
                     clicked => { RaceState.restart(); root.focus-keys(); }

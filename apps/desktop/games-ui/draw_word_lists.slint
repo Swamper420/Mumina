@@ -33,6 +33,7 @@ export component WordListsPanel inherits Overlay {
                 tip: "Lists you can edit";
             }
             AeroButton {
+                icon: @image-url("../ui/icons/edit.svg");
                 text: "Edit";
                 enabled: !DrawState.word-lists-busy;
                 clicked => { DrawState.edit-word-list(DrawState.editable-list-index); }
@@ -44,12 +45,14 @@ export component WordListsPanel inherits Overlay {
         HorizontalLayout {
             spacing: 6px;
             AeroButton {
+                icon: @image-url("../ui/icons/plus.svg");
                 text: "New List";
                 primary: true;
                 enabled: DrawState.word-lists-ready && !DrawState.word-lists-busy;
                 clicked => { DrawState.new-word-list(); }
             }
             AeroButton {
+                icon: @image-url("../ui/icons/refresh.svg");
                 text: "Refresh";
                 enabled: !DrawState.word-lists-busy;
                 clicked => { DrawState.refresh-word-lists(); }
@@ -98,6 +101,7 @@ export component WordListsPanel inherits Overlay {
         HorizontalLayout {
             spacing: 6px;
             if DrawState.word-list-existing: AeroButton {
+                icon: @image-url("../ui/icons/trash.svg");
                 text: DrawState.word-list-confirm-remove ? "Confirm Delete" : "Delete…";
                 danger: true;
                 enabled: !DrawState.word-lists-busy;
@@ -123,6 +127,7 @@ export component WordListsPanel inherits Overlay {
                 }
             }
             AeroButton {
+                icon: @image-url("../ui/icons/save.svg");
                 text: "Save";
                 primary: true;
                 enabled: !DrawState.word-lists-busy && !DrawState.word-list-confirm-remove

@@ -237,6 +237,7 @@ export component FilesAudioBar inherits Rectangle {
             if !root.narrow: AeroButton {
                 compact: true;
                 primary: FilesState.can-play-for-everyone;
+                icon: @image-url("icons/party.svg");
                 text: "Play for everyone";
                 enabled: FilesState.can-play-for-everyone;
                 tip: FilesState.can-play-for-everyone

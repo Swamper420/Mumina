@@ -147,6 +147,7 @@ export component ChatPane inherits Rectangle {
                     alignment: center;
                     AeroButton {
                         compact: true;
+                        icon: @image-url("icons/pin.svg");
                         text: "Pins";
                         active: Store.showing-pins;
                         tip: "Show pinned messages in this channel";
@@ -247,6 +248,7 @@ export component ChatPane inherits Rectangle {
                 }
                 AeroButton {
                     compact: true;
+                    icon: @image-url("icons/search.svg");
                     text: Store.remote-results ? "Older hits" : "Search all";
                     tip: Store.remote-results ? "Load older search results" : "Search all messages on the server";
                     enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
@@ -278,6 +280,7 @@ export component ChatPane inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     AeroButton {
+                        icon: @image-url("icons/pin.svg");
                         text: "Pins";
                         compact: true;
                         clicked => { Store.show-pins(); }
@@ -358,6 +361,7 @@ export component ChatPane inherits Rectangle {
                     }
                     AeroButton {
                         compact: true;
+                        icon: @image-url("icons/search.svg");
                         text: Store.remote-results ? "Older" : "All";
                         enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
                         clicked => {
@@ -386,6 +390,7 @@ export component ChatPane inherits Rectangle {
                 if Store.context-window: VerticalLayout {
                     alignment: center;
                     AeroButton {
+                        icon: @image-url("icons/arrow-down.svg");
                         text: "Load newer";
                         compact: true;
                         enabled: !Store.loading-history;
@@ -396,6 +401,7 @@ export component ChatPane inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     AeroButton {
+                        icon: @image-url("icons/latest.svg");
                         text: "Latest";
                         compact: true;
                         tip: "Return to the latest messages in this channel";
@@ -416,6 +422,7 @@ export component ChatPane inherits Rectangle {
                 alignment: center;
                 AeroButton {
                     compact: true;
+                    icon: @image-url("icons/sliders.svg");
                     text: "Audio Settings...";
                     clicked => {
                         Store.open-settings("audio");
@@ -570,8 +577,8 @@ export component ChatPane inherits Rectangle {
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    if Store.delivery-failed: AeroButton { compact: true; text: "Retry"; enabled: !Store.uploading; clicked => { Store.retry-post(); } }
-                    if Store.delivery-failed: AeroButton { compact: true; text: "Dismiss"; clicked => { Store.discard-post(); } }
+                    if Store.delivery-failed: AeroButton { compact: true; icon: @image-url("icons/refresh.svg"); text: "Retry"; enabled: !Store.uploading; clicked => { Store.retry-post(); } }
+                    if Store.delivery-failed: AeroButton { compact: true; icon: @image-url("icons/close.svg"); text: "Dismiss"; clicked => { Store.discard-post(); } }
                 }
                 if Store.reply-label != "": HorizontalLayout {
                     spacing: 6px;
@@ -643,6 +650,7 @@ export component ChatPane inherits Rectangle {
                         edited(t) => {
                             Store.composer-edited(t);
                         }
+                        pasting => { Store.paste-attachment() }
                         key-pressed(e) => {
                             if Store.mention-autocomplete.length > 0 {
                                 if e.text == Key.UpArrow || e.text == Key.DownArrow {
@@ -678,11 +686,6 @@ export component ChatPane inherits Rectangle {
                             if e.text == Key.UpArrow && Store.composer == "" && Store.editing-index < 0 {
                                 Store.start-edit(-1);
                                 return accept;
-                            }
-                            if e.modifiers.control && (e.text == "v" || e.text == "V") {
-                                if Store.paste-attachment() {
-                                    return accept;
-                                }
                             }
                             reject
                         }

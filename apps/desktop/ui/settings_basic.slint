@@ -47,6 +47,7 @@ export component GeneralTab inherits VerticalLayout {
                 compact: true;
                 primary: true;
                 enabled: !UpdateState.checking && !UpdateState.installing;
+                icon: @image-url("icons/download.svg");
                 text: UpdateState.installing ? "Installing..." : "Update to v" + UpdateState.available-version;
                 tip: "Download, verify the Minisign signature, disconnect cleanly, and restart";
                 clicked => {
@@ -114,6 +115,7 @@ export component GeneralTab inherits VerticalLayout {
                 }
                 AeroButton {
                     compact: true;
+                    icon: @image-url("icons/trash.svg");
                     text: "Remove";
                     tip: "Delete this server bookmark";
                     clicked => {
@@ -162,6 +164,7 @@ export component GeneralTab inherits VerticalLayout {
                     }
                     AeroButton {
                         compact: true;
+                        icon: @image-url("icons/trash.svg");
                         text: "Remove";
                         danger: true;
                         clicked => {
@@ -190,6 +193,7 @@ export component GeneralTab inherits VerticalLayout {
                 tip: "Server UDP port (default 7474)";
             }
             AeroButton {
+                icon: @image-url("icons/plus.svg");
                 text: "Add";
                 tip: "Add this server to your saved bookmarks";
                 clicked => {
@@ -224,6 +228,7 @@ export component GeneralTab inherits VerticalLayout {
                     horizontal-stretch: 1;
                 }
                 AeroButton {
+                    icon: @image-url("icons/bookmark.svg");
                     text: "Add Bookmark";
                     primary: true;
                     clicked => {
@@ -240,6 +245,7 @@ export component MicTest inherits GroupBox {
     HorizontalLayout {
         spacing: 6px;
         AeroButton {
+            icon: SettingsState.loopback-active ? @image-url("icons/stop.svg") : @image-url("icons/mic.svg");
             text: SettingsState.loopback-active ? "Stop Test" : "Test Microphone (Loopback)";
             active: SettingsState.loopback-active;
             enabled: !SettingsState.mic-test-locked;
@@ -375,6 +381,7 @@ export component AudioTab inherits VerticalLayout {
                 }
             }
             hotkey-btn := AeroButton {
+                icon: @image-url("icons/keyboard.svg");
                 text: SettingsState.capturing-hotkey ? "Press a key..." : "Set Key";
                 active: SettingsState.capturing-hotkey;
                 clicked => {

@@ -262,6 +262,7 @@ export component RaceGarage inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         AeroButton {
+            icon: @image-url("../ui/icons/save.svg");
             text: "Save";
             clicked => { RaceState.save-car(RaceState.car-name); }
         }
@@ -276,10 +277,12 @@ export component RaceGarage inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             AeroButton {
+                icon: @image-url("../ui/icons/folder.svg");
                 text: "Load"; horizontal-stretch: 1;
                 clicked => { RaceState.load-car(RaceState.saved-car-index); }
             }
             AeroButton {
+                icon: @image-url("../ui/icons/trash.svg");
                 text: "Delete"; danger: true;
                 clicked => { RaceState.delete-car(RaceState.saved-car-index); }
             }

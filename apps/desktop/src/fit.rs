@@ -5,11 +5,12 @@ use crate::*;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{LogicalPosition, ModelRc, PhysicalSize, SharedString};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 mod account;
 mod chat;
+mod clipboard;
 mod files;
 mod full_video;
 #[cfg(feature = "games")]
@@ -24,6 +25,28 @@ impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
     }
+
+    fn set_clipboard_text(&self, text: &str, kind: platform::Clipboard) {
+        if kind == platform::Clipboard::DefaultClipboard {
+            set_clipboard(text);
+        }
+    }
+
+    fn clipboard_text(&self, kind: platform::Clipboard) -> Option<String> {
+        (kind == platform::Clipboard::DefaultClipboard).then(clipboard)
+    }
+}
+
+thread_local! {
+    static CLIPBOARD: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn set_clipboard(text: &str) {
+    CLIPBOARD.with_borrow_mut(|clip| text.clone_into(clip));
+}
+
+fn clipboard() -> String {
+    CLIPBOARD.with_borrow(Clone::clone)
 }
 
 /// The one window of a test. Create it before the component it shows.

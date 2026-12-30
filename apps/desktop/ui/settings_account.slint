@@ -2,7 +2,7 @@
 // linking another one, and the devices already linked.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
+import { AeroButton, CopyButton, AeroLineEdit, Banner, FieldRow, GroupBox, Led, Muted, Separator, Tag } from "widgets.slint";
 import { SettingsLineEdit, SettingsState } from "settings_state.slint";
 import { AccountState, DeviceRow } from "account_state.slint";
 
@@ -15,9 +15,9 @@ export component CopyRow inherits FieldRow {
         read-only: true;
         text: root.value;
     }
-    AeroButton {
+    CopyButton {
         text: root.copy-text;
-        clicked => {
+        copy => {
             AccountState.copy(root.value);
         }
     }
@@ -41,10 +41,10 @@ component AccountBox inherits GroupBox {
             text: AccountState.role;
             tone: Theme.led-warn;
         }
-        AeroButton {
+        CopyButton {
             compact: true;
             text: "Copy";
-            clicked => {
+            copy => {
                 AccountState.copy("@" + AccountState.username);
             }
         }
@@ -59,6 +59,7 @@ component AccountBox inherits GroupBox {
             }
         }
         AeroButton {
+            icon: @image-url("icons/save.svg");
             text: "Save";
             enabled: AccountState.display-name-draft != "" && AccountState.display-name-draft != AccountState.display-name;
             clicked => {
@@ -133,6 +134,7 @@ component PairingBox inherits GroupBox {
         spacing: 6px;
         alignment: start;
         if !AccountState.pairing-live: AeroButton {
+            icon: @image-url("icons/devices.svg");
             text: AccountState.pairing-code == "" ? "Link New Device" : "New Code";
             primary: true;
             enabled: !AccountState.pairing-busy;
@@ -140,10 +142,10 @@ component PairingBox inherits GroupBox {
                 AccountState.start-pairing();
             }
         }
-        if AccountState.pairing-live: AeroButton {
+        if AccountState.pairing-live: CopyButton {
             text: "Copy Code";
             primary: true;
-            clicked => {
+            copy => {
                 AccountState.copy(AccountState.pairing-code);
             }
         }
@@ -188,6 +190,7 @@ component DeviceView inherits HorizontalLayout {
         AeroButton {
             compact: true;
             danger: true;
+            icon: @image-url("icons/exit.svg");
             text: "Revoke...";
             tip: "Sign this device out and remove its access";
             clicked => {

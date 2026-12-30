@@ -68,7 +68,8 @@ crates/
   mumina-games-client/  Optional (feature `games`): `GamesClient` on top of client-core. Headless, NO GUI.
   mumina-bot/           Bot SDK + `mumina-bot` CLI on top of mumina-session: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
   mumina-e2e-tests/     Loopback tests of client-core against a real mumina-server (test targets only, `publish = false`).
-  mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). No Mumina crate deps.
+  mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). Feature `client`: update logic of the desktop & Android client. Only Mumina dep: mumina-delta (with `client`).
+  mumina-delta/         Binary patches between client releases, and the `mumina-delta` tool that release CI makes them with. ZERO net/tokio.
 apps/
   desktop/
     src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
@@ -196,10 +197,10 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v10.1.1` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.1.1.md](./docs/release-notes/v10.1.1.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), and [ADR 0023](./docs/adr/0023-folders-in-shared-files.md).
+- **Current release:** `v10.2.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.2.0.md](./docs/release-notes/v10.2.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), and [ADR 0023](./docs/adr/0023-folders-in-shared-files.md).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.
   - Android `arm64-v8a` APK (`apps/android`, built via `apps/android/build-apk.sh`, no Gradle).
-- **CI & dependency automation:** Release & verification workflow in `.github/workflows/release.yml` (pushes to `main` run lint and tests only; packages are built for tags, and twice a week to keep the caches warm), daily RustSec audit in `.github/workflows/audit.yml`, Dependabot with cooldowns in `.github/dependabot.yml`, and pre-release pinned-binary checker in `scripts/check_pinned_deps.py`.
+- **CI & dependency automation:** Release & verification workflow in `.github/workflows/release.yml` (pushes to `main` run lint and tests only; packages are built for tags, and twice a week to keep the caches warm), client patches from the last 5 releases (`scripts/make_deltas.py`, [ADR 0024](./docs/adr/0024-delta-updates.md)), daily RustSec audit in `.github/workflows/audit.yml`, Dependabot with cooldowns in `.github/dependabot.yml`, and pre-release pinned-binary checker in `scripts/check_pinned_deps.py`.
 - **History & design decisions:** See `docs/release-notes/` for per-release changelogs and `docs/adr/` for Architecture Decision Records.

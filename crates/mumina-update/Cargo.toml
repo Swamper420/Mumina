@@ -9,11 +9,17 @@ description = "Signed self-updater for the Mumina server and bot release bundles
 [lints]
 workspace = true
 
+[features]
+# What the desktop and Android client's updater needs on top: patches between releases. The
+# `mumina-update` binary for servers and bots is built without it.
+client = ["dep:mumina-delta"]
+
 [dependencies]
 base64.workspace = true
 clap.workspace = true
 flate2.workspace = true
 minisign-verify.workspace = true
+mumina-delta = { workspace = true, optional = true }
 reqwest.workspace = true
 rustls.workspace = true
 semver.workspace = true
@@ -24,3 +30,15 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# Signs test releases with throwaway keys.
+minisign.workspace = true
+
+[[test]]
+name = "client"
+required-features = ["client"]
+
+[[test]]
+name = "swap"
+required-features = ["client"]

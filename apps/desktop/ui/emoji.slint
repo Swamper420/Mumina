@@ -23,6 +23,7 @@ export component EmojiTab inherits VerticalLayout {
             alignment: start;
             spacing: 8px;
             AeroButton {
+                icon: @image-url("icons/image.svg");
                 text: "Choose image / video…";
                 enabled: name.text != "";
                 clicked => { Store.choose-emoji(name.text); }
@@ -48,6 +49,7 @@ export component EmojiTab inherits VerticalLayout {
             overflow: elide;
         }
         if item.mine: AeroButton {
+            icon: @image-url("icons/refresh.svg");
             text: "Replace";
             compact: true;
             clicked => { Store.choose-emoji(item.key); }
@@ -205,6 +207,7 @@ export component ChatEmojiPicker inherits Rectangle {
             }
             AeroButton {
                 compact: true;
+                icon: @image-url("icons/sliders.svg");
                 text: "Manage…";
                 tip: "Add or remove server emojis in Settings";
                 clicked => {
