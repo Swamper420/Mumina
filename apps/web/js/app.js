@@ -413,16 +413,26 @@ function handleDisconnected(reason) {
 
 // --- Account & Devices (invites and members: admin.js) ---
 
+const ownPeer = () => state.peers.find((p) => p.session_id === state.sessionId);
+
 function renderAccount() {
   $('in-new-display-name').value = state.displayName;
-  $('account-summary').textContent = `@${state.username} · ${state.role} · ${state.fingerprint.slice(0, 17)}…`;
+  renderAccountSummary();
+}
+
+function renderAccountSummary() {
+  const role = ownPeer()?.is_superuser ? 'SuperUser' : state.role;
+  $('account-summary').textContent = `@${state.username} · ${role} · ${state.fingerprint.slice(0, 17)}…`;
 }
 
 /** An admin can rename us or change our role while we are online. */
 async function ownAccountChanged(peer) {
   const role = peer.is_admin ? 'Admin' : peer.is_bot ? 'Bot' : 'Member';
   const renamed = peer.display_name !== state.displayName;
-  if (!renamed && role === state.role) return;
+  if (!renamed && role === state.role) {
+    renderAccountSummary(); // An admin can become a SuperUser.
+    return;
+  }
   state.displayName = peer.display_name;
   const promoted = role !== state.role;
   state.role = role;

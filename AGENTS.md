@@ -11,7 +11,7 @@ Before writing code, read [ARCHITECTURE.md](./ARCHITECTURE.md) for the full syst
 1. **Ship vertical slices, not horizontal frameworks.** Never leave half-built layers; every change should build, pass tests, and work end-to-end.
 2. **Optimize for small groups.** Reject enterprise bloat. Do NOT introduce:
    - Microservices, Docker-only dependencies, Redis, Postgres, or external DB servers (SQLite only).
-   - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`.
+   - Open registration, passwords, OAuth/OIDC, email verification, or complex RBAC. Accounts are invite-only with three roles (member, admin, bot), see `docs/adr/0016-accounts-and-devices.md`. An admin can also be a SuperUser, who runs the server from the app (`docs/adr/0025-superuser.md`).
    - Full Signal/MLS E2EE ratchets (security model is TLS 1.3 in transit + server-side AEAD at rest).
    - WebRTC (transport is single-port QUIC via `quinn`).
    - WebView/web UI stacks for desktop/Android (Tauri, Electron, React) or third-party UI kits, including Slint's `std-widgets.slint`. The desktop & Android UI is native Slint with the in-house Dark Aero kit (`apps/desktop/ui/widgets*.slint`). A self-hosted zero-Node browser/iOS PWA served by `mumina-server --features web` is permitted per `docs/adr/0017-web-ios-pwa-client.md`.
@@ -120,7 +120,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
   - Chunked media blobs: bind `media_id`, `chunk_index`, and `is_final` flag.
 - Auth challenge signatures MUST bind both the server nonce AND the server TLS certificate SHA-256 fingerprint (prevents MITM relay).
 - Server MUST overwrite/validate `SenderId` on forwarded voice datagrams using the authenticated QUIC session—never trust client-claimed sender IDs.
-- Permissions follow the server's `AccountId` and role. Never trust an account, role or bot flag a client claims. Store invite tokens and pairing codes only as SHA-256 digests.
+- Permissions follow the server's `AccountId`, role and SuperUser flag. Never trust an account, role or flag a client claims. SuperUser requests never take a path, an address or a command. Store invite tokens and pairing codes only as SHA-256 digests.
 - Never log invite tokens, pairing codes, private keys (`identity.key`, `server.key.pem`), or `storage.key`. Never commit keys, certs, or `*.db` files to Git.
 - Enforce server-side upload size limits (`max_upload_bytes`), storage quotas, and safe filename sanitization.
 

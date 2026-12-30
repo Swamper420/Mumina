@@ -466,6 +466,7 @@ fn screen_share_control_messages_round_trip() {
             codec_profile: Some("avc1.640028".to_string()),
         },
         ControlMessage::CapabilitiesUpdated(ServerCapabilities {
+            max_upload_bytes: Some(5 << 30),
             racing: true,
             draw: false,
             chickens: true,

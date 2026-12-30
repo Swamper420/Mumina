@@ -1,5 +1,5 @@
 //! What a SuperUser does with the server itself: settings, statistics, backups, cleaning up,
-//! restarts and updates (`StreamKind::ServerAdmin`, see `docs/adr/0024-superuser.md`).
+//! restarts and updates (`StreamKind::ServerAdmin`, see `docs/adr/0025-superuser.md`).
 
 pub(crate) mod backup;
 mod chores;

@@ -265,7 +265,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/mumina-server" "target/${{ matrix.target }}/release/mumina-update" dist/mumina-server/
           grep -m1 '^version' Cargo.toml | cut -d'"' -f2 > dist/mumina-server/VERSION
           cp deploy/mumina-server.service deploy/mumina-server.toml.example deploy/Dockerfile \
-            deploy/mumina-update.service deploy/mumina-update.timer dist/mumina-server/deploy/
+            deploy/mumina-update.service deploy/mumina-update.timer deploy/mumina-update.path dist/mumina-server/deploy/
           cp docs/DEPLOYMENT.md dist/mumina-server/
           tar -C dist -czf "mumina-server-linux-${{ matrix.arch }}.tar.gz" mumina-server
 

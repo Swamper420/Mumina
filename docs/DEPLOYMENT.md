@@ -63,7 +63,7 @@ This creates:
 ```text
 mumina://<your-host-or-ip>:7474?invite=<token>#sha256:<64-hex-chars>
 ```
-Start the server (§4), put your host name or address into the link, and open or paste it in Mumina under **Connect**. You are now the admin, and the link has pinned the server's certificate.
+Start the server (§4), put your host name or address into the link, and open or paste it in Mumina under **Connect**. You are now an admin and the server's **SuperUser**, and the link has pinned the server's certificate.
 
 There is no server password. Invite everyone else under **Settings → Members & Invites**. Each invite works once unless you allow more uses. To use your account on a second device, choose **Settings → Account & Devices → Link New Device** and type the code there.
 
@@ -74,6 +74,7 @@ sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-serve
 sudo -u mumina mumina-server invite create --config /var/lib/mumina/mumina-server.toml --recover <username>
 sudo -u mumina mumina-server account list --config /var/lib/mumina/mumina-server.toml
 sudo -u mumina mumina-server account set-role --config /var/lib/mumina/mumina-server.toml <username> admin
+sudo -u mumina mumina-server account set-superuser --config /var/lib/mumina/mumina-server.toml <username>
 sudo -u mumina mumina-server account ban --config /var/lib/mumina/mumina-server.toml <username>
 sudo -u mumina mumina-server account unban --config /var/lib/mumina/mumina-server.toml <username>
 sudo -u mumina mumina-server account sign-out --config /var/lib/mumina/mumina-server.toml <username>
@@ -82,6 +83,15 @@ sudo -u mumina mumina-server account sign-out --config /var/lib/mumina/mumina-se
 `ban` keeps somebody out until `unban`. `sign-out` removes all their devices and the invites they made, for example after a phone was stolen; let them back in with `invite create --recover`. A running server applies both within about two seconds.
 
 `--recover` lets somebody who lost all their devices back into their account. `--role admin` or `--role bot` makes other kinds of accounts, and `--max-uses` and `--expires` change the limits. Set `public_host` in the config to leave out `--host`.
+
+### 2.0 Running the server from the app
+
+A SuperUser finds **Settings → Server** in the desktop and Android app. It has the server's settings, memory, storage, statistics, backups, updates, restarts, the music bot's settings and a list of current problems. Every change is written to the change log there.
+
+- **Existing servers:** updating makes nobody a SuperUser. Give it to yourself once with `account set-superuser`, as above. `--remove` takes it away.
+- Admins still do the moderation. They cannot see the Server pages or change a SuperUser's account.
+- Settings are saved in `mumina-server.toml`, with your comments kept. You can still edit the file; restart the server afterwards. `listen_addr`, `data_dir` and the certificate paths can only be changed there.
+- **Memory.** `[memory] total_mb` is how much RAM the server may use for things people open often: messages, files, previews and the database. The default is 128 MB. If the machine has RAM to spare, raise it under **Server → Memory**, which also shows how well each cache works. It fills up only as things are used.
 
 To inspect storage while the server runs, use the read-only command below.
 
@@ -156,10 +166,13 @@ every install:
 
 ```bash
 sudo ln -sf /opt/mumina-server/mumina-update /usr/local/bin/mumina-update   # bot-only host: /opt/mumina-bot/mumina-update
-sudo cp /opt/mumina-server/deploy/mumina-update.service /opt/mumina-server/deploy/mumina-update.timer /etc/systemd/system/
+sudo cp /opt/mumina-server/deploy/mumina-update.{service,timer,path} /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now mumina-update.timer
+sudo systemctl enable --now mumina-update.timer mumina-update.path   # bot-only host: only the timer
 ```
+
+`mumina-update.path` starts an update as soon as the server asks for it. Servers installed before it
+existed work without it, but then **Update now** in the app can take up to 15 minutes to start.
 
 - **What it does.** Every 15 minutes it checks the latest GitHub release (pre-releases are
   skipped). For each bundle installed in `/opt/mumina-server` or `/opt/mumina-bot`, it:
@@ -167,8 +180,14 @@ sudo systemctl enable --now mumina-update.timer
   2. verifies its Minisign signature against the release key built into `mumina-update`;
   3. unpacks it next to the old one (`/opt/mumina-server-releases/<version>/`);
   4. switches `/opt/mumina-server` to the new release and restarts the services that were running.
-- **Updates install right away.** People in voice are dropped for a few seconds while the server
-  restarts. Desktop clients reconnect on their own. After a protocol change, they show an
+- **When updates install.** Under **Settings → Server → Updates** (or `[updates] mode`), choose
+  - *When nobody is in voice* (`when_idle`, the default): once no one has been in a voice channel for
+    two minutes;
+  - *Only when a SuperUser does it* (`manual`): with the **Update now** button.
+
+  This needs a running server that has these settings. An older or stopped server, and a machine
+  with only bots, is updated as soon as a release is found.
+- **During an update** people are dropped for a few seconds while the server restarts. Desktop clients reconnect on their own. After a protocol change, they show an
   **Update & Restart** banner instead.
 - **Rollback.** If a restarted service stops or restarts within 10 seconds, the previous release
   is switched back in and restarted, and that version is skipped from then on. The previous
@@ -176,10 +195,12 @@ sudo systemctl enable --now mumina-update.timer
 - **Bots follow the server.** When a bot finds that the server speaks a newer protocol, it exits
   with status 75. Its unit then starts `mumina-update.service` immediately.
 - **Manual use.** `sudo mumina-update --check` reports what would change, `sudo systemctl start
-  mumina-update.service` updates now, and `journalctl -u mumina-update` shows what happened.
+  mumina-update.service` looks for updates now (a running server still decides when they install), and `journalctl -u mumina-update` shows what happened.
   `--force` retries a version that was rolled back.
 - **Turning it off.** `sudo systemctl disable --now mumina-update.timer`. Bots can still start
   `mumina-update.service` after a protocol change; delete or mask the service to stop that too.
+- **Another data directory.** If it is not `/var/lib/mumina`, add `--control-file
+  <data_dir>/update/request` to `ExecStart=` and change `PathChanged=` in `mumina-update.path`.
 - **Other layouts.** `--server-dir`, `--bot-dir`, `--server-units` and `--bot-units` (add them to
   `ExecStart=` in the service) point it at other paths and units.
 
@@ -189,6 +210,25 @@ release on the first run. Docker deployments are not covered: pull a new image i
 ---
 
 ## 5. Backups & Restores
+
+### 5.1 Backups the server makes
+
+The server backs up its database, keys and configuration every day while it runs, and keeps the newest 5. Before it installs an update it makes another one. Change this under **Settings → Server → Backups** or in `[backups]`. Each backup is a folder in `/var/lib/mumina/backups`, readable only by the server's user.
+
+```bash
+sudo -u mumina mumina-server backup create --config /var/lib/mumina/mumina-server.toml
+sudo -u mumina mumina-server backup list --config /var/lib/mumina/mumina-server.toml
+
+# Go back to one. The database you have now is kept next to it.
+sudo systemctl stop mumina-server
+sudo -u mumina mumina-server backup restore --config /var/lib/mumina/mumina-server.toml <name>
+sudo systemctl start mumina-server
+```
+
+- **Uploaded files are not included.** Files deleted since the backup stay gone after a restore.
+- **They are on the same disk.** Against a broken disk, copy `backups/` and `media/` to another machine, for example with `rsync`. Both can be copied while the server runs. A backup contains the keys, so keep the copy private.
+
+### 5.2 Copying everything yourself
 
 All persistent state lives inside `/var/lib/mumina`. Stop the service (or snapshot cleanly with `sqlite3 /var/lib/mumina/mumina.db ".backup ..."`) before copying:
 - `mumina-server.toml`

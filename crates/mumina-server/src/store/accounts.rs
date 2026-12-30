@@ -68,7 +68,7 @@ pub(super) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     add_columns(conn)
 }
 
-/// Columns that older databases lack: `muted_at_ms` before v9.3, `superuser` before v10.2.
+/// Columns that older databases lack: `muted_at_ms` before v9.3, `superuser` before v10.3.
 pub(crate) fn add_columns(conn: &Connection) -> rusqlite::Result<()> {
     for (name, kind) in [
         ("muted_at_ms", "INTEGER"),
