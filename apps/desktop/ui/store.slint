@@ -78,6 +78,11 @@ export struct PendingAttachment {
     has-preview: bool,
     // Over the server's upload limit or not playable (see `attachment-warning`).
     warning: bool,
+    can-edit: bool,
+    edited: bool,
+    // A video being converted, 0 to 1.
+    busy: bool,
+    progress: float,
 }
 
 /// An `@username` completion offered while typing a mention.
@@ -262,6 +267,10 @@ export global Store {
     in-out property <int> editing-index: -1;
     in property <string> attachment-name;
     in property <string> attachment-warning;
+    // What is being converted.
+    in property <string> attachment-status;
+    // The attachment that could be much smaller, -1: none.
+    in property <int> attachment-offer: -1;
     in property <[PendingAttachment]> pending-attachments;
     in property <bool> uploading;
     in property <string> upload-text;
@@ -375,6 +384,9 @@ export global Store {
     callback paste-attachment() -> bool;
     callback clear-attachment();
     callback remove-attachment(int);
+    // The second is true to start with a smaller size.
+    callback edit-attachment(int, bool);
+    callback stop-attachment-edit(int);
     in property <string> reply-label;
     in property <bool> showing-pins;
     in-out property <int> composer-focus;

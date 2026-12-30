@@ -23,7 +23,6 @@ default = ["games"]
 # Racing, Draw & Guess and Chickens, each in its own window behind the Arcade menu. Without it
 # (Android, `cargo run-core`) no game crate is built.
 games = [
-    "dep:ab_glyph",
     "dep:mumina-chicken",
     "dep:mumina-draw",
     "dep:mumina-games-client",
@@ -34,7 +33,7 @@ games = [
 preview = ["mumina-desktop-ui/preview", "mumina-games-ui?/preview"]
 
 [dependencies]
-ab_glyph = { version = "0.2", optional = true }
+ab_glyph = "0.2"
 jiff = "1"
 directories.workspace = true
 fontique = "0.12"
@@ -47,6 +46,7 @@ mumina-desktop-ui = { path = "ui" }
 mumina-draw = { workspace = true, optional = true }
 mumina-games-client = { workspace = true, optional = true }
 mumina-games-ui = { path = "games-ui", optional = true }
+mumina-photo.workspace = true
 mumina-protocol.workspace = true
 mumina-racing = { workspace = true, optional = true }
 mumina-update = { workspace = true, features = ["client"] }
@@ -99,6 +99,7 @@ windows = { version = "0.62", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+tempfile = "3.27"
 bytes.workspace = true
 mumina-video.workspace = true
 

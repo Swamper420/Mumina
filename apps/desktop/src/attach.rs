@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::app::MainPresenter;
 use crate::chat::{delivery, format_bytes};
 use crate::clipboard::paste_kind;
-use crate::staged::{self, Pending, Source};
+use crate::staged::{self, Pending};
 use crate::{MediaState, pixels};
 
 /// Inline preview bounds (physical pixels of the decoded thumbnail).
@@ -297,8 +297,8 @@ pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outg
                             let _ = tx.send(Some((idx, item_name.clone(), p)));
                         })),
                     };
-                    let meta = match &item.source {
-                        Source::File(path) => {
+                    let meta = match (&item.source, item.source.path()) {
+                        (_, Some(path)) => {
                             batch
                                 .upload_media_file_with_progress(
                                     channel,
@@ -309,13 +309,16 @@ pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outg
                                 .await?
                                 .meta
                         }
-                        Source::Bytes(bytes) => {
+                        (source, None) => {
+                            let bytes = source
+                                .read()
+                                .map_err(mumina_client_core::ClientError::MediaError)?;
                             batch
                                 .upload_media_bytes(
                                     channel,
                                     item.name.clone(),
                                     item.mime.clone(),
-                                    bytes.clone(),
+                                    bytes.to_vec(),
                                 )
                                 .await?
                         }

@@ -2,11 +2,9 @@
 //! showing the secret word and drawer above the full 1200×900 canvas.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
 use directories::UserDirs;
-use fontique::{Collection, CollectionOptions, FontWeight, GenericFamily, QueryFont};
 use image::{ImageBuffer, Rgba, RgbaImage};
 use jiff::ZonedDateTime;
 
@@ -14,36 +12,6 @@ use mumina_draw::surface::{H, W};
 
 /// Height of the Dark Aero word banner above the 1200×900 canvas.
 const BANNER_H: u32 = 84;
-
-/// Cached system sans-serif font bytes + face index (`None` if no system font was found).
-fn system_font() -> Option<(&'static [u8], u32)> {
-    static FONT: OnceLock<Option<(Vec<u8>, u32)>> = OnceLock::new();
-    FONT.get_or_init(|| {
-        let mut collection = Collection::new(CollectionOptions {
-            shared: false,
-            system_fonts: true,
-        });
-        let mut source_cache = fontique::SourceCache::default();
-        let mut query = collection.query(&mut source_cache);
-        query.set_families([fontique::QueryFamily::Generic(GenericFamily::SansSerif)]);
-        query.set_attributes(fontique::Attributes {
-            weight: FontWeight::BOLD,
-            ..Default::default()
-        });
-        let mut chosen: Option<(Vec<u8>, u32)> = None;
-        query.matches_with(|font: &QueryFont| {
-            let bytes = font.blob.data().to_vec();
-            if FontRef::try_from_slice_and_index(&bytes, font.index).is_ok() {
-                chosen = Some((bytes, font.index));
-                return fontique::QueryStatus::Stop;
-            }
-            fontique::QueryStatus::Continue
-        });
-        chosen
-    })
-    .as_ref()
-    .map(|(b, idx)| (b.as_slice(), *idx))
-}
 
 /// Alpha-blend `color` with coverage `alpha` (`0.0..=1.0`) onto `img` at `(x, y)`.
 fn blend_px(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
@@ -64,7 +32,7 @@ fn blend_px(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], alpha: f32) {
 }
 
 /// Measure the advance width of `text` at `scale` pixels.
-fn measure_text(font: &FontRef<'_>, text: &str, scale: PxScale) -> f32 {
+fn measure_text(font: &FontArc, text: &str, scale: PxScale) -> f32 {
     let scaled = font.as_scaled(scale);
     let mut x = 0.0f32;
     let mut prev = None;
@@ -82,7 +50,7 @@ fn measure_text(font: &FontRef<'_>, text: &str, scale: PxScale) -> f32 {
 /// Draw anti-aliased `text` with baseline at `(x, baseline_y)`.
 fn draw_text(
     img: &mut RgbaImage,
-    font: &FontRef<'_>,
+    font: &FontArc,
     text: &str,
     x: f32,
     baseline_y: f32,
@@ -153,9 +121,7 @@ pub fn compose_round_image(
     }
 
     // 2. Render word + metadata onto the banner when a system font is available.
-    if let Some((font_bytes, index)) = system_font()
-        && let Ok(font) = FontRef::try_from_slice_and_index(font_bytes, index)
-    {
+    if let Some(font) = crate::fonts::bold_sans().first() {
         let right_label = if drawer.is_empty() {
             "Mumina · Draw & Guess".to_string()
         } else {
@@ -163,8 +129,8 @@ pub fn compose_round_image(
         };
         let sub_scale = PxScale::from(18.0);
         let brand_scale = PxScale::from(14.0);
-        let right_w = measure_text(&font, &right_label, sub_scale).max(measure_text(
-            &font,
+        let right_w = measure_text(font, &right_label, sub_scale).max(measure_text(
+            font,
             "Mumina · Draw & Guess",
             brand_scale,
         ));
@@ -174,7 +140,7 @@ pub fn compose_round_image(
         let right_pad = 28.0f32;
         let max_word_w = (w as f32 - left_pad - right_pad - right_w - 32.0).max(320.0);
         let mut word_px = 38.0f32;
-        while word_px > 18.0 && measure_text(&font, word, PxScale::from(word_px)) > max_word_w {
+        while word_px > 18.0 && measure_text(font, word, PxScale::from(word_px)) > max_word_w {
             word_px -= 2.0;
         }
         let word_scale = PxScale::from(word_px);
@@ -184,7 +150,7 @@ pub fn compose_round_image(
         // Subtle drop shadow under the word for crisp legibility.
         draw_text(
             &mut img,
-            &font,
+            font,
             word,
             left_pad,
             word_baseline + 2.0,
@@ -193,7 +159,7 @@ pub fn compose_round_image(
         );
         draw_text(
             &mut img,
-            &font,
+            font,
             word,
             left_pad,
             word_baseline,
@@ -202,10 +168,10 @@ pub fn compose_round_image(
         );
 
         if drawer.is_empty() {
-            let rx = w as f32 - right_pad - measure_text(&font, &right_label, sub_scale);
+            let rx = w as f32 - right_pad - measure_text(font, &right_label, sub_scale);
             draw_text(
                 &mut img,
-                &font,
+                font,
                 &right_label,
                 rx,
                 48.0,
@@ -213,10 +179,10 @@ pub fn compose_round_image(
                 [146, 178, 208],
             );
         } else {
-            let rx1 = w as f32 - right_pad - measure_text(&font, &right_label, sub_scale);
+            let rx1 = w as f32 - right_pad - measure_text(font, &right_label, sub_scale);
             draw_text(
                 &mut img,
-                &font,
+                font,
                 &right_label,
                 rx1,
                 37.0,
@@ -224,10 +190,10 @@ pub fn compose_round_image(
                 [168, 206, 238],
             );
             let brand = "Mumina · Draw & Guess";
-            let rx2 = w as f32 - right_pad - measure_text(&font, brand, brand_scale);
+            let rx2 = w as f32 - right_pad - measure_text(font, brand, brand_scale);
             draw_text(
                 &mut img,
-                &font,
+                font,
                 brand,
                 rx2,
                 60.0,

@@ -41,6 +41,21 @@ const VIEWER: SourceLimits = SourceLimits {
     container: true,
 };
 
+impl SourceLimits {
+    fn image(self) -> image::Limits {
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(self.side);
+        limits.max_image_height = Some(self.side);
+        limits.max_alloc = Some(self.alloc);
+        limits
+    }
+}
+
+/// For pictures someone opens on purpose.
+pub fn viewer_limits() -> image::Limits {
+    VIEWER.image()
+}
+
 /// Download a media blob and decode it into an RGBA pixel buffer fitted to `max_w`x`max_h`.
 pub async fn download_decoded(
     ctrl: &ClientController,
@@ -104,11 +119,7 @@ fn decode_bounded(
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(source.side);
-    limits.max_image_height = Some(source.side);
-    limits.max_alloc = Some(source.alloc);
-    let rust_err = match mumina_photo::decode_upright(reader, limits) {
+    let rust_err = match mumina_photo::decode_upright(reader, source.image()) {
         Ok((mut img, _)) => {
             let (w, h) = img.dimensions();
             if w > max_w || h > max_h {

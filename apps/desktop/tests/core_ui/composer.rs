@@ -87,6 +87,7 @@ fn composer_previews_mentions_and_emoji() {
                 preview: picture(256, 192, [90, 160, 230]),
                 has_preview: true,
                 warning: false,
+                ..PendingAttachment::default()
             },
             PendingAttachment {
                 name: "clip.mp4".into(),
@@ -95,6 +96,7 @@ fn composer_previews_mentions_and_emoji() {
                 preview: picture(256, 144, [230, 90, 120]),
                 has_preview: true,
                 warning: false,
+                ..PendingAttachment::default()
             },
             PendingAttachment {
                 name: "notes.zip".into(),

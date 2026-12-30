@@ -91,6 +91,15 @@ impl Editor {
         }
     }
 
+    /// Go on with changes made earlier to the same picture.
+    #[must_use]
+    pub fn resume(mut self, doc: Document) -> Self {
+        if doc.size() == self.doc.size() {
+            self.doc = doc;
+        }
+        self
+    }
+
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.doc

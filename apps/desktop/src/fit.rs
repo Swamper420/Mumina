@@ -7,11 +7,13 @@ use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowE
 use slint::{LogicalPosition, ModelRc, PhysicalSize, SharedString};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 mod account;
 mod badges;
 mod chat;
 mod clipboard;
+mod editors;
 mod files;
 mod full_video;
 #[cfg(feature = "games")]
@@ -21,11 +23,53 @@ mod music;
 mod readme;
 mod server;
 
-struct Headless(Rc<MinimalSoftwareWindow>);
+type Events = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+
+struct Headless {
+    window: Rc<MinimalSoftwareWindow>,
+    /// Slint takes the first proxy for the whole process, but every test has a thread and events
+    /// of its own: that first one stays out.
+    started: Cell<bool>,
+}
+
+struct Proxy(Events);
+
+impl platform::EventLoopProxy for Proxy {
+    fn quit_event_loop(&self) -> Result<(), slint::EventLoopError> {
+        Ok(())
+    }
+
+    fn invoke_from_event_loop(
+        &self,
+        event: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), slint::EventLoopError> {
+        self.0.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+thread_local! {
+    static EVENTS: Events = Events::default();
+}
+
+/// What background work has sent to the UI since the last time.
+pub fn run_events() {
+    platform::update_timers_and_animations();
+    let events = EVENTS.with(|e| std::mem::take(&mut *e.lock().unwrap()));
+    for event in events {
+        event();
+    }
+}
 
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
+        Ok(self.window.clone())
+    }
+
+    fn new_event_loop_proxy(&self) -> Option<Box<dyn platform::EventLoopProxy>> {
+        self.started
+            .replace(true)
+            .then(|| Box::new(Proxy(EVENTS.with(Arc::clone))) as Box<_>)
     }
 
     fn set_clipboard_text(&self, text: &str, kind: platform::Clipboard) {
@@ -62,7 +106,11 @@ struct Screen(Rc<MinimalSoftwareWindow>);
 impl Screen {
     fn new() -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-        platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        platform::set_platform(Box::new(Headless {
+            window: window.clone(),
+            started: Cell::new(false),
+        }))
+        .unwrap();
         Self(window)
     }
 

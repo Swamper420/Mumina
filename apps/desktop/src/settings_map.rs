@@ -209,6 +209,7 @@ pub fn to_data(s: &ClientSettings, devices: &AudioDeviceInventory) -> SettingsDa
         share_forced_encoder: s.screen_share_forced_encoder.clone().into(),
         share_audio: s.screen_share_audio,
         hw_decode: s.video_hardware_decode,
+        remove_hidden_data: s.remove_hidden_data,
         log_level: LOG_LEVELS
             .iter()
             .position(|l| l.eq_ignore_ascii_case(&s.log_level))
@@ -309,6 +310,7 @@ pub fn from_data(
     s.screen_share_forced_encoder = d.share_forced_encoder.trim().to_string();
     s.screen_share_audio = d.share_audio;
     s.video_hardware_decode = d.hw_decode;
+    s.remove_hidden_data = d.remove_hidden_data;
     if let Some(level) = usize::try_from(d.log_level)
         .ok()
         .and_then(|i| LOG_LEVELS.get(i))
@@ -392,6 +394,7 @@ pub fn apply_edits(
         screen_share_forced_encoder,
         screen_share_audio,
         video_hardware_decode,
+        remove_hidden_data,
         log_level
     );
 }

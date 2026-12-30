@@ -17,7 +17,7 @@ pub mod text;
 pub use document::{Document, Frame, HideStyle, Mark, Point, Rect};
 pub use editor::{Editor, Tool, finish};
 pub use output::{Encoded, encode};
-pub use source::{Picture, can_edit, open};
+pub use source::{Picture, can_edit, decode_upright, open};
 
 /// Why a picture could not be opened or written.
 #[derive(Debug, Clone, PartialEq, Eq)]

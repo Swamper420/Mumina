@@ -81,7 +81,9 @@ pub use mumina_protocol::{
     AuthErrorCode, DeviceInfo, FilesPlace, FolderId, InviteInfo, InviteKind, Role, ScreenShareInfo,
     ServerCapabilities, SharedFileDto, VideoCodec, WatchPartyAction, WatchPartyState,
 };
-pub use mumina_video::convert::{Fidelity, Plan, PlanError, Size, VideoPlan, Wish};
+pub use mumina_video::convert::{
+    Codec as VideoFormat, Fidelity, Plan, PlanError, Size, VideoPlan, Wish,
+};
 pub use mumina_video::{
     CodecRuntimeStatus, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderInfo,
     EncoderPreference, GpuSurface, ScreenCapturer, ScreenSource, ScreenSourceKind,

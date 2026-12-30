@@ -19,6 +19,10 @@ const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(400);
 #[derive(Default)]
 pub struct MediaUi {
     pub pending: Vec<crate::staged::Pending>,
+    /// Send was pressed while a video was still being converted.
+    pub send_when_ready: bool,
+    pub photo_editor: Option<crate::photo_editor::Session>,
+    pub video_editor: Option<crate::video_editor::Session>,
     pub lightbox_media: Option<String>,
     pub share: crate::share::ShareUi,
     player: Option<MediaPump>,

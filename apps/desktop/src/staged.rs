@@ -1,47 +1,78 @@
 //! Attachments staged in the composer: the list, preview pictures decoded off the UI thread,
 //! size / compatibility warnings, and the preview strip above the message box.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use mumina_client_core::{MediaCompatibility, check_media_compatibility};
-use slint::{ModelRc, SharedString, VecModel};
+use mumina_client_core::video_edit::{self, EditableVideo, EditedVideo};
+use mumina_client_core::{ClientError, MediaCompatibility, Wish, check_media_compatibility};
+use mumina_photo::Document;
+use slint::SharedString;
+use tokio::sync::watch;
 
+mod look;
+#[cfg(test)]
+mod tests;
+
+use look::{Look, Looks};
+
+use crate::PendingAttachment;
 use crate::app::{MainPresenter, UiState};
 use crate::chat::format_bytes;
-use crate::{PendingAttachment, pixels};
-
-/// Composer preview bounds in physical pixels (tiles are ~96 px wide: 2x for HiDPI).
-const PREVIEW_W: u16 = 256;
-const PREVIEW_H: u16 = 192;
-/// Larger local images are sent without a preview rather than read into memory for one.
-const MAX_IMAGE_PREVIEW_BYTES: u64 = 48 * 1024 * 1024;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Where a staged attachment's bytes come from.
+#[derive(Clone)]
 pub enum Source {
     File(PathBuf),
-    Bytes(Vec<u8>),
+    Bytes(Arc<Vec<u8>>),
+    /// Made by the video editor, deleted with the last copy of this.
+    Edited(Arc<EditedVideo>),
 }
 
-/// An attachment staged in the composer.
-pub struct Pending {
-    id: u64,
-    source: Source,
-    name: String,
-    mime: String,
-    size: u64,
-    preview: Option<slint::Image>,
-}
-
-/// A staged attachment handed to the uploader (`Send`, unlike its preview picture).
+/// The file that is sent. Also what the uploader gets (`Send`, unlike the previews).
+#[derive(Clone)]
 pub struct Upload {
     pub source: Source,
     pub name: String,
     pub mime: String,
     pub size: u64,
+}
+
+/// What someone changed, to go on from there.
+#[derive(Clone)]
+pub enum Edit {
+    Photo(Box<Document>),
+    Video { wish: Wish, compatible: bool },
+}
+
+/// A conversion in the background. Dropping it stops it.
+struct Job {
+    edit: Edit,
+    cancel: Arc<AtomicBool>,
+    progress: Cell<f32>,
+    /// `None` inside: the original is the better file.
+    result: RefCell<Option<Result<Option<Upload>, String>>>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// An attachment staged in the composer.
+pub struct Pending {
+    id: u64,
+    file: Upload,
+    looks: Rc<Looks>,
+    /// Before it was edited, and how it was.
+    original: Option<(Upload, Rc<Looks>, Edit)>,
+    job: Option<Rc<Job>>,
 }
 
 impl Pending {
@@ -51,32 +82,89 @@ impl Pending {
 
     pub fn bytes(name: String, mime: String, bytes: Vec<u8>) -> Self {
         let size = bytes.len() as u64;
-        Self::new(Source::Bytes(bytes), name, mime, size)
+        Self::new(Source::Bytes(Arc::new(bytes)), name, mime, size)
     }
 
     fn new(source: Source, name: String, mime: String, size: u64) -> Self {
         Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            source,
-            name,
-            mime,
-            size,
-            preview: None,
+            file: Upload {
+                source,
+                name,
+                mime,
+                size,
+            },
+            looks: Rc::default(),
+            original: None,
+            job: None,
         }
+    }
+
+    /// The untouched file, and the changes made to it so far.
+    pub fn unedited(&self) -> (&Upload, Option<&Edit>) {
+        match &self.original {
+            Some((file, _, edit)) => (file, Some(edit)),
+            None => (&self.file, None),
+        }
+    }
+
+    /// The video before any editing, if it can be edited.
+    pub fn video(&self) -> Option<Rc<EditableVideo>> {
+        let looks = self.original.as_ref().map_or(&self.looks, |o| &o.1);
+        looks.video.borrow().clone()
+    }
+
+    fn revert(&mut self) {
+        self.job = None;
+        if let Some((file, looks, _)) = self.original.take() {
+            self.file = file;
+            self.looks = looks;
+        }
+    }
+
+    fn replace(&mut self, file: Upload, edit: Edit) {
+        self.revert();
+        let before = std::mem::replace(&mut self.file, file);
+        let looks = std::mem::take(&mut self.looks);
+        self.original = Some((before, looks, edit));
+    }
+
+    fn can_edit(&self) -> bool {
+        self.job.is_none()
+            && match kind_of(&self.file.mime) {
+                1 => self.original.is_some() || self.looks.photo.get(),
+                2 => self.video().is_some(),
+                _ => false,
+            }
+    }
+
+    /// A large video nobody has looked at yet.
+    fn could_shrink(&self, limit: Option<u64>) -> bool {
+        let video = self.video();
+        self.job.is_none()
+            && self.original.is_none()
+            && video.is_some_and(|v| {
+                v.codec.is_some()
+                    && (v.worth_shrinking() || limit.is_some_and(|max| self.file.size > max))
+            })
     }
 
     /// Why this file will not upload or play, if anything.
     fn warning(&self, limit: Option<u64>) -> Option<String> {
+        if self.job.is_some() {
+            return None;
+        }
+        let file = &self.file;
         if let Some(max) = limit
-            && self.size > max
+            && file.size > max
         {
             return Some(format!(
                 "{} is larger than this server's upload limit ({}).",
-                self.name,
+                file.name,
                 format_bytes(max)
             ));
         }
-        match check_media_compatibility(&self.name, &self.mime, self.size) {
+        match check_media_compatibility(&file.name, &file.mime, file.size) {
             MediaCompatibility::IncompatibleMedia { reason } => Some(reason),
             MediaCompatibility::Compatible => None,
         }
@@ -119,16 +207,44 @@ pub fn install(app: &Rc<MainPresenter>) {
         }
         sync(&a);
     });
+    let a = Rc::clone(app);
+    store.on_edit_attachment(move |index, smaller| {
+        let Some((id, kind)) = usize::try_from(index).ok().and_then(|index| {
+            let st = a.model.st.borrow();
+            let p = st.media.pending.get(index).filter(|p| p.can_edit())?;
+            Some((p.id, kind_of(&p.file.mime)))
+        }) else {
+            return;
+        };
+        if kind == 1 {
+            crate::photo_editor::open(&a, id);
+        } else {
+            crate::video_editor::open(&a, id, smaller);
+        }
+    });
+    let a = Rc::clone(app);
+    store.on_stop_attachment_edit(move |index| {
+        if let Ok(index) = usize::try_from(index)
+            && let Some(p) = a.model.st.borrow_mut().media.pending.get_mut(index)
+        {
+            p.revert();
+        }
+        a.model.st.borrow_mut().media.send_when_ready = false;
+        sync(&a);
+    });
 }
 
 pub fn clear(app: &Rc<MainPresenter>) {
-    app.model.st.borrow_mut().media.pending.clear();
+    {
+        let mut st = app.model.st.borrow_mut();
+        st.media.pending.clear();
+        st.media.send_when_ready = false;
+    }
     sync(app);
 }
 
 pub fn add(app: &Rc<MainPresenter>, pending: Pending) {
-    let job = preview_job(&pending);
-    let id = pending.id;
+    let looks = Look::new(&pending);
     {
         let mut st = app.model.st.borrow_mut();
         if st.media.pending.len() >= mumina_protocol::MAX_MESSAGE_ATTACHMENTS {
@@ -142,9 +258,143 @@ pub fn add(app: &Rc<MainPresenter>, pending: Pending) {
         st.media.pending.push(pending);
     }
     sync(app);
-    if let Some(job) = job {
-        start_preview(app, id, job);
+    looks.start(app);
+}
+
+/// Work on the attachment `id` of the draft on screen, if it is still there.
+pub fn with<T>(app: &MainPresenter, id: u64, f: impl FnOnce(&mut Pending) -> T) -> Option<T> {
+    let mut st = app.model.st.borrow_mut();
+    st.media.pending.iter_mut().find(|p| p.id == id).map(f)
+}
+
+/// Send the file as it was.
+pub fn revert(app: &Rc<MainPresenter>, id: u64) {
+    with(app, id, Pending::revert);
+    sync(app);
+}
+
+/// Send `file` instead. False if the attachment is gone.
+pub fn replace(app: &Rc<MainPresenter>, id: u64, file: Upload, edit: Edit) -> bool {
+    let look = with(app, id, |p| {
+        p.replace(file, edit);
+        Look::new(p)
+    });
+    sync(app);
+    look.is_some_and(|look| {
+        look.start(app);
+        true
+    })
+}
+
+/// Convert the video `id` in the background. The original stays until that is done.
+pub fn convert(app: &Rc<MainPresenter>, id: u64, wish: Wish, compatible: bool) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let job = Rc::new(Job {
+        edit: Edit::Video { wish, compatible },
+        cancel: Arc::clone(&cancel),
+        progress: Cell::new(0.0),
+        result: RefCell::default(),
+    });
+    let video = with(app, id, |p| {
+        p.revert();
+        p.job = Some(Rc::clone(&job));
+        p.video()
+    });
+    let Some(video) = video.flatten() else {
+        return;
+    };
+    sync(app);
+    let job = Rc::downgrade(&job);
+    let (tx, mut progress) = watch::channel(0.0);
+    let (weak, seen) = (Rc::downgrade(app), job.clone());
+    let _ = slint::spawn_local(async move {
+        while progress.changed().await.is_ok() {
+            let at = *progress.borrow_and_update();
+            let (Some(app), Some(job)) = (weak.upgrade(), seen.upgrade()) else {
+                break;
+            };
+            job.progress.set(at);
+            sync(&app);
+        }
+    });
+    let video = EditableVideo::clone(&video);
+    app.spawn(
+        video_edit::convert_video(video, wish, compatible, cancel, tx),
+        move |app, result| {
+            // Stopped, removed or edited again: nobody waits for this one.
+            let Some(job) = job.upgrade() else { return };
+            job.result.replace(Some(match result {
+                Ok(Some(video)) => Ok(Some(Upload {
+                    name: file_name(&video.path),
+                    mime: "video/mp4".into(),
+                    size: video.bytes,
+                    source: Source::Edited(Arc::new(video)),
+                })),
+                Ok(None) => Ok(None),
+                Err(ClientError::Cancelled) => return,
+                Err(e) => Err(e.to_string()),
+            }));
+            sync(app);
+        },
+    );
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    let name = path.file_name().unwrap_or("video.mp4".as_ref());
+    name.to_string_lossy().into_owned()
+}
+
+/// Put finished conversions in place.
+fn settle(app: &Rc<MainPresenter>) {
+    let mut looks = Vec::new();
+    let mut failed = None;
+    let mut kept = None;
+    {
+        let mut st = app.model.st.borrow_mut();
+        for p in &mut st.media.pending {
+            let Some(job) = p.job.clone() else { continue };
+            let Some(result) = job.result.take() else {
+                continue;
+            };
+            p.job = None;
+            match result {
+                Ok(Some(file)) => {
+                    p.replace(file, job.edit.clone());
+                    looks.push(Look::new(p));
+                }
+                Ok(None) => kept = Some(p.file.name.clone()),
+                Err(e) => failed = Some(format!("Could not convert {}: {e}", p.file.name)),
+            }
+        }
+        if failed.is_some() {
+            // Not without having seen that this is the original.
+            st.media.send_when_ready = false;
+        }
     }
+    if let Some(name) = kept {
+        app.notice(format!(
+            "{name} would not get smaller, so it stays as it is."
+        ));
+    }
+    if let Some(error) = failed {
+        app.error(error);
+    }
+    for look in looks {
+        look.start(app);
+    }
+}
+
+/// True if Send has to wait for a conversion. The post goes out when it is done.
+pub fn wait_for_edits(app: &Rc<MainPresenter>) -> bool {
+    {
+        let mut st = app.model.st.borrow_mut();
+        if st.media.pending.iter().all(|p| p.job.is_none()) {
+            return false;
+        }
+        st.media.send_when_ready = true;
+    }
+    sync(app);
+    true
 }
 
 /// Hand every staged attachment to the uploader. The tiles stay on screen (their remove buttons
@@ -154,167 +404,85 @@ pub fn take(app: &Rc<MainPresenter>) -> Vec<Upload> {
     let store = app.store();
     store.set_attachment_name(SharedString::new());
     store.set_attachment_warning(SharedString::new());
-    pending
-        .into_iter()
-        .map(|p| Upload {
-            source: p.source,
-            name: p.name,
-            mime: p.mime,
-            size: p.size,
-        })
-        .collect()
+    store.set_attachment_offer(-1);
+    pending.into_iter().map(|p| p.file).collect()
 }
 
 /// Push the staged list onto the composer's preview strip.
-pub fn sync(app: &MainPresenter) {
+pub fn sync(app: &Rc<MainPresenter>) {
+    settle(app);
     let store = app.store();
-    let st = app.model.st.borrow();
-    let list = &st.media.pending;
-    let limit = st.snap.as_ref().and_then(|s| s.max_upload_bytes);
-    let mut first_warning = None;
-    let tiles: Vec<PendingAttachment> = list
-        .iter()
-        .map(|p| {
-            let warning = p.warning(limit);
-            let warned = warning.is_some();
-            if first_warning.is_none() {
-                first_warning = warning;
-            }
-            PendingAttachment {
-                name: p.name.clone().into(),
-                size: format_bytes(p.size).into(),
-                kind: kind_of(&p.mime),
-                has_preview: p.preview.is_some(),
-                preview: p.preview.clone().unwrap_or_default(),
-                warning: warned,
-            }
-        })
-        .collect();
-    store.set_attachment_name(summary(list).into());
-    store.set_attachment_warning(first_warning.unwrap_or_default().into());
-    store.set_pending_attachments(ModelRc::new(VecModel::from(tiles)));
+    let send = {
+        let mut st = app.model.st.borrow_mut();
+        let limit = st.snap.as_ref().and_then(|s| s.max_upload_bytes);
+        let waiting = st.media.send_when_ready;
+        let list = &st.media.pending;
+        let tiles = list.iter().map(|p| tile(p, limit)).collect();
+        let warning = list.iter().find_map(|p| p.warning(limit));
+        let offer = list.iter().position(|p| p.could_shrink(limit));
+        let offer_text = offer.map(|i| {
+            let file = &list[i].file;
+            format!("{} is large ({}).", file.name, format_bytes(file.size))
+        });
+        store.set_attachment_name(summary(list).into());
+        store.set_attachment_status(status(list, waiting).into());
+        store.set_attachment_warning(warning.or(offer_text).unwrap_or_default().into());
+        store.set_attachment_offer(offer.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1));
+        crate::ui_util::sync_model_prop(
+            store.get_pending_attachments(),
+            |m| store.set_pending_attachments(m),
+            tiles,
+        );
+        let send = waiting && list.iter().all(|p| p.job.is_none());
+        st.media.send_when_ready &= !send;
+        send && !st.media.pending.is_empty()
+    };
+    if send {
+        store.invoke_send_message();
+    }
+}
+
+fn tile(p: &Pending, limit: Option<u64>) -> PendingAttachment {
+    let preview = p.looks.preview.borrow().clone();
+    PendingAttachment {
+        name: p.file.name.clone().into(),
+        size: format_bytes(p.file.size).into(),
+        kind: kind_of(&p.file.mime),
+        has_preview: preview.is_some(),
+        preview: preview.unwrap_or_default(),
+        warning: p.warning(limit).is_some(),
+        can_edit: p.can_edit(),
+        edited: p.original.is_some(),
+        busy: p.job.is_some(),
+        progress: p.job.as_ref().map_or(0.0, |job| job.progress.get()),
+    }
+}
+
+/// What is being converted, and what happens then.
+fn status(list: &[Pending], send_when_ready: bool) -> String {
+    let mut jobs = list.iter().filter_map(|p| Some((p, p.job.as_ref()?)));
+    let Some((p, job)) = jobs.next() else {
+        return String::new();
+    };
+    let done = (job.progress.get().clamp(0.0, 1.0) * 100.0).round();
+    let more = jobs.count();
+    let what = if more == 0 {
+        format!("Converting {} ({done}%)", p.file.name)
+    } else {
+        format!("Converting {} ({done}%) and {more} more", p.file.name)
+    };
+    if send_when_ready {
+        format!("{what}. Your message is sent when it is done.")
+    } else {
+        what
+    }
 }
 
 fn summary(list: &[Pending]) -> String {
-    let total: u64 = list.iter().map(|p| p.size).sum();
+    let total: u64 = list.iter().map(|p| p.file.size).sum();
     match list {
         [] => String::new(),
-        [one] => format!("{} ({})", one.name, format_bytes(total)),
+        [one] => format!("{} ({})", one.file.name, format_bytes(total)),
         _ => format!("{} files ({})", list.len(), format_bytes(total)),
-    }
-}
-
-type PreviewJob = Box<dyn FnOnce() -> Result<pixels::Rgba, String> + Send>;
-
-/// Decode a preview of an image (any size the decoder handles) or the first meaningful frame of
-/// a local video. Other files get an icon tile.
-fn preview_job(p: &Pending) -> Option<PreviewJob> {
-    match (kind_of(&p.mime), &p.source) {
-        (1, _) if p.size > MAX_IMAGE_PREVIEW_BYTES => None,
-        (1, Source::Bytes(bytes)) => {
-            let bytes = bytes.clone();
-            Some(Box::new(move || {
-                pixels::decode_image(&bytes, PREVIEW_W.into(), PREVIEW_H.into())
-            }))
-        }
-        (1, Source::File(path)) => {
-            let path = path.clone();
-            Some(Box::new(move || {
-                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                pixels::decode_image(&bytes, PREVIEW_W.into(), PREVIEW_H.into())
-            }))
-        }
-        (2, Source::File(path)) => {
-            let path = path.clone();
-            Some(Box::new(move || {
-                let (w, h, rgba) = mumina_client_core::decode_local_video_preview_rgba(
-                    &path, PREVIEW_W, PREVIEW_H,
-                )?;
-                pixels::rgba_from_bytes(&rgba, w, h).ok_or_else(|| "empty video frame".into())
-            }))
-        }
-        _ => None,
-    }
-}
-
-fn start_preview(app: &Rc<MainPresenter>, id: u64, job: PreviewJob) {
-    app.spawn(
-        async move {
-            tokio::task::spawn_blocking(job)
-                .await
-                .map_err(|e| e.to_string())?
-        },
-        move |app, res: Result<pixels::Rgba, String>| {
-            let image = match res {
-                Ok(buf) => slint::Image::from_rgba8(buf),
-                Err(e) => {
-                    tracing::debug!("composer preview failed: {e}");
-                    return;
-                }
-            };
-            {
-                let mut st = app.model.st.borrow_mut();
-                // Removed or already sent: nothing to show.
-                let Some(p) = st.media.pending.iter_mut().find(|p| p.id == id) else {
-                    return;
-                };
-                p.preview = Some(image);
-            }
-            sync(app);
-        },
-    );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tiles_kinds_and_summaries() {
-        assert_eq!(kind_of("IMAGE/PNG"), 1);
-        assert_eq!(kind_of("video/mp4"), 2);
-        assert_eq!(kind_of("audio/ogg"), 3);
-        assert_eq!(kind_of("application/zip"), 4);
-
-        let a = Pending::bytes("a.png".into(), "image/png".into(), vec![0; 1024]);
-        let b = Pending::file(
-            "b.zip".into(),
-            "b.zip".into(),
-            "application/zip".into(),
-            1024,
-        );
-        assert_ne!(a.id, b.id);
-        assert!(summary(&[]).is_empty());
-        assert!(summary(std::slice::from_ref(&a)).starts_with("a.png ("));
-        assert!(summary(&[a, b]).starts_with("2 files ("));
-    }
-
-    #[test]
-    fn previews_only_for_pictures_and_local_videos() {
-        let image = Pending::bytes("a.png".into(), "image/png".into(), vec![1, 2, 3]);
-        let huge = Pending::file(
-            "big.png".into(),
-            "big.png".into(),
-            "image/png".into(),
-            MAX_IMAGE_PREVIEW_BYTES + 1,
-        );
-        let video = Pending::file("v.mp4".into(), "v.mp4".into(), "video/mp4".into(), 10);
-        let pasted_video = Pending::bytes("v.mp4".into(), "video/mp4".into(), vec![0; 10]);
-        let other = Pending::file("x.zip".into(), "x.zip".into(), "application/zip".into(), 1);
-        assert!(preview_job(&image).is_some());
-        assert!(preview_job(&huge).is_none());
-        assert!(preview_job(&video).is_some());
-        assert!(preview_job(&pasted_video).is_none());
-        assert!(preview_job(&other).is_none());
-        // A bogus picture fails cleanly instead of panicking.
-        assert!(preview_job(&image).unwrap()().is_err());
-    }
-
-    #[test]
-    fn warnings_flag_oversized_files() {
-        let p = Pending::bytes("a.png".into(), "image/png".into(), vec![0; 2048]);
-        assert!(p.warning(Some(1024)).is_some());
-        assert!(p.warning(Some(4096)).is_none());
-        assert!(p.warning(None).is_none());
     }
 }
