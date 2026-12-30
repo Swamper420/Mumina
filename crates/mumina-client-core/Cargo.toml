@@ -31,7 +31,7 @@ toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = "=0.12.3"
+ashpd = "=0.14.3"
 futures-util = "0.3"
 # Native X11 clipboard reads (pure Rust; already in the tree through Slint/winit).
 x11rb = { version = "0.14", default-features = false }
