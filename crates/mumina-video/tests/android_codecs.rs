@@ -5,7 +5,6 @@
 //! Without the Activity nobody lists the codecs, so the system picks them, unless
 //! `MUMINA_ENCODERS` or `MUMINA_DECODERS` hold lines as described at `mediacodec::catalog::parse`.
 #![cfg(target_os = "android")]
-#![allow(unsafe_code)] // Starts the binder threads, see `start_binder`.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,10 @@ use mumina_video::{
     CapturedFrame, DecodeTarget, DecodedPicture, DecodedPixelFormat, EncoderPreference, GpuSurface,
     H264Decoder, H264Encoder, H264EncoderConfig, PixelFormat,
 };
+
+#[path = "common/binder.rs"]
+mod binder;
+use binder::start_binder;
 
 struct Listed;
 
@@ -119,29 +122,6 @@ fn check_quarters(picture: &DecodedPicture) {
             "{got:?} instead of {want:?} at {x},{y} of {w} × {h}"
         );
     }
-}
-
-/// Codecs answer through binder threads. Every app has them, a plain executable doesn't.
-fn start_binder() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        // SAFETY: both functions are part of libbinder_ndk with these signatures.
-        unsafe {
-            let library = libc::dlopen(c"libbinder_ndk.so".as_ptr(), libc::RTLD_NOW);
-            assert!(!library.is_null(), "no libbinder_ndk");
-            let find = |name: &std::ffi::CStr| {
-                let found = libc::dlsym(library, name.as_ptr());
-                assert!(!found.is_null(), "no {name:?}");
-                found
-            };
-            let limit: extern "C" fn(u32) -> bool =
-                std::mem::transmute(find(c"ABinderProcess_setThreadPoolMaxThreadCount"));
-            let start: extern "C" fn() =
-                std::mem::transmute(find(c"ABinderProcess_startThreadPool"));
-            limit(4);
-            start();
-        }
-    });
 }
 
 fn encoders() -> Vec<String> {

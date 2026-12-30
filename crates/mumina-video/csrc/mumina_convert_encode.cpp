@@ -140,7 +140,11 @@ bool convert_encoder_open(MfcEncoder *e, const char *full_name, bool plain, int 
     ctx->color_primaries = sd ? AVCOL_PRI_SMPTE170M : AVCOL_PRI_BT709;
     ctx->color_trc = AVCOL_TRC_BT709;
     ctx->color_range = AVCOL_RANGE_MPEG;
-    ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER; // MP4 keeps the codec's setup in its index
+    // MP4 keeps the codec's setup in its index. MediaCodec only knows it after encoding something,
+    // and asking for it early can hang; `adopt_setup` finds it in the first picture.
+    if (!has(name, "_mediacodec")) {
+        ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    }
     if (codec->id == AV_CODEC_ID_HEVC) {
         ctx->codec_tag = MKTAG('h', 'v', 'c', '1'); // Apple plays no other
     }

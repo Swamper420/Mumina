@@ -366,7 +366,7 @@ static bool adopt_setup(Job *j, const AVPacket *first) {
         at = next;
     }
     if (sets < (hevc ? 3 : 2)) {
-        return true; // only in the index, so there is nothing to disagree with
+        return par->extradata_size > 0; // nothing in the stream that could disagree
     }
     uint8_t *copy = static_cast<uint8_t *>(p_av_malloc(setup.size() + AV_INPUT_BUFFER_PADDING_SIZE));
     if (!copy) {
@@ -508,8 +508,8 @@ static int write_packets(Job *j, AVCodecContext *ctx, AVStream *to, char *err, i
         j->enc_pkt->time_base = ctx->time_base;
         if (!j->header && ctx == j->enc.ctx) {
             if (!adopt_setup(j, j->enc_pkt)) {
-                copy_err(err, errlen, "out of memory");
-                return AVERROR(ENOMEM);
+                copy_err(err, errlen, "the encoder did not say how to play its video");
+                return AVERROR_INVALIDDATA;
             }
             ret = write_header(j, err, errlen);
             for (AVPacket *&p : j->early) {
