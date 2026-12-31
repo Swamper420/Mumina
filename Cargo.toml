@@ -2,6 +2,11 @@
 resolver = "3"
 members = [
     "crates/mumina-protocol",
+    "crates/mumina-arcade",
+    "crates/mumina-arcade-host",
+    "crates/mumina-arcade-gpu",
+    "crates/mumina-arcade-sdk",
+    "crates/mumina-arcade-tool",
     "crates/mumina-racing",
     "crates/mumina-chicken",
     "crates/mumina-draw",
@@ -41,6 +46,9 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 # Internal crates
 mumina-protocol = { path = "crates/mumina-protocol" }
+mumina-arcade = { path = "crates/mumina-arcade" }
+mumina-arcade-gpu = { path = "crates/mumina-arcade-gpu" }
+mumina-arcade-host = { path = "crates/mumina-arcade-host" }
 mumina-racing = { path = "crates/mumina-racing" }
 mumina-chicken = { path = "crates/mumina-chicken" }
 mumina-draw = { path = "crates/mumina-draw" }
@@ -78,6 +86,10 @@ rand = "0.10"
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"
+
+# Graphics of arcade games
+wgpu = { version = "31", default-features = false }
+wgpu-types = { version = "31", default-features = false, features = ["serde", "std"] }
 
 # Networking & async
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

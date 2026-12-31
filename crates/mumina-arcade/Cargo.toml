@@ -1,0 +1,27 @@
+[package]
+name = "mumina-arcade"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What Mumina and its arcade games agree on: manifest, game file, streams and sandbox calls (no I/O)"
+
+[lints]
+workspace = true
+
+[features]
+default = ["package"]
+# Read and write `.mgame` files. Games themselves don't need it.
+package = ["dep:flate2", "dep:sha2"]
+# Drawing with the graphics card.
+gpu = ["dep:wgpu-types"]
+
+[dependencies]
+ciborium.workspace = true
+flate2 = { workspace = true, optional = true }
+serde.workspace = true
+serde_bytes = "0.11"
+sha2 = { workspace = true, optional = true }
+thiserror.workspace = true
+# The vocabulary of WebGPU, with the names from its standard.
+wgpu-types = { workspace = true, optional = true }

@@ -1,0 +1,21 @@
+[package]
+name = "mumina-arcade-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Write arcade games for Mumina in Rust"
+
+[lints]
+workspace = true
+
+[features]
+# Draw with the graphics card through the `wgpu` crate.
+gpu = ["dep:wgpu", "mumina-arcade/gpu"]
+
+[dependencies]
+ciborium.workspace = true
+mumina-arcade = { path = "../mumina-arcade", default-features = false }
+serde.workspace = true
+serde_bytes = "0.11"
+wgpu = { workspace = true, optional = true, features = ["custom", "std", "wgsl"] }
