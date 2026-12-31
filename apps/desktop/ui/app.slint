@@ -17,7 +17,8 @@ import { WelcomeCard } from "chat_welcome.slint";
 import { ChannelDialog, ContextMenuLayer, EditHistoryDialog } from "dialogs.slint";
 import { ModerationDialog, ModerationState } from "moderation.slint";
 import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
-import { PhotoEditor, PhotoEditState, PhotoTool } from "photo_editor.slint";
+import { PhotoEditor, PhotoEditState, PhotoPoint, PhotoTool } from "photo_editor.slint";
+import { KeyRow } from "editor_kit.slint";
 import { VideoEditor, VideoEditState } from "video_editor.slint";
 import { ShareStage } from "share.slint";
 import { ShareDialog } from "share_dialog.slint";
@@ -25,7 +26,7 @@ import { FullVideo, FullVideoPlayer, FullVideoSource, FullVideoVoice, FullView }
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music.slint";
-export { PhotoEditState, PhotoTool, VideoEditState, FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
+export { PhotoEditState, PhotoPoint, PhotoTool, KeyRow, VideoEditState, FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -141,17 +142,11 @@ export component AppWindow inherits Window {
             return true;
         }
         if PhotoEditState.open {
-            if PhotoEditState.confirm-open {
-                PhotoEditState.confirm-open = false;
-            } else if PhotoEditState.typing {
-                PhotoEditState.end-text();
-            } else {
-                PhotoEditState.cancel();
-            }
+            PhotoEditState.step-out();
             return true;
         }
         if VideoEditState.open {
-            VideoEditState.cancel();
+            VideoEditState.step-out();
             return true;
         }
         if ModerationState.open {
@@ -253,8 +248,16 @@ export component AppWindow inherits Window {
         clip.clear-selection();
     }
 
+    // An editor needs the keys that would otherwise go into the message box.
+    property <bool> editor-open: PhotoEditState.open || VideoEditState.open;
+    changed editor-open => { if root.editor-open { keys.focus(); } else { root.focus-composer(); } }
+    property <bool> photo-typing: PhotoEditState.typing;
+    changed photo-typing => { if PhotoEditState.open && !root.photo-typing { keys.focus(); } }
+    property <int> editor-focus: PhotoEditState.focus-wanted + VideoEditState.focus-wanted;
+    changed editor-focus => { keys.focus(); }
+
     property <bool> block-shortcuts: Store.focused && (SettingsState.open || ConnectState.open || ChannelDialogState.mode != 0 || UpdateState.notes-open);
-    property <bool> typing-shortcuts: Store.focused && (chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none || Store.search-open);
+    property <bool> typing-shortcuts: Store.focused && (chat.typing || PhotoEditState.typing || PhotoEditState.in-field || VideoEditState.typing || Store.page != PageId.none || Store.search-open);
     changed block-shortcuts => { Store.shortcut-context(root.block-shortcuts, root.typing-shortcuts); }
     changed typing-shortcuts => { Store.shortcut-context(root.block-shortcuts, root.typing-shortcuts); }
 
@@ -275,7 +278,7 @@ export component AppWindow inherits Window {
             if e.text == Key.Escape && ((MenuState.kind == 0 && root.leave-full-video()) || root.page-escape()) {
                 return accept;
             }
-            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == PageId.none {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") && Store.connected && Store.page == PageId.none && !root.editor-open {
                 if Store.search-open {
                     chat.focus-search();
                 } else {
@@ -283,25 +286,14 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
-            if PhotoEditState.open && !PhotoEditState.typing && e.modifiers.control {
-                if e.text == "y" || e.text == "Y" || ((e.text == "z" || e.text == "Z") && e.modifiers.shift) {
-                    PhotoEditState.redo();
-                    return accept;
-                }
-                if e.text == "z" || e.text == "Z" {
-                    PhotoEditState.undo();
-                    return accept;
-                }
+            // While text is typed, the keys belong to its field.
+            if PhotoEditState.open && !PhotoEditState.typing && !PhotoEditState.in-field && !PhotoEditState.confirm-open
+                && PhotoEditState.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
+                return accept;
             }
-            if VideoEditState.open && !VideoEditState.typing {
-                if e.text == " " {
-                    VideoEditState.play-pause();
-                    return accept;
-                }
-                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                    VideoEditState.seek(clamp(VideoEditState.position + (e.text == Key.LeftArrow ? -1000 : 1000), VideoEditState.start, VideoEditState.end));
-                    return accept;
-                }
+            if VideoEditState.open && !VideoEditState.typing && !VideoEditState.confirm-open
+                && VideoEditState.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
+                return accept;
             }
             if MediaState.player-open && !MediaState.player-loading && MenuState.kind == 0 {
                 if e.text == " " {
@@ -321,13 +313,13 @@ export component AppWindow inherits Window {
                 return accept;
             }
             // Pages have their own text fields: printable PTT keys stay off while one is shown.
-            if Store.key-event(e.text, true, e.repeat, chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none) {
+            if Store.key-event(e.text, true, e.repeat, chat.typing || PhotoEditState.typing || PhotoEditState.in-field || VideoEditState.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject
         }
         capture-key-released(e) => {
-            if Store.key-event(e.text, false, false, chat.typing || PhotoEditState.typing || VideoEditState.typing || Store.page != PageId.none) {
+            if Store.key-event(e.text, false, false, chat.typing || PhotoEditState.typing || PhotoEditState.in-field || VideoEditState.typing || Store.page != PageId.none) {
                 return accept;
             }
             reject

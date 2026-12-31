@@ -1,69 +1,144 @@
 //! Turns pointer movements into changes. Positions are fractions (0 to 1) of the picture on
 //! screen, so the UI needs to know nothing about pixels, zoom or turns.
+//!
+//! `crop` holds the crop frame, `marks` what is done to marks that are already there, `typing`
+//! writes, and `view` knows which part of the picture is seen.
 
 use ab_glyph::FontArc;
 use image::RgbaImage;
 
-use crate::document::{Document, Frame, HideStyle, Mark, Point, Rect};
-use crate::{PhotoError, Picture, output, paint, text};
+use crate::document::{Document, Frame, HideStyle, Look, Mark, Point, Rect, ShapeKind};
+use crate::{PhotoError, Picture, output, paint};
+
+mod crop;
+mod marks;
+mod typing;
+mod view;
+
+pub use crop::Ratio;
+use crop::{Grip, grip};
+pub use marks::Options;
+use marks::snapped;
 
 /// Sides of the copy the preview is made from. Larger pictures are opened again for the result.
 const PROXY_SIDE: u32 = 4096;
-/// Pen widths and letter heights, in relation to the longer side of what is seen.
-const WIDTHS: [f32; 3] = [0.004, 0.008, 0.016];
-const LETTERS: [f32; 3] = [0.035, 0.055, 0.09];
 /// The smallest crop, in relation to the longer side.
 const MIN_CROP: f32 = 0.04;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
+    /// Move, resize and restyle what was drawn.
+    Select,
     Crop,
+    /// Light and colours.
+    Adjust,
     #[default]
     Pen,
+    Highlighter,
     Arrow,
+    Line,
+    Box,
+    Ellipse,
     Text,
     Blur,
     BlackOut,
+    Eraser,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// Tools that share a colour and a size.
+#[derive(Clone, Copy)]
+enum Slot {
+    Draw,
+    Highlight,
+    Text,
+}
+
+impl Slot {
+    fn of(mark: &Mark) -> Self {
+        match mark {
+            Mark::Stroke {
+                highlight: true, ..
+            } => Self::Highlight,
+            Mark::Text { .. } => Self::Text,
+            _ => Self::Draw,
+        }
+    }
+
+    /// Smallest width of a line or height of letters in relation to the longer side of what is
+    /// seen, and how many times that is the largest.
+    fn range(self) -> (f32, f32) {
+        match self {
+            Self::Draw => (0.002, 16.0),
+            Self::Highlight => (0.008, 10.0),
+            Self::Text => (0.02, 8.0),
+        }
+    }
+
+    fn width_for(self, size: f32) -> f32 {
+        let (least, times) = self.range();
+        least * times.powf(size)
+    }
+
+    fn size_for(self, width: f32) -> f32 {
+        let (least, times) = self.range();
+        ((width / least).max(0.01).ln() / times.ln()).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Style {
+    color: [u8; 3],
+    /// 0 to 1.
+    size: f32,
+}
+
+#[derive(Clone, PartialEq)]
 enum Gesture {
     /// Drawing something new from here.
     Draw(Point),
-    /// Moving text by keeping this distance to its middle.
-    MoveText { grab: Point, moved: bool },
+    Move {
+        start: Mark,
+        from: Point,
+        moved: bool,
+    },
+    Resize {
+        handle: usize,
+        start: Mark,
+        moved: bool,
+    },
     Crop {
         grip: Grip,
         from: Point,
         start: Rect,
         moved: bool,
     },
-}
-
-/// Which sides of the crop frame are held. All of them: the frame moves.
-#[derive(Clone, Copy, PartialEq)]
-struct Grip {
-    left: bool,
-    top: bool,
-    right: bool,
-    bottom: bool,
+    Erase,
 }
 
 pub struct Editor {
     doc: Document,
     picture: RgbaImage,
     picture_scale: f32,
+    /// Half as large, to be fast where that is enough. Empty for small pictures.
+    half: RgbaImage,
     fonts: Vec<FontArc>,
     tool: Tool,
-    color: [u8; 3],
-    thickness: usize,
+    /// One for each [`Slot`].
+    styles: [Style; 3],
+    filled: bool,
+    ratio: Ratio,
     max: (u32, u32),
+    zoom: f32,
+    /// Middle of what is seen up close, in the original.
+    middle: Point,
     gesture: Option<Gesture>,
+    /// How near counts as touching something, in pixels of the original.
+    slack: f32,
     live: Option<Mark>,
-    /// The text being typed or moved: its place in the document, or where a new one goes.
+    /// The mark being typed, moved or restyled.
     selected: Option<usize>,
     new_text_at: Option<Point>,
-    /// The picture alone, and with all marks, for the current view.
+    /// The picture alone, and with its colours and all marks, for the current view.
     ground: Option<(Frame, RgbaImage)>,
     marked: Option<RgbaImage>,
 }
@@ -73,16 +148,29 @@ impl Editor {
     pub fn new(pixels: RgbaImage, fonts: Vec<FontArc>) -> Self {
         let (w, h) = pixels.dimensions();
         let (picture, picture_scale) = Picture::proxy(pixels, PROXY_SIDE);
+        let half = if picture.width().min(picture.height()) >= 512 {
+            let (w, h) = picture.dimensions();
+            image::imageops::thumbnail(&picture, w / 2, h / 2)
+        } else {
+            RgbaImage::default()
+        };
+        let style = |color| Style { color, size: 0.5 };
+        let red = style([0xe8, 0x1c, 0x23]);
         Self {
             doc: Document::new(w, h),
             picture,
             picture_scale,
+            half,
             fonts,
             tool: Tool::default(),
-            color: [0xe8, 0x1c, 0x23],
-            thickness: 1,
+            styles: [red, style([0xff, 0xd4, 0x00]), red],
+            filled: false,
+            ratio: Ratio::Free,
             max: (1280, 800),
+            zoom: 1.0,
+            middle: Point::default(),
             gesture: None,
+            slack: 0.0,
             live: None,
             selected: None,
             new_text_at: None,
@@ -115,55 +203,116 @@ impl Editor {
         self.tool
     }
 
-    /// How large the preview may be, in pixels.
-    pub fn set_view(&mut self, width: u32, height: u32) {
-        self.max = (width.max(1), height.max(1));
-    }
-
     pub fn set_tool(&mut self, tool: Tool) {
         self.end_text();
-        self.gesture = None;
         self.live = None;
+        self.doc.end_series();
         self.tool = tool;
     }
 
+    /// The colour and size being chosen: of the selected mark, or of the next one.
+    fn slot(&self) -> Slot {
+        match (self.tool, self.selected()) {
+            (Tool::Select, Some(mark)) => Slot::of(mark),
+            (Tool::Highlighter, _) => Slot::Highlight,
+            (Tool::Text, _) => Slot::Text,
+            _ => Slot::Draw,
+        }
+    }
+
+    #[must_use]
+    pub fn color(&self) -> [u8; 3] {
+        self.styles[self.slot() as usize].color
+    }
+
     pub fn set_color(&mut self, color: [u8; 3]) {
-        self.color = color;
-        self.restyle_text();
+        self.styles[self.slot() as usize].color = color;
+        self.restyle();
     }
 
-    /// 0 thin, 1 normal, 2 thick. Letters follow it as well.
-    pub fn set_thickness(&mut self, thickness: usize) {
-        self.thickness = thickness.min(2);
-        self.restyle_text();
+    /// Thickness of lines and height of letters, 0 to 1.
+    #[must_use]
+    pub fn size(&self) -> f32 {
+        self.styles[self.slot() as usize].size
     }
 
-    pub fn turn(&mut self) {
+    pub fn set_size(&mut self, size: f32) {
+        self.styles[self.slot() as usize].size = size.clamp(0.0, 1.0);
+        self.restyle();
+    }
+
+    /// How thick that is on screen, in fractions of the width of what is seen.
+    #[must_use]
+    pub fn size_on_screen(&self) -> f32 {
+        let slot = self.slot();
+        let width = slot.width_for(self.size()) * self.long_side();
+        let frame = self.frame();
+        width * frame.scale / frame.size().0 as f32
+    }
+
+    #[must_use]
+    pub fn filled(&self) -> bool {
+        self.filled
+    }
+
+    pub fn set_filled(&mut self, filled: bool) {
+        self.filled = filled;
+        self.restyle();
+    }
+
+    /// The choices made in another editor go on in this one.
+    #[must_use]
+    pub fn styled_like(mut self, other: &Styles) -> Self {
+        (self.styles, self.filled) = (other.0, other.1);
+        self
+    }
+
+    #[must_use]
+    pub fn styles(&self) -> Styles {
+        Styles(self.styles, self.filled)
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        self.doc.set_look(look);
+        self.changed();
+    }
+
+    /// A slider or a key was let go: what comes next is a step of its own.
+    pub fn settle(&mut self) {
+        self.doc.end_series();
+    }
+
+    pub fn turn(&mut self, clockwise: bool) {
         self.end_text();
-        self.doc.turn();
+        self.doc.turn(clockwise);
+        if let Ratio::Of(w, h) = self.ratio {
+            self.ratio = Ratio::Of(h, w);
+        }
+        self.reset_zoom();
+        self.changed();
+    }
+
+    /// Mirror it left to right. Text stays readable.
+    pub fn mirror(&mut self) {
+        self.end_text();
+        self.doc.mirror();
         self.changed();
     }
 
     pub fn undo(&mut self) {
-        self.forget_text();
-        self.doc.undo();
-        self.changed();
+        self.step(Document::undo);
     }
 
     pub fn redo(&mut self) {
-        self.forget_text();
-        self.doc.redo();
-        self.changed();
+        self.step(Document::redo);
     }
 
-    /// While cropping, everything is seen, otherwise only what stays.
-    fn frame(&self) -> Frame {
-        let area = if self.tool == Tool::Crop {
-            self.doc.bounds()
-        } else {
-            self.doc.crop()
-        };
-        Frame::fitted(area, self.doc.turns(), self.max)
+    fn step(&mut self, step: fn(&mut Document)) {
+        self.forget();
+        self.live = None;
+        self.ratio = Ratio::Free;
+        step(&mut self.doc);
+        self.changed();
     }
 
     /// Size of the finished picture.
@@ -172,62 +321,33 @@ impl Editor {
         self.doc.frame().size()
     }
 
-    fn at(&self, fraction: Point) -> Point {
-        let frame = self.frame();
-        let (w, h) = frame.size();
-        frame.unmap(Point::new(fraction.x * w as f32, fraction.y * h as f32))
-    }
-
-    fn fraction_rect(&self, r: Rect) -> Rect {
-        let frame = self.frame();
-        let (w, h) = frame.size();
-        let r = frame.map_rect(r);
-        Rect {
-            x: r.x / w as f32,
-            y: r.y / h as f32,
-            w: r.w / w as f32,
-            h: r.h / h as f32,
-        }
-    }
-
     fn long_side(&self) -> f32 {
         let crop = self.doc.crop();
         crop.w.max(crop.h)
     }
 
-    /// The crop frame while cropping, in fractions of what is seen.
-    #[must_use]
-    pub fn crop_frame(&self) -> Option<Rect> {
-        (self.tool == Tool::Crop).then(|| self.fraction_rect(self.doc.crop()))
+    /// The colour that is seen there.
+    pub fn color_at(&mut self, at: Point) -> [u8; 3] {
+        let canvas = self.canvas();
+        let (w, h) = canvas.dimensions();
+        let pixel = |v: f32, len: u32| ((v * len as f32).max(0.0) as u32).min(len - 1);
+        let [r, g, b, _] = canvas.get_pixel(pixel(at.x, w), pixel(at.y, h)).0;
+        [r, g, b]
     }
 
-    /// The text being edited, if any.
-    #[must_use]
-    pub fn selected_text(&self) -> Option<&str> {
-        if self.new_text_at.is_some() {
-            return Some("");
-        }
-        match self.doc.mark(self.selected?)? {
-            Mark::Text { text, .. } => Some(text),
-            _ => None,
-        }
-    }
-
-    /// Where the text being edited is, in fractions of what is seen.
-    #[must_use]
-    pub fn text_frame(&self) -> Option<Rect> {
-        let size = self.letter_size();
-        let area = match self.new_text_at {
-            Some(at) => self.text_area(at, "", size, self.doc.turns()),
-            None => self.mark_area(self.selected?)?,
-        };
-        Some(self.fraction_rect(area))
-    }
-
-    /// `slack` is how far from a handle still counts, in fractions of what is seen.
+    /// `slack` is how far from something still counts, in fractions of what is seen.
     pub fn press(&mut self, at: Point, slack: Point) {
         let p = self.at(at);
+        let frame = self.frame();
+        self.slack = slack.x * frame.size().0 as f32 / frame.scale;
+        self.doc.end_series();
         match self.tool {
+            Tool::Adjust => {}
+            Tool::Select => self.press_select(p, self.slack),
+            Tool::Eraser => {
+                self.gesture = Some(Gesture::Erase);
+                self.erase(p, self.slack);
+            }
             Tool::Crop => {
                 let frame = self.fraction_rect(self.doc.crop());
                 self.gesture = grip(frame, at, slack).map(|grip| Gesture::Crop {
@@ -237,25 +357,7 @@ impl Editor {
                     moved: false,
                 });
             }
-            Tool::Text => {
-                let hit = (0..self.doc.mark_count())
-                    .rev()
-                    .find(|&i| self.mark_area(i).is_some_and(|a| a.contains(p)));
-                if hit != self.selected || hit.is_none() {
-                    self.end_text();
-                }
-                // Leaving an empty text removes it, which moves the ones after it.
-                let hit = hit.filter(|&i| self.mark_area(i).is_some_and(|a| a.contains(p)));
-                self.selected = hit;
-                if let Some(Mark::Text { at: middle, .. }) = hit.and_then(|i| self.doc.mark(i)) {
-                    self.gesture = Some(Gesture::MoveText {
-                        grab: Point::new(middle.x - p.x, middle.y - p.y),
-                        moved: false,
-                    });
-                } else {
-                    self.new_text_at = Some(p);
-                }
-            }
+            Tool::Text => self.press_text(p),
             _ => {
                 self.gesture = Some(Gesture::Draw(p));
                 self.live = self.drawn(p, p);
@@ -263,85 +365,60 @@ impl Editor {
         }
     }
 
-    pub fn drag(&mut self, at: Point) {
+    /// `straight` (the Shift key) keeps lines level or diagonal, and boxes square.
+    pub fn drag(&mut self, at: Point, straight: bool) {
         let p = self.at(at);
-        match self.gesture {
+        match self.gesture.clone() {
             Some(Gesture::Draw(from)) => {
                 if let Some(Mark::Stroke { points, width, .. }) = &mut self.live {
-                    // Closer points only cost time.
-                    if points.last().is_none_or(|l| l.distance(p) > *width * 0.15) {
+                    if straight {
+                        points.truncate(1);
+                        points.push(snapped(from, p));
+                    } else if points.last().is_none_or(|l| l.distance(p) > *width * 0.15) {
+                        // Closer points only cost time.
                         points.push(p);
                     }
                 } else {
-                    self.live = self.drawn(from, p);
+                    let to = match self.tool {
+                        _ if !straight => p,
+                        Tool::Arrow | Tool::Line => snapped(from, p),
+                        _ => {
+                            let (dx, dy) = (p.x - from.x, p.y - from.y);
+                            let side = dx.abs().max(dy.abs());
+                            Point::new(from.x + side.copysign(dx), from.y + side.copysign(dy))
+                        }
+                    };
+                    self.live = self.drawn(from, to);
                 }
             }
-            Some(Gesture::MoveText { grab, moved }) => {
-                let Some(index) = self.selected else { return };
-                let Some(Mark::Text {
-                    text,
-                    size,
-                    color,
-                    turns,
-                    ..
-                }) = self.doc.mark(index).cloned()
-                else {
-                    return;
-                };
-                let bounds = self.doc.crop();
-                let at = Point::new(
-                    (p.x + grab.x).clamp(bounds.x, bounds.x + bounds.w),
-                    (p.y + grab.y).clamp(bounds.y, bounds.y + bounds.h),
-                );
-                let mark = Mark::Text {
-                    at,
-                    text,
-                    size,
-                    color,
-                    turns,
-                };
-                self.doc.replace(index, mark, !moved);
-                self.gesture = Some(Gesture::MoveText { grab, moved: true });
-                self.changed();
-            }
+            Some(Gesture::Move { start, from, moved }) => self.drag_mark(start, from, p, moved),
+            Some(Gesture::Resize {
+                handle,
+                start,
+                moved,
+            }) => self.drag_handle(handle, start, p, moved, straight),
             Some(Gesture::Crop {
                 grip,
                 from,
                 start,
                 moved,
-            }) => {
-                let frame = self.frame();
-                let (w, h) = frame.size();
-                let (w, h) = (w as f32, h as f32);
-                let least = MIN_CROP * w.max(h);
-                let by = Point::new(at.x - from.x, at.y - from.y);
-                let r = grip.dragged(start, by, Point::new(least / w, least / h));
-                let crop = frame.unmap_rect(Rect {
-                    x: r.x * w,
-                    y: r.y * h,
-                    w: r.w * w,
-                    h: r.h * h,
-                });
-                self.doc.set_crop(Frame::new(crop, 0, 1.0).area, !moved);
-                self.gesture = Some(Gesture::Crop {
-                    grip,
-                    from,
-                    start,
-                    moved: true,
-                });
-            }
+            }) => self.drag_crop(grip, from, start, at, !moved),
+            Some(Gesture::Erase) => self.erase(p, self.slack),
             None => {}
         }
     }
 
     pub fn release(&mut self) {
         self.gesture = None;
+        self.doc.end_series();
         let Some(mark) = self.live.take() else {
             return;
         };
         let least = self.long_side() * 0.01;
         let nothing = match &mark {
-            Mark::Arrow { from, to, .. } => from.distance(*to) < least,
+            Mark::Arrow { from, to, .. } | Mark::Shape { from, to, .. } => {
+                from.distance(*to) < least
+            }
             Mark::Hide { area, .. } => area.w < least && area.h < least,
             _ => false,
         };
@@ -351,18 +428,34 @@ impl Editor {
         }
     }
 
+    /// The gesture turned out to be something else, such as two fingers: nothing is drawn.
+    pub fn cancel_gesture(&mut self) {
+        self.live = None;
+        self.release();
+    }
+
     fn drawn(&self, from: Point, to: Point) -> Option<Mark> {
-        let width = WIDTHS[self.thickness] * self.long_side();
-        let color = self.color;
+        let slot = self.slot();
+        let Style { color, size } = self.styles[slot as usize];
+        let width = slot.width_for(size) * self.long_side();
         let hide = |style| Mark::Hide {
             area: Rect::between(from, to),
             style,
         };
+        let shape = |kind| Mark::Shape {
+            kind,
+            from,
+            to,
+            width,
+            color,
+            filled: self.filled && kind != ShapeKind::Line,
+        };
         match self.tool {
-            Tool::Pen => Some(Mark::Stroke {
+            Tool::Pen | Tool::Highlighter => Some(Mark::Stroke {
                 points: vec![from],
                 width,
                 color,
+                highlight: self.tool == Tool::Highlighter,
             }),
             Tool::Arrow => Some(Mark::Arrow {
                 from,
@@ -370,124 +463,12 @@ impl Editor {
                 width,
                 color,
             }),
+            Tool::Line => Some(shape(ShapeKind::Line)),
+            Tool::Box => Some(shape(ShapeKind::Box)),
+            Tool::Ellipse => Some(shape(ShapeKind::Ellipse)),
             Tool::Blur => Some(hide(HideStyle::Blur)),
             Tool::BlackOut => Some(hide(HideStyle::BlackOut)),
-            Tool::Crop | Tool::Text => None,
-        }
-    }
-
-    fn letter_size(&self) -> f32 {
-        LETTERS[self.thickness] * self.long_side()
-    }
-
-    /// Replaces the text being edited. One undo step takes back all the typing.
-    pub fn set_text(&mut self, text: &str) {
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
-        if let Some(at) = self.new_text_at {
-            if text.is_empty() {
-                return;
-            }
-            self.new_text_at = None;
-            self.selected = Some(self.doc.mark_count());
-            self.doc.add(Mark::Text {
-                at,
-                text,
-                size: self.letter_size(),
-                color: self.color,
-                turns: self.doc.turns(),
-            });
-            self.changed();
-            return;
-        }
-        let Some(index) = self.selected else { return };
-        if let Some(Mark::Text {
-            at,
-            size,
-            color,
-            turns,
-            text: before,
-        }) = self.doc.mark(index).cloned()
-            && before != text
-        {
-            let mark = Mark::Text {
-                at,
-                text,
-                size,
-                color,
-                turns,
-            };
-            self.doc.replace(index, mark, false);
-            self.changed();
-        }
-    }
-
-    fn restyle_text(&mut self) {
-        let Some(index) = self.selected else { return };
-        if let Some(Mark::Text {
-            at, text, turns, ..
-        }) = self.doc.mark(index).cloned()
-        {
-            let mark = Mark::Text {
-                at,
-                text,
-                size: self.letter_size(),
-                color: self.color,
-                turns,
-            };
-            self.doc.replace(index, mark, true);
-            self.changed();
-        }
-    }
-
-    /// Delete the text being edited.
-    pub fn remove_text(&mut self) {
-        if let Some(index) = self.selected {
-            self.doc.remove(index);
-            self.changed();
-        }
-        self.forget_text();
-    }
-
-    /// Done typing.
-    pub fn end_text(&mut self) {
-        if let Some(index) = self.selected
-            && matches!(self.doc.mark(index), Some(Mark::Text { text, .. }) if text.is_empty())
-        {
-            self.doc.remove(index);
-            self.changed();
-        }
-        self.forget_text();
-    }
-
-    fn forget_text(&mut self) {
-        self.selected = None;
-        self.new_text_at = None;
-        self.gesture = None;
-    }
-
-    fn mark_area(&self, index: usize) -> Option<Rect> {
-        match self.doc.mark(index)? {
-            Mark::Text {
-                at,
-                text,
-                size,
-                turns,
-                ..
-            } => Some(self.text_area(*at, text, *size, *turns)),
-            _ => None,
-        }
-    }
-
-    /// Room for a line of text, at least a letter wide so that it can be hit.
-    fn text_area(&self, at: Point, text: &str, size: f32, turns: u8) -> Rect {
-        let (w, h) = text::measure(&self.fonts, text, size);
-        let w = w.max(size) + size * 0.3;
-        let (w, h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
-        Rect {
-            x: at.x - w / 2.0,
-            y: at.y - h / 2.0,
-            w,
-            h,
+            Tool::Select | Tool::Crop | Tool::Adjust | Tool::Text | Tool::Eraser => None,
         }
     }
 
@@ -499,19 +480,21 @@ impl Editor {
     pub fn canvas(&mut self) -> RgbaImage {
         let frame = self.frame();
         if self.ground.as_ref().is_none_or(|(f, _)| *f != frame) {
-            let ground = paint::render(
-                &self.picture,
-                self.picture_scale,
-                &frame,
-                std::iter::empty(),
-                &[],
-            );
+            let ground = {
+                let scale = self.picture_scale / 2.0;
+                if frame.scale <= scale && self.half.width() > 0 {
+                    paint::view(&self.half, scale, &frame)
+                } else {
+                    paint::view(&self.picture, self.picture_scale, &frame)
+                }
+            };
             self.ground = Some((frame, ground));
             self.marked = None;
         }
         let ground = &self.ground;
         let marked = self.marked.get_or_insert_with(|| {
             let mut canvas = ground.as_ref().map(|g| g.1.clone()).unwrap_or_default();
+            paint::apply_look(&mut canvas, self.doc.look());
             for mark in self.doc.marks() {
                 paint::draw(&mut canvas, &frame, mark, &self.fonts);
             }
@@ -525,6 +508,10 @@ impl Editor {
     }
 }
 
+/// Colours and sizes someone chose, to go on with them in the next picture.
+#[derive(Clone)]
+pub struct Styles([Style; 3], bool);
+
 /// Apply all changes to the full-size picture and compress it.
 pub fn finish(
     doc: &Document,
@@ -534,61 +521,10 @@ pub fn finish(
     if picture.pixels.dimensions() != doc.size() {
         return Err(PhotoError("the picture changed while it was edited".into()));
     }
-    let out = paint::render(&picture.pixels, 1.0, &doc.frame(), doc.marks(), fonts);
+    let frame = doc.frame();
+    let out = paint::render(&picture.pixels, 1.0, &frame, doc.look(), doc.marks(), fonts);
     drop(picture.pixels);
     output::encode(out, picture.icc, picture.lossless)
-}
-
-fn grip(frame: Rect, at: Point, slack: Point) -> Option<Grip> {
-    let (right, bottom) = (frame.x + frame.w, frame.y + frame.h);
-    let outside = at.x < frame.x - slack.x
-        || at.x > right + slack.x
-        || at.y < frame.y - slack.y
-        || at.y > bottom + slack.y;
-    if outside {
-        return None;
-    }
-    // In a small frame the nearer side wins.
-    let near = |low: f32, high: f32, v: f32, slack: f32| {
-        let (to_low, to_high) = ((v - low).abs(), (v - high).abs());
-        (
-            to_low <= slack && to_low <= to_high,
-            to_high <= slack && to_high < to_low,
-        )
-    };
-    let (left, right) = near(frame.x, right, at.x, slack.x);
-    let (top, bottom) = near(frame.y, bottom, at.y, slack.y);
-    let none = !(left || right || top || bottom);
-    Some(Grip {
-        left: left || none,
-        top: top || none,
-        right: right || none,
-        bottom: bottom || none,
-    })
-}
-
-impl Grip {
-    fn dragged(self, r: Rect, by: Point, least: Point) -> Rect {
-        let axis = |low: bool, high: bool, at: f32, len: f32, by: f32, least: f32| {
-            let least = least.min(1.0);
-            match (low, high) {
-                (true, true) => ((at + by).clamp(0.0, (1.0 - len).max(0.0)), len),
-                (true, false) => {
-                    let end = at + len;
-                    let at = (at + by).clamp(0.0, (end - least).max(0.0));
-                    (at, end - at)
-                }
-                (false, true) => {
-                    let end = (at + len + by).clamp((at + least).min(1.0), 1.0);
-                    (at, end - at)
-                }
-                (false, false) => (at, len),
-            }
-        };
-        let (x, w) = axis(self.left, self.right, r.x, r.w, by.x, least.x);
-        let (y, h) = axis(self.top, self.bottom, r.y, r.h, by.y, least.y);
-        Rect { x, y, w, h }
-    }
 }
 
 #[cfg(test)]

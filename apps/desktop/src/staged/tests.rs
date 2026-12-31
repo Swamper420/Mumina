@@ -144,7 +144,7 @@ fn a_photo_is_drawn_on_and_turned_back() {
     state.invoke_view_sized(400, 300);
     state.invoke_pick_tool(crate::PhotoTool::BlackOut);
     state.invoke_press(0.1, 0.1, 0.05, 0.05);
-    state.invoke_drag(0.6, 0.6);
+    state.invoke_drag(0.6, 0.6, false);
     state.invoke_release();
     assert!(state.get_can_undo());
     // Leaving now asks first.
@@ -181,6 +181,48 @@ fn a_photo_is_drawn_on_and_turned_back() {
     let pixel = shown.as_slice()[30 * 200 + 60];
     assert_eq!((pixel.r, pixel.g, pixel.b), (0, 0, 0));
     media.set_lightbox_open(false);
+
+    // The keys do the same as the buttons.
+    edit();
+    let key = |text: &str| state.invoke_key(text.into(), false, false, false);
+    let control = |text: &str| state.invoke_key(text.into(), true, false, false);
+    let draw = |from: f32, to: f32| {
+        state.invoke_press(from, from, 0.02, 0.02);
+        state.invoke_drag(to, to, false);
+        state.invoke_release();
+    };
+    assert!(key("b") && state.get_tool() == crate::PhotoTool::Box);
+    assert!(key("6") && state.get_hex() == "#2B8CF0");
+    draw(0.7, 0.9);
+    let marks = || {
+        let st = app.model.st.borrow();
+        let s = st.media.photo_editor.as_ref().unwrap();
+        s.editor.document().mark_count()
+    };
+    assert_eq!(marks(), 2);
+    assert!(control("z") && marks() == 1);
+    assert!(control("y") && marks() == 2);
+    assert!(key("v") && !state.get_has_selection());
+    state.invoke_press(0.7, 0.8, 0.02, 0.02);
+    state.invoke_release();
+    assert!(state.get_has_selection() && state.get_has_fill());
+    assert!(control("d") && marks() == 3);
+    let delete: slint::SharedString = slint::platform::Key::Delete.into();
+    assert!(key(&delete) && marks() == 2 && !state.get_has_selection());
+    assert!(!key(&delete), "nothing is selected");
+    // A colour from the picture, and one from its code, are offered again.
+    assert!(key("p") && key("i") && state.get_picking());
+    state.invoke_press(0.95, 0.2, 0.02, 0.02);
+    assert!(!state.get_picking() && state.get_hex() == "#FFFFFF");
+    state.invoke_enter_hex("#123456".into());
+    assert_eq!(state.get_hex(), "#123456");
+    assert_eq!(state.get_used_colors().row_count(), 1);
+    state.invoke_enter_hex("nonsense".into());
+    assert_eq!(state.get_hex(), "#123456");
+    state.invoke_step_out();
+    assert!(state.get_confirm_open());
+    state.invoke_discard();
+    assert!(!state.get_open());
 
     // Opened again, the change can still be taken back, and then it is the old file.
     edit();
@@ -259,8 +301,27 @@ fn a_video_is_converted_while_the_draft_waits() {
     );
     state.set_start(1_000.0);
     state.set_end(3_000.0);
-    state.invoke_changed();
+    state.invoke_choose();
     assert!(state.get_time_text().contains("0:02.0 stays"));
+    // Every size says what it comes to, and the keys cut at the picture on screen.
+    assert!(state.get_size_notes().row_data(0).unwrap().starts_with('~'));
+    let key = |text: &str, control| state.invoke_key(text.into(), control, false, false);
+    state.invoke_seek(2_000.0);
+    assert!(key("i", false));
+    assert_eq!((state.get_start(), state.get_end()), (2_000.0, 3_000.0));
+    let before = state.get_position();
+    assert!(key(".", false) && state.get_position() > before + 30.0);
+    assert!(key("m", false) || !state.get_has_sound());
+    assert!(key("z", true) && key("z", true));
+    assert_eq!(
+        (state.get_start(), state.get_end()),
+        (0.0, state.get_duration())
+    );
+    assert!(state.get_can_redo() && key("y", true));
+    assert_eq!((state.get_start(), state.get_end()), (1_000.0, 3_000.0));
+    state.invoke_cancel();
+    assert!(state.get_open() && state.get_confirm_open());
+    state.set_confirm_open(false);
     state.invoke_done();
     assert!(!state.get_open());
     assert!(desk.tile().busy);

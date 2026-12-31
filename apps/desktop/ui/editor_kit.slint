@@ -1,0 +1,292 @@
+// What the photo and the video editor share: the bar on top, tools, chips and the list of keys.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Label, ModalBackdrop, ScrollView, TipArea, UiSound } from "widgets.slint";
+
+export global EditorSize {
+    out property <length> bar: Theme.touch ? 52px : 42px;
+    out property <length> button: Theme.touch ? 40px : 28px;
+    // Tools on the left and choices on the right, where there is room.
+    out property <length> rail: 124px;
+    out property <length> panel: 212px;
+}
+
+export struct KeyRow { keys: string, what: string }
+
+/// Cancel, the name, undo and redo, Done.
+export component EditorBar inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> ready: true;
+    // Being saved: nothing can be changed any more.
+    in property <bool> busy;
+    callback cancel();
+    callback undo();
+    callback redo();
+    callback done();
+    callback show-keys();
+    height: EditorSize.bar;
+    background: Theme.toolbar;
+    HorizontalLayout {
+        padding: (EditorSize.bar - EditorSize.button) / 2;
+        padding-left: Theme.touch ? 8px : 7px;
+        padding-right: self.padding-left;
+        spacing: 6px;
+        AeroButton {
+            height: EditorSize.button;
+            text: "Cancel";
+            tip: "Leave without changes (Esc)";
+            sound: 7;
+            enabled: !root.busy;
+            clicked => { root.cancel(); }
+        }
+        Label {
+            text: root.name;
+            font-size: Theme.font-size-title;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        if root.width > 560px && root.detail != "": Label {
+            text: root.detail;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+        }
+        if !Theme.touch: AeroButton {
+            height: EditorSize.button;
+            width: EditorSize.button;
+            icon: @image-url("icons/keyboard.svg");
+            tip: "Keyboard shortcuts (?)";
+            clicked => { root.show-keys(); }
+        }
+        AeroButton {
+            height: EditorSize.button;
+            width: EditorSize.button;
+            icon: @image-url("icons/undo.svg");
+            tip: "Undo (Ctrl+Z)";
+            enabled: root.can-undo && !root.busy;
+            clicked => { root.undo(); }
+        }
+        AeroButton {
+            height: EditorSize.button;
+            width: EditorSize.button;
+            icon: @image-url("icons/redo.svg");
+            tip: "Redo (Ctrl+Y or Ctrl+Shift+Z)";
+            enabled: root.can-redo && !root.busy;
+            clicked => { root.redo(); }
+        }
+        AeroButton {
+            height: EditorSize.button;
+            text: root.busy ? "Saving..." : "Done";
+            tip: "Use it like this (Ctrl+Enter)";
+            primary: true;
+            enabled: root.ready && !root.busy;
+            clicked => { root.done(); }
+        }
+    }
+}
+
+/// One tool: a row with its key on a desktop, an icon over its name on a phone.
+export component ToolTile inherits Rectangle {
+    in property <string> name;
+    in property <string> key;
+    in property <string> tip;
+    in property <image> icon;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.press(); }
+    function press() {
+        if root.enabled {
+            UiSound.play(6);
+            root.clicked();
+        }
+    }
+    height: Theme.touch ? 54px : 29px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.active ? Theme.border-accent : transparent;
+    background: root.active ? Theme.btn-active : ta.has-hover && root.enabled ? Theme.btn-hover : transparent;
+    if !Theme.touch: HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 7px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 15px;
+                height: 15px;
+                source: root.icon;
+                colorize: root.enabled ? Theme.text : Theme.text-muted;
+            }
+        }
+        Label {
+            text: root.name;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Label {
+            text: root.key;
+            color: root.active ? Theme.text-secondary : Theme.text-muted;
+            font-size: Theme.font-size-caption;
+        }
+    }
+    if Theme.touch: VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                width: 20px;
+                height: 20px;
+                source: root.icon;
+                colorize: root.enabled ? Theme.text : Theme.text-muted;
+            }
+        }
+        Label {
+            text: root.name;
+            color: root.active ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size-caption;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.press(); }
+    }
+}
+
+/// One of a few choices, with room for a second line.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in property <bool> active;
+    in property <string> tip;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    height: Theme.touch ? (root.note != "" ? 50px : 36px) : 26px;
+    min-width: max(label.preferred-width, small.preferred-width) + (Theme.touch ? 24px : 12px);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.active ? Theme.border-accent : ta.has-hover ? Theme.border-accent : Theme.border-control;
+    background: root.active ? Theme.btn-active : ta.has-hover ? Theme.btn-hover : Theme.btn;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        label := Label {
+            text: root.text;
+            font-weight: root.active ? 600 : 400;
+            horizontal-alignment: center;
+        }
+        small := Label {
+            text: root.note;
+            visible: root.note != "";
+            height: root.note != "" ? self.preferred-height : 0px;
+            color: root.active ? Theme.text : Theme.text-secondary;
+            font-size: Theme.font-size-caption;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            root.clicked();
+        }
+    }
+}
+
+/// The heading of a group of choices in the panel on the right.
+export component PanelTitle inherits Label {
+    color: Theme.text-accent;
+    font-size: Theme.font-size-small;
+    font-weight: 700;
+}
+
+/// A row of chips that a finger moves sideways when there are too many.
+export component SideScroll inherits Flickable {
+    in property <length> side: 10px;
+    interactive: true;
+    content-width: max(self.width, row.preferred-width);
+    content-height: self.height;
+    row := HorizontalLayout {
+        height: 100%;
+        padding-left: root.side;
+        padding-right: root.side;
+        spacing: 6px;
+        alignment: start;
+        @children
+    }
+}
+
+/// All keys, over the editor.
+export component KeysCard inherits ModalBackdrop {
+    in property <[KeyRow]> rows;
+    property <int> half: ceil(root.rows.length / 2);
+    callback close();
+    dismiss => { root.close(); }
+    Rectangle {
+        width: min(parent.width - 24px, 700px);
+        height: min(parent.height - 24px, content.preferred-height);
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        background: Theme.popup-bg;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.dialog-shadow;
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                Label {
+                    text: "Keyboard shortcuts";
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                }
+                AeroButton {
+                    text: "Close";
+                    sound: 7;
+                    clicked => { root.close(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 24px;
+                for side in 2: VerticalLayout {
+                    alignment: start;
+                    spacing: 3px;
+                    horizontal-stretch: 1;
+                    for i in side == 0 ? root.half : root.rows.length - root.half: HorizontalLayout {
+                        property <KeyRow> entry: root.rows[side * root.half + i];
+                        spacing: 8px;
+                        height: 20px;
+                        Label {
+                            width: 116px;
+                            text: parent.entry.keys;
+                            color: Theme.text-accent;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-size-small;
+                        }
+                        Label {
+                            text: parent.entry.what;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

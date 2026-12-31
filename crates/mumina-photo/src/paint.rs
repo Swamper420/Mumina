@@ -3,8 +3,15 @@
 use ab_glyph::FontArc;
 use image::{GenericImageView, RgbaImage, imageops};
 
-use crate::document::{Frame, HideStyle, Mark, Point, Rect};
+use crate::document::{Frame, HideStyle, Look, Mark, Point, Rect};
 use crate::text;
+
+mod look;
+mod scale;
+mod shapes;
+
+pub use look::apply as apply_look;
+use shapes::{curve, lines, shape};
 
 /// How much of each pixel something covers, 0 to 1.
 #[derive(Clone)]
@@ -77,10 +84,16 @@ impl Mask {
         out
     }
 
-    fn blend(&self, canvas: &mut RgbaImage, left: i32, top: i32, color: [u8; 3]) {
+    fn blend(
+        &self,
+        canvas: &mut RgbaImage,
+        (left, top): (i32, i32),
+        color: [u8; 3],
+        strength: f32,
+    ) {
         for y in 0..self.height {
             for x in 0..self.width {
-                let cover = self.at(x, y);
+                let cover = self.at(x, y) * strength;
                 let (cx, cy) = (left + x as i32, top + y as i32);
                 if cover <= 0.0 || cx < 0 || cy < 0 {
                     continue;
@@ -104,10 +117,12 @@ pub fn render<'a>(
     picture: &RgbaImage,
     picture_scale: f32,
     frame: &Frame,
+    look: Look,
     marks: impl Iterator<Item = &'a Mark>,
     fonts: &[FontArc],
 ) -> RgbaImage {
     let mut canvas = view(picture, picture_scale, frame);
+    look::apply(&mut canvas, look);
     for mark in marks {
         draw(&mut canvas, frame, mark, fonts);
     }
@@ -115,7 +130,7 @@ pub fn render<'a>(
 }
 
 /// The part of the picture a frame shows, turned and scaled.
-fn view(picture: &RgbaImage, picture_scale: f32, frame: &Frame) -> RgbaImage {
+pub(crate) fn view(picture: &RgbaImage, picture_scale: f32, frame: &Frame) -> RgbaImage {
     let (pw, ph) = picture.dimensions();
     let area = frame.area;
     let x = ((area.x * picture_scale).round() as u32).min(pw - 1);
@@ -131,16 +146,25 @@ fn view(picture: &RgbaImage, picture_scale: f32, frame: &Frame) -> RgbaImage {
     let part = picture.view(x, y, w, h);
     let sized = if (w, h) == (across, down) {
         part.to_image()
+    } else if across * 2 >= w && down * 2 >= h {
+        scale::between(picture, (x, y, w, h), (across, down))
     } else {
         imageops::resize(&*part, across, down, imageops::FilterType::Triangle)
     };
-    match frame.turns {
+    let mut turned = match frame.turns {
         0 => sized,
         1 => imageops::rotate90(&sized),
         2 => imageops::rotate180(&sized),
         _ => imageops::rotate270(&sized),
+    };
+    if frame.flip {
+        imageops::flip_horizontal_in_place(&mut turned);
     }
+    turned
 }
+
+/// How much of a highlighter covers what is below.
+const HIGHLIGHT: f32 = 0.42;
 
 /// Draw one mark onto a canvas that shows `frame`.
 pub fn draw(canvas: &mut RgbaImage, frame: &Frame, mark: &Mark, fonts: &[FontArc]) {
@@ -149,9 +173,23 @@ pub fn draw(canvas: &mut RgbaImage, frame: &Frame, mark: &Mark, fonts: &[FontArc
             points,
             width,
             color,
+            highlight,
         } => {
             let points: Vec<Point> = points.iter().map(|&p| frame.map(p)).collect();
-            lines(canvas, &points, width * frame.scale, *color);
+            let strength = if *highlight { HIGHLIGHT } else { 1.0 };
+            let width = width * frame.scale;
+            lines(canvas, &curve(&points), width, *color, strength);
+        }
+        Mark::Shape {
+            kind,
+            from,
+            to,
+            width,
+            color,
+            filled,
+        } => {
+            let ends = (frame.map(*from), frame.map(*to));
+            shape(canvas, *kind, ends, width * frame.scale, *color, *filled);
         }
         Mark::Arrow {
             from,
@@ -174,6 +212,7 @@ pub fn draw(canvas: &mut RgbaImage, frame: &Frame, mark: &Mark, fonts: &[FontArc
                 &[from, to, barb(0.5), to, barb(-0.5)],
                 width,
                 *color,
+                1.0,
             );
         }
         Mark::Text {
@@ -186,70 +225,22 @@ pub fn draw(canvas: &mut RgbaImage, frame: &Frame, mark: &Mark, fonts: &[FontArc
             let size = size * frame.scale;
             let halo = ((size * 0.05).round() as u32).max(1);
             let upright = text::rasterize(fonts, text, size, halo + 1);
-            let mask = upright.turned((frame.turns + 4 - turns) % 4);
+            let mask = upright.turned(if frame.flip {
+                (turns + 4 - frame.turns) % 4
+            } else {
+                (frame.turns + 4 - turns) % 4
+            });
             let at = frame.map(*at);
             let left = (at.x - mask.width as f32 / 2.0).round() as i32;
             let top = (at.y - mask.height as f32 / 2.0).round() as i32;
             // Readable on any background: dark letters get a light outline and the other way.
             let light = color.iter().map(|&c| u32::from(c)).sum::<u32>() > 330;
             let outline = if light { [0x14; 3] } else { [0xf5; 3] };
-            mask.grown(halo).blend(canvas, left, top, outline);
-            mask.blend(canvas, left, top, *color);
+            mask.grown(halo).blend(canvas, (left, top), outline, 1.0);
+            mask.blend(canvas, (left, top), *color, 1.0);
         }
         Mark::Hide { area, style } => hide(canvas, frame, *area, *style),
     }
-}
-
-/// Round lines through all points, with soft edges.
-fn lines(canvas: &mut RgbaImage, points: &[Point], width: f32, color: [u8; 3]) {
-    let Some(&first) = points.first() else {
-        return;
-    };
-    let radius = (width / 2.0).max(0.6);
-    let reach = radius + 1.0;
-    let (cw, ch) = (canvas.width() as f32, canvas.height() as f32);
-    let edge = |v: f32, max: f32| v.clamp(0.0, max);
-    let fold = |start: f32, f: fn(f32, f32) -> f32, axis: fn(&Point) -> f32| {
-        points.iter().map(axis).fold(start, f)
-    };
-    let left = edge((fold(first.x, f32::min, |p| p.x) - reach).floor(), cw);
-    let top = edge((fold(first.y, f32::min, |p| p.y) - reach).floor(), ch);
-    let right = edge((fold(first.x, f32::max, |p| p.x) + reach).ceil(), cw);
-    let bottom = edge((fold(first.y, f32::max, |p| p.y) + reach).ceil(), ch);
-    if right <= left || bottom <= top {
-        return;
-    }
-    let mut mask = Mask::new((right - left) as u32, (bottom - top) as u32);
-    let mut segment = |a: Point, b: Point| {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len2 = dx * dx + dy * dy;
-        let x0 = (a.x.min(b.x) - reach).floor().max(left) as i32;
-        let x1 = (a.x.max(b.x) + reach).ceil().min(right) as i32;
-        let y0 = (a.y.min(b.y) - reach).floor().max(top) as i32;
-        let y1 = (a.y.max(b.y) + reach).ceil().min(bottom) as i32;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let p = Point::new(x as f32 + 0.5, y as f32 + 0.5);
-                let t = if len2 > 0.0 {
-                    (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let gap = p.distance(Point::new(a.x + dx * t, a.y + dy * t));
-                let cover = (radius - gap + 0.5).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    mask.raise(x - left as i32, y - top as i32, cover);
-                }
-            }
-        }
-    };
-    if points.len() == 1 {
-        segment(first, first);
-    }
-    for pair in points.windows(2) {
-        segment(pair[0], pair[1]);
-    }
-    mask.blend(canvas, left as i32, top as i32, color);
 }
 
 /// Averages the area into a few cells and fades between them. What was there is gone: each cell
@@ -338,7 +329,7 @@ mod tests {
         };
         for turns in 0..4 {
             let frame = Frame::new(area, turns, 1.0);
-            let out = render(&img, 1.0, &frame, std::iter::empty(), &[]);
+            let out = render(&img, 1.0, &frame, Look::default(), std::iter::empty(), &[]);
             assert_eq!(out.dimensions(), frame.size());
             let (x, y) = [(0, 0), (3, 0), (5, 3), (0, 5)][turns as usize];
             assert_eq!(out.get_pixel(x, y).0, [1, 2, 3, 255], "{turns} turns");
@@ -352,10 +343,18 @@ mod tests {
             points: vec![Point::new(80.0, 10.0)],
             width: 8.0,
             color: RED,
+            highlight: false,
         };
-        for turns in 0..4 {
-            let frame = Frame::new(full(100, 60).area, turns, 1.0);
-            let out = render(&img, 1.0, &frame, std::iter::once(&dot), &[]);
+        for (turns, flip) in (0..4).flat_map(|t| [(t, false), (t, true)]) {
+            let frame = Frame::new(full(100, 60).area, turns, 1.0).mirrored(flip);
+            let out = render(
+                &img,
+                1.0,
+                &frame,
+                Look::default(),
+                std::iter::once(&dot),
+                &[],
+            );
             let at = frame.map(Point::new(80.0, 10.0));
             assert_eq!(out.get_pixel(at.x as u32, at.y as u32).0, [255, 0, 0, 255]);
         }
@@ -365,7 +364,14 @@ mod tests {
             width: 4.0,
             color: RED,
         };
-        let out = render(&img, 1.0, &full(100, 60), std::iter::once(&arrow), &[]);
+        let out = render(
+            &img,
+            1.0,
+            &full(100, 60),
+            Look::default(),
+            std::iter::once(&arrow),
+            &[],
+        );
         assert_eq!(out.get_pixel(50, 30).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(50, 40).0, [255; 4]);
         // The head is wider than the line.
@@ -394,8 +400,22 @@ mod tests {
         let other = word(&[7, 11, 16, 27, 36, 55]);
         for style in [HideStyle::Blur, HideStyle::BlackOut] {
             let mark = Mark::Hide { area, style };
-            let a = render(&one, 1.0, &full(120, 30), std::iter::once(&mark), &[]);
-            let b = render(&other, 1.0, &full(120, 30), std::iter::once(&mark), &[]);
+            let a = render(
+                &one,
+                1.0,
+                &full(120, 30),
+                Look::default(),
+                std::iter::once(&mark),
+                &[],
+            );
+            let b = render(
+                &other,
+                1.0,
+                &full(120, 30),
+                Look::default(),
+                std::iter::once(&mark),
+                &[],
+            );
             let apart = a
                 .pixels()
                 .zip(b.pixels())
@@ -413,7 +433,14 @@ mod tests {
             },
             style: HideStyle::BlackOut,
         };
-        let out = render(&one, 1.0, &full(120, 30), std::iter::once(&mark), &[]);
+        let out = render(
+            &one,
+            1.0,
+            &full(120, 30),
+            Look::default(),
+            std::iter::once(&mark),
+            &[],
+        );
         assert_eq!(out.get_pixel(1, 4).0, [0, 0, 0, 255]);
         assert_eq!(out.get_pixel(3, 26).0, [0, 0, 0, 255]);
     }
@@ -438,10 +465,17 @@ mod tests {
                 color: RED,
             },
         ];
-        let result = render(&img, 1.0, &full(400, 200), marks.iter(), &[]);
+        let result = render(
+            &img,
+            1.0,
+            &full(400, 200),
+            Look::default(),
+            marks.iter(),
+            &[],
+        );
         let result = imageops::resize(&result, 200, 100, imageops::FilterType::Triangle);
         let frame = Frame::fitted(full(400, 200).area, 0, (200, 200));
-        let preview = render(&img, 1.0, &frame, marks.iter(), &[]);
+        let preview = render(&img, 1.0, &frame, Look::default(), marks.iter(), &[]);
         let off: u64 = result
             .pixels()
             .zip(preview.pixels())

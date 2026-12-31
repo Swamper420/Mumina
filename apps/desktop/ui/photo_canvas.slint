@@ -1,0 +1,265 @@
+// The picture in the photo editor, and where it is touched.
+
+import { Theme } from "theme.slint";
+import { AeroButton, Label } from "widgets.slint";
+import { PhotoEditState, PhotoTool } from "photo_state.slint";
+import { EditorSize } from "editor_kit.slint";
+
+/// The part that stays, with everything else darkened.
+component CropFrame inherits Rectangle {
+    in property <length> fx: PhotoEditState.frame-x * root.width;
+    in property <length> fy: PhotoEditState.frame-y * root.height;
+    in property <length> fw: PhotoEditState.frame-w * root.width;
+    in property <length> fh: PhotoEditState.frame-h * root.height;
+    property <length> grip: Theme.touch ? 24px : 18px;
+    Rectangle { x: 0; y: 0; width: root.width; height: root.fy; background: Theme.backdrop; }
+    Rectangle { x: 0; y: root.fy + root.fh; width: root.width; height: max(0px, root.height - self.y); background: Theme.backdrop; }
+    Rectangle { x: 0; y: root.fy; width: root.fx; height: root.fh; background: Theme.backdrop; }
+    Rectangle { x: root.fx + root.fw; y: root.fy; width: max(0px, root.width - self.x); height: root.fh; background: Theme.backdrop; }
+    for i in 2: Rectangle {
+        x: root.fx + root.fw * (i + 1) / 3;
+        y: root.fy;
+        width: 1px;
+        height: root.fh;
+        background: #ffffff50;
+    }
+    for i in 2: Rectangle {
+        x: root.fx;
+        y: root.fy + root.fh * (i + 1) / 3;
+        width: root.fw;
+        height: 1px;
+        background: #ffffff50;
+    }
+    Rectangle {
+        x: root.fx;
+        y: root.fy;
+        width: root.fw;
+        height: root.fh;
+        border-width: 1px;
+        border-color: white;
+    }
+    for i in 4: Rectangle {
+        property <bool> right: i == 1 || i == 3;
+        property <bool> low: i >= 2;
+        x: root.fx + (self.right ? root.fw - self.width + 2px : -2px);
+        y: root.fy + (self.low ? root.fh - self.height + 2px : -2px);
+        width: min(root.grip, root.fw / 2);
+        height: min(root.grip, root.fh / 2);
+        Rectangle { x: 0; y: parent.low ? parent.height - 4px : 0px; width: parent.width; height: 4px; background: white; }
+        Rectangle { x: parent.right ? parent.width - 4px : 0px; y: 0; width: 4px; height: parent.height; background: white; }
+    }
+    // The sides can be pulled as well.
+    for i in 4: Rectangle {
+        property <bool> upright: i < 2;
+        x: root.fx + (self.upright ? i * root.fw : root.fw / 2) - self.width / 2;
+        y: root.fy + (self.upright ? root.fh / 2 : (i - 2) * root.fh) - self.height / 2;
+        width: self.upright ? 4px : min(root.grip, root.fw / 4);
+        height: self.upright ? min(root.grip, root.fh / 4) : 4px;
+        background: white;
+    }
+}
+
+/// Around the selected mark, or the text being typed.
+component MarkFrame inherits Rectangle {
+    // Of the picture.
+    in property <length> across;
+    in property <length> down;
+    in property <length> gap: 5px;
+    x: PhotoEditState.frame-x * root.across - root.gap;
+    y: PhotoEditState.frame-y * root.down - root.gap;
+    width: PhotoEditState.frame-w * root.across + 2 * root.gap;
+    height: PhotoEditState.frame-h * root.down + 2 * root.gap;
+    border-width: 1px;
+    border-radius: Theme.radius-xs;
+    border-color: Theme.border-accent;
+}
+
+export component PhotoCanvas inherits Rectangle {
+    // Room for the crop handles, which stick out.
+    property <length> margin: Theme.touch ? 14px : 12px;
+    property <length> area-w: max(16px, root.width - 2 * root.margin);
+    property <length> area-h: max(16px, root.height - 2 * root.margin);
+    property <length> pic-w: max(1, PhotoEditState.picture.width) * 1px;
+    property <length> pic-h: max(1, PhotoEditState.picture.height) * 1px;
+    property <float> fit: min(root.area-w / root.pic-w, root.area-h / root.pic-h);
+    property <bool> shown: PhotoEditState.error == "" && !PhotoEditState.loading;
+
+    function report() {
+        PhotoEditState.view-sized(root.area-w / 1phx, root.area-h / 1phx);
+    }
+    init => { root.report(); }
+    changed area-w => { root.report(); }
+    changed area-h => { root.report(); }
+
+    clip: true;
+    picture := Image {
+        visible: root.shown;
+        width: root.pic-w * root.fit;
+        height: root.pic-h * root.fit;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: PhotoEditState.picture;
+        image-fit: fill;
+        if PhotoEditState.tool == PhotoTool.crop: CropFrame { }
+        if PhotoEditState.tool == PhotoTool.text && PhotoEditState.typing: MarkFrame { across: parent.width; down: parent.height; background: Theme.row-hover; }
+        if PhotoEditState.tool == PhotoTool.select && PhotoEditState.has-selection: MarkFrame { gap: 0px; across: parent.width; down: parent.height; }
+        if PhotoEditState.tool == PhotoTool.select && PhotoEditState.has-selection: Rectangle {
+            for at in PhotoEditState.handles: Rectangle {
+                x: at.x * parent.width - self.width / 2;
+                y: at.y * parent.height - self.height / 2;
+                width: Theme.touch ? 18px : 11px;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: 2px;
+                border-color: Theme.border-accent;
+                background: white;
+            }
+        }
+        // How thick a line or how large a text will be.
+        if PhotoEditState.sizing && !PhotoEditState.has-selection: Rectangle {
+            width: max(2px, PhotoEditState.size-on-screen * parent.width);
+            height: self.width;
+            border-radius: PhotoEditState.tool == PhotoTool.text ? 0px : self.width / 2;
+            background: PhotoEditState.color;
+            border-width: 1px;
+            border-color: Theme.backdrop;
+            if PhotoEditState.tool == PhotoTool.text: Text {
+                text: "A";
+                color: PhotoEditState.color.to-hsv().value > 0.6 ? black : white;
+                font-size: parent.height * 0.8;
+                font-weight: 700;
+            }
+        }
+    }
+    if root.shown: pinch := ScaleRotateGestureHandler {
+        property <float> last-scale;
+        property <length> last-x;
+        property <length> last-y;
+        property <duration> ended-at: -1s;
+        started => {
+            // The first finger may have begun to draw.
+            PhotoEditState.cancel-gesture();
+            touch.held = false;
+            self.last-scale = 1;
+            self.last-x = self.center.x;
+            self.last-y = self.center.y;
+        }
+        updated => {
+            PhotoEditState.pan((self.center.x - self.last-x) / picture.width, (self.center.y - self.last-y) / picture.height);
+            PhotoEditState.zoom-by(self.scale / max(0.001, self.last-scale), (self.center.x - picture.x) / picture.width, (self.center.y - picture.y) / picture.height);
+            self.last-scale = self.scale;
+            self.last-x = self.center.x;
+            self.last-y = self.center.y;
+        }
+        // The finger that stays longer should not leave a dot.
+        ended => { self.ended-at = animation-tick(); }
+        touch := TouchArea {
+            property <bool> held;
+            property <bool> panning;
+            property <length> last-x;
+            property <length> last-y;
+            property <length> slack: Theme.touch ? 24px : 10px;
+            pure function fx() -> float { (self.mouse-x - picture.x) / picture.width }
+            pure function fy() -> float { (self.mouse-y - picture.y) / picture.height }
+            enabled: !PhotoEditState.saving;
+            mouse-cursor: self.panning ? grabbing
+                : PhotoEditState.picking ? crosshair
+                : PhotoEditState.tool == PhotoTool.crop ? move
+                : PhotoEditState.tool == PhotoTool.text ? text
+                : PhotoEditState.tool == PhotoTool.select || PhotoEditState.tool == PhotoTool.adjust ? default
+                : crosshair;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    if PhotoEditState.in-field { PhotoEditState.want-focus(); }
+                    if e.button == PointerEventButton.middle {
+                        self.panning = true;
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    } else if e.button == PointerEventButton.left && animation-tick() - pinch.ended-at > 150ms {
+                        self.held = true;
+                        PhotoEditState.field-open = false;
+                        PhotoEditState.press(self.fx(), self.fy(), self.slack / picture.width, self.slack / picture.height);
+                    }
+                } else if e.kind == PointerEventKind.move {
+                    if self.panning {
+                        PhotoEditState.pan((self.mouse-x - self.last-x) / picture.width, (self.mouse-y - self.last-y) / picture.height);
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    } else if self.held {
+                        PhotoEditState.drag(self.fx(), self.fy(), e.modifiers.shift);
+                    }
+                } else if e.kind == PointerEventKind.up {
+                    if e.button == PointerEventButton.middle { self.panning = false; }
+                    if e.button == PointerEventButton.left && self.held {
+                        self.held = false;
+                        PhotoEditState.release();
+                    }
+                } else if e.kind == PointerEventKind.cancel {
+                    self.panning = false;
+                    if self.held {
+                        self.held = false;
+                        PhotoEditState.cancel-gesture();
+                    }
+                }
+            }
+            double-clicked => { PhotoEditState.double-press(self.fx(), self.fy()); }
+            scroll-event(e) => {
+                if e.delta-y != 0px {
+                    PhotoEditState.zoom-by(Math.pow(1.2, clamp(e.delta-y / 60px, -4, 4)), self.fx(), self.fy());
+                }
+                accept
+            }
+        }
+    }
+    if root.shown && PhotoEditState.tool != PhotoTool.crop && (!Theme.touch || PhotoEditState.zoom > 1): Rectangle {
+        x: root.width - self.width - 8px;
+        y: root.height - self.height - 8px;
+        width: zoomer.preferred-width;
+        height: zoomer.preferred-height;
+        border-radius: Theme.radius-md;
+        background: Theme.overlay-scrim;
+        TouchArea { }
+        zoomer := HorizontalLayout {
+            padding: 3px;
+            spacing: 3px;
+            if !Theme.touch: AeroButton {
+                text: "−";
+                compact: true;
+                tip: "Further away (Ctrl and −, or the wheel)";
+                enabled: PhotoEditState.zoom > 1;
+                clicked => { PhotoEditState.zoom-by(0.8, 0.5, 0.5); }
+            }
+            AeroButton {
+                height: Theme.touch ? EditorSize.button : 20px;
+                min-width: 46px;
+                compact: true;
+                text: PhotoEditState.zoom > 1 ? round(PhotoEditState.zoom * 100) + "%" + (Theme.touch ? " · Fit" : "") : "Fit";
+                tip: "See all of it (Ctrl+0)";
+                enabled: PhotoEditState.zoom > 1;
+                clicked => { PhotoEditState.reset-zoom(); }
+            }
+            if !Theme.touch: AeroButton {
+                text: "+";
+                compact: true;
+                tip: "Closer (Ctrl and +, or the wheel). Hold the wheel to move around.";
+                clicked => { PhotoEditState.zoom-by(1.25, 0.5, 0.5); }
+            }
+        }
+    }
+    if PhotoEditState.picking: Rectangle {
+        y: 8px;
+        width: hint.preferred-width + 20px;
+        height: hint.preferred-height + 12px;
+        border-radius: Theme.radius-md;
+        background: Theme.overlay-scrim;
+        hint := Label { text: Theme.touch ? "Tap the colour you want" : "Click the colour you want"; }
+    }
+    if !root.shown: Label {
+        width: parent.width - 24px;
+        text: PhotoEditState.loading ? "Opening..." : PhotoEditState.error;
+        color: PhotoEditState.loading ? Theme.text-muted : Theme.text-danger;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}

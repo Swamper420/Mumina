@@ -1,0 +1,395 @@
+// What can be chosen for the photo editor's tools: a panel on the right of a desktop window, and
+// two rows above the tools on a phone.
+
+import { Theme } from "theme.slint";
+import { AeroButton, AeroCheckBox, AeroSlider, FlatIconButton, Label, ScrollView, Separator } from "widgets.slint";
+import { ColorField, ColorSwatch, HexField } from "widgets_color.slint";
+import { PhotoEditState, PhotoTool } from "photo_state.slint";
+import { Chip, EditorSize, PanelTitle, SideScroll } from "editor_kit.slint";
+
+global Hint {
+    out property <string> for-tool: PhotoEditState.tool == PhotoTool.select ? (Theme.touch ? "Tap something you drew to move or change it." : "Click something you drew to move or change it.")
+        : PhotoEditState.tool == PhotoTool.crop ? "Drag the edges to what should stay."
+        : PhotoEditState.tool == PhotoTool.text ? (Theme.touch ? "Tap where the text goes." : "Click where the text goes.")
+        : PhotoEditState.tool == PhotoTool.blur ? "Drag over it. For passwords and numbers, black out is safer."
+        : PhotoEditState.tool == PhotoTool.black-out ? "Drag over what nobody should see."
+        : PhotoEditState.tool == PhotoTool.eraser ? "Drag over what you drew to remove it. The photo stays."
+        : "";
+    pure public function sign(v: int) -> string { v > 0 ? "+" + v : v }
+}
+
+component PickButton inherits AeroButton {
+    icon: @image-url("icons/tool-picker.svg");
+    tip: "Take a colour from the photo (I)";
+    active: PhotoEditState.picking;
+    clicked => { PhotoEditState.take-color(); }
+}
+
+component SizeSlider inherits AeroSlider {
+    controlled: true;
+    minimum: 0;
+    maximum: 1;
+    step: 0.01;
+    value: PhotoEditState.size;
+    tip: "Thinner and thicker (− and +)";
+    moved(v) => {
+        PhotoEditState.sizing = true;
+        PhotoEditState.pick-size(v);
+    }
+    released(v) => {
+        PhotoEditState.sizing = false;
+        PhotoEditState.settle();
+    }
+}
+
+component LookSlider inherits AeroSlider {
+    in property <int> index;
+    controlled: true;
+    minimum: -100;
+    maximum: 100;
+    step: 1;
+    value: PhotoEditState.look[root.index];
+    moved(v) => { PhotoEditState.set-look(root.index, v); }
+    released(v) => { PhotoEditState.settle(); }
+}
+
+component SelectedButtons inherits HorizontalLayout {
+    spacing: 6px;
+    if PhotoEditState.selected-text: AeroButton {
+        height: EditorSize.button;
+        icon: @image-url("icons/edit.svg");
+        text: Theme.touch ? "Edit" : "";
+        tip: "Change the text (double-click it)";
+        clicked => { PhotoEditState.edit-text(); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        icon: @image-url("icons/copy.svg");
+        text: "Copy";
+        tip: "Make another one (Ctrl+D)";
+        clicked => { PhotoEditState.duplicate(); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        icon: @image-url("icons/trash.svg");
+        text: "Delete";
+        tip: "Remove it (Delete)";
+        clicked => { PhotoEditState.remove(); }
+    }
+}
+
+component TurnButtons inherits HorizontalLayout {
+    spacing: 6px;
+    AeroButton {
+        height: EditorSize.button;
+        horizontal-stretch: 1;
+        icon: @image-url("icons/rotate-left.svg");
+        tip: "Turn it a quarter to the left (Shift+R)";
+        clicked => { PhotoEditState.turn(false); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        horizontal-stretch: 1;
+        icon: @image-url("icons/rotate.svg");
+        tip: "Turn it a quarter to the right (R)";
+        clicked => { PhotoEditState.turn(true); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        horizontal-stretch: 1;
+        icon: @image-url("icons/flip.svg");
+        tip: "Mirror it (F)";
+        clicked => { PhotoEditState.mirror(); }
+    }
+}
+
+component Swatches inherits Rectangle {
+    in property <[color]> tones;
+    in property <int> across: 5;
+    property <length> cell: root.width / root.across;
+    height: ceil(root.tones.length / root.across) * root.cell;
+    for tone[i] in root.tones: ColorSwatch {
+        x: mod(i, root.across) * root.cell;
+        y: floor(i / root.across) * root.cell;
+        width: root.cell;
+        height: root.cell;
+        tone: tone;
+        current: tone == PhotoEditState.color;
+        clicked => {
+            PhotoEditState.pick-color(tone);
+            PhotoEditState.settle();
+        }
+    }
+}
+
+component ColorPart inherits VerticalLayout {
+    in property <bool> low;
+    spacing: 8px;
+    ColorField {
+        field-height: root.low ? 70px : Theme.touch ? 140px : 96px;
+        value: PhotoEditState.color;
+        picked(c) => { PhotoEditState.pick-color(c); }
+        settled => { PhotoEditState.keep-color(); }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            width: EditorSize.button;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: Theme.border-control;
+            background: PhotoEditState.color;
+        }
+        VerticalLayout {
+            alignment: center;
+            HexField {
+                value: PhotoEditState.hex;
+                tip: "The colour's code, such as #E81C23";
+                entered(t) => {
+                    PhotoEditState.enter-hex(t);
+                    PhotoEditState.want-focus();
+                }
+                focus-changed(on) => { PhotoEditState.in-field = on; }
+            }
+        }
+        PickButton {
+            width: EditorSize.button;
+            height: EditorSize.button;
+        }
+    }
+    if PhotoEditState.used-colors.length > 0 && Theme.touch && !root.low: Swatches { across: 8; tones: PhotoEditState.used-colors; }
+}
+
+export component PhotoPanel inherits Rectangle {
+    width: EditorSize.panel;
+    background: Theme.panel;
+    Rectangle { x: 0; width: 1px; background: Theme.border-subtle; }
+    ScrollView {
+        x: 1px;
+        width: parent.width - 1px;
+        VerticalLayout {
+            padding: 10px;
+            padding-right: 4px;
+            spacing: 10px;
+            alignment: start;
+            if Hint.for-tool != "" && !PhotoEditState.has-selection && !PhotoEditState.typing: Label {
+                text: Hint.for-tool;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            if PhotoEditState.has-selection: SelectedButtons { }
+            if PhotoEditState.has-color: VerticalLayout {
+                spacing: 8px;
+                PanelTitle { text: "Colour"; }
+                Swatches { tones: PhotoEditState.colors; }
+                if PhotoEditState.used-colors.length > 0: Swatches { tones: PhotoEditState.used-colors; }
+                ColorPart { }
+            }
+            if PhotoEditState.has-size: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    PanelTitle { text: PhotoEditState.tool == PhotoTool.text || PhotoEditState.selected-text ? "Letters" : "Thickness"; horizontal-stretch: 1; }
+                    Label { text: round(PhotoEditState.size * 100); color: Theme.text-secondary; font-size: Theme.font-size-small; }
+                }
+                SizeSlider { }
+            }
+            if PhotoEditState.has-fill: AeroCheckBox {
+                text: "Filled";
+                controlled: true;
+                checked: PhotoEditState.filled;
+                toggled(on) => { PhotoEditState.pick-filled(on); }
+            }
+            if PhotoEditState.tool == PhotoTool.crop: VerticalLayout {
+                spacing: 8px;
+                PanelTitle { text: "Shape"; }
+                Rectangle {
+                    property <length> cell: (self.width - 6px) / 2;
+                    height: ceil(PhotoEditState.ratios.length / 2) * 32px - 6px;
+                    for name[i] in PhotoEditState.ratios: Chip {
+                        x: mod(i, 2) * (parent.cell + 6px);
+                        y: floor(i / 2) * 32px;
+                        width: parent.cell;
+                        text: name;
+                        active: i == PhotoEditState.ratio;
+                        clicked => { PhotoEditState.pick-ratio(i); }
+                    }
+                }
+                PanelTitle { text: "Turn and mirror"; }
+                TurnButtons { }
+                AeroButton {
+                    height: EditorSize.button;
+                    text: "Keep all of it";
+                    tip: "Undo the crop";
+                    clicked => { PhotoEditState.reset-crop(); }
+                }
+            }
+            if PhotoEditState.tool == PhotoTool.adjust: VerticalLayout {
+                spacing: 10px;
+                PanelTitle { text: "Light and colours"; }
+                for name[i] in PhotoEditState.look-names: VerticalLayout {
+                    spacing: 2px;
+                    HorizontalLayout {
+                        Label { text: name; horizontal-stretch: 1; }
+                        Label { text: Hint.sign(PhotoEditState.look[i]); color: Theme.text-secondary; }
+                    }
+                    LookSlider { index: i; }
+                }
+                AeroButton {
+                    height: EditorSize.button;
+                    text: "Reset";
+                    clicked => { PhotoEditState.reset-look(); }
+                }
+            }
+        }
+    }
+}
+
+/// The colour field on a phone, over the picture.
+export component ColorSheet inherits Rectangle {
+    in property <bool> low <=> part.low;
+    height: sheet.preferred-height;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    background: Theme.popup-bg;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: Theme.popup-shadow;
+    TouchArea { }
+    sheet := VerticalLayout {
+        padding: 12px;
+        part := ColorPart { }
+    }
+}
+
+component SecondRow inherits HorizontalLayout {
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 10px;
+    alignment: PhotoEditState.has-size || PhotoEditState.tool == PhotoTool.adjust ? stretch : center;
+    if PhotoEditState.has-size: VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 120px;
+        alignment: center;
+        SizeSlider { }
+    }
+    if PhotoEditState.has-fill: VerticalLayout {
+        alignment: center;
+        AeroButton {
+            text: "Filled";
+            height: 34px;
+            active: PhotoEditState.filled;
+            clicked => { PhotoEditState.pick-filled(!PhotoEditState.filled); }
+        }
+    }
+    if PhotoEditState.has-selection: VerticalLayout {
+        alignment: center;
+        SelectedButtons { }
+    }
+    if PhotoEditState.tool == PhotoTool.crop: VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: 6px;
+            TurnButtons { }
+            AeroButton {
+                height: EditorSize.button;
+                text: "Keep all";
+                clicked => { PhotoEditState.reset-crop(); }
+            }
+        }
+    }
+    if PhotoEditState.tool == PhotoTool.adjust: VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 120px;
+        alignment: center;
+        LookSlider { index: PhotoEditState.look-index; }
+    }
+    if PhotoEditState.tool == PhotoTool.adjust: VerticalLayout {
+        alignment: center;
+        AeroButton {
+            height: 34px;
+            text: "Reset";
+            clicked => { PhotoEditState.reset-look(); }
+        }
+    }
+}
+
+/// On a phone: always as high, so that the picture doesn't jump.
+export component PhotoStrip inherits VerticalLayout {
+    // A phone lying down has room for one row only.
+    in property <bool> low;
+    property <length> row-h: 42px;
+    height: root.low ? root.row-h : 2 * root.row-h;
+    HorizontalLayout {
+        height: root.row-h;
+        spacing: 4px;
+        if PhotoEditState.has-color: HorizontalLayout {
+            padding-left: 10px;
+            // Opens the field. Shows every colour around the one that is chosen.
+            Rectangle {
+                width: 40px;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: 2px;
+                        border-color: Theme.panel;
+                        background: PhotoEditState.color;
+                    }
+                }
+                accessible-role: button;
+                accessible-label: "Any colour";
+                TouchArea { clicked => { PhotoEditState.field-open = !PhotoEditState.field-open; } }
+            }
+        }
+        if PhotoEditState.has-color: SideScroll {
+            side: 4px;
+            horizontal-stretch: 1;
+            min-width: root.low ? 200px : 0px;
+            for tone in PhotoEditState.colors: ColorSwatch {
+                width: 34px;
+                tone: tone;
+                current: tone == PhotoEditState.color;
+                clicked => {
+                    PhotoEditState.pick-color(tone);
+                    PhotoEditState.settle();
+                }
+            }
+        }
+        if PhotoEditState.tool == PhotoTool.crop: SideScroll {
+            horizontal-stretch: 1;
+            for name[i] in PhotoEditState.ratios: VerticalLayout {
+                alignment: center;
+                Chip {
+                    text: name;
+                    active: i == PhotoEditState.ratio;
+                    clicked => { PhotoEditState.pick-ratio(i); }
+                }
+            }
+        }
+        if PhotoEditState.tool == PhotoTool.adjust: SideScroll {
+            horizontal-stretch: 1;
+            for name[i] in PhotoEditState.look-names: VerticalLayout {
+                alignment: center;
+                Chip {
+                    text: name + (PhotoEditState.look[i] != 0 ? " " + Hint.sign(PhotoEditState.look[i]) : "");
+                    active: i == PhotoEditState.look-index;
+                    clicked => { PhotoEditState.look-index = i; }
+                }
+            }
+        }
+        if Hint.for-tool != "" && !PhotoEditState.has-color && PhotoEditState.tool != PhotoTool.crop && !PhotoEditState.has-selection: Label {
+            text: Hint.for-tool;
+            color: Theme.text-secondary;
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.low: SecondRow { }
+    }
+    if !root.low: SecondRow { height: root.row-h; }
+}

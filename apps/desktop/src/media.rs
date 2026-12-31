@@ -23,6 +23,8 @@ pub struct MediaUi {
     /// Send was pressed while a video was still being converted.
     pub send_when_ready: bool,
     pub photo_editor: Option<crate::photo_editor::Session>,
+    /// Colours and sizes from the last photo.
+    pub photo_styles: Option<mumina_photo::Styles>,
     pub video_editor: Option<crate::video_editor::Session>,
     pub lightbox_media: Option<String>,
     pub share: crate::share::ShareUi,

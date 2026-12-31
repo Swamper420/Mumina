@@ -107,6 +107,12 @@ pub(crate) fn release_ptt(app: &Rc<MainPresenter>) {
     }
 }
 
+/// The voice key or a shortcut of the voice chat. Editors leave these alone.
+pub(crate) fn belongs_to_voice(app: &UiContext, text: &str) -> bool {
+    crate::settings_ui::key_name(text)
+        .is_some_and(|name| matches_hotkey(app, &name) || matches_action(app, &name))
+}
+
 pub(crate) fn matches_hotkey(app: &UiContext, name: &str) -> bool {
     app.current()
         .is_some_and(|snap| normalize_keybind(&snap.settings.ptt_hotkey).as_deref() == Some(name))
