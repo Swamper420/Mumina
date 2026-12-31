@@ -1,6 +1,7 @@
 //! What a SuperUser does with the server itself: settings, statistics, backups, cleaning up,
 //! restarts and updates (`StreamKind::ServerAdmin`, see `docs/adr/0025-superuser.md`).
 
+mod arcade;
 pub(crate) mod backup;
 mod chores;
 pub(crate) mod problems;
@@ -21,6 +22,7 @@ use tokio::task::JoinHandle;
 use tracing::info;
 
 use crate::accounts::Accounts;
+use crate::arcade::Arcade;
 use crate::config::ServerError;
 use crate::state::ServerState;
 use crate::store::ServerStore;
@@ -49,6 +51,7 @@ pub(crate) struct Owner {
     store: ServerStore,
     accounts: Arc<Accounts>,
     parties: Arc<WatchPartyHub>,
+    arcade: Arcade,
     usage: Usage,
     updates: Updates,
     fingerprint: String,
@@ -80,6 +83,7 @@ impl Owner {
         store: ServerStore,
         accounts: Arc<Accounts>,
         parties: Arc<WatchPartyHub>,
+        arcade: Arcade,
         fingerprint: String,
     ) -> Self {
         let current = config.get();
@@ -90,6 +94,7 @@ impl Owner {
             store,
             accounts,
             parties,
+            arcade,
             usage: Usage::default(),
             fingerprint,
             started: Instant::now(),

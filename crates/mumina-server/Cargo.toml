@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [features]
-default = ["games"]
-# Races, Draw & Guess and pet chickens. Without it the server has no game code at all, refuses
-# game streams and leaves the games' tables in `mumina.db` alone.
-games = ["dep:mumina-games-server"]
+default = ["arcade"]
+# Games as files in the data directory. Without it the server can't run any, and leaves what they
+# saved in `mumina.db` alone.
+arcade = ["dep:mumina-arcade-server"]
 # Self-hosted HTTPS / WebTransport / WebSocket gateway + embedded Dark Aero Web/iOS PWA (ADR 0017).
 web = [
     "dep:axum",
@@ -39,8 +39,8 @@ hex.workspace = true
 hyper = { version = "1", optional = true, features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1", optional = true, features = ["tokio", "server-auto", "http1", "http2"] }
 mimalloc.workspace = true
+mumina-arcade-server = { workspace = true, optional = true }
 mumina-crypto.workspace = true
-mumina-games-server = { workspace = true, optional = true }
 mumina-net.workspace = true
 mumina-protocol.workspace = true
 rand.workspace = true
@@ -61,11 +61,10 @@ tracing-subscriber.workspace = true
 wtransport = { version = "0.7", optional = true }
 
 [dev-dependencies]
-# The messages of the game streams, for `tests/server/games.rs`.
-mumina-chicken.workspace = true
-mumina-draw.workspace = true
-mumina-racing.workspace = true
+mumina-arcade.workspace = true
+serde_bytes = "0.11"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+wat = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs", "param"] }

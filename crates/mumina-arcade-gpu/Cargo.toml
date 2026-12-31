@@ -1,0 +1,17 @@
+[package]
+name = "mumina-arcade-gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Runs the graphics commands of sealed arcade games (NO net/tokio/GUI)"
+
+[lints]
+workspace = true
+
+[dependencies]
+mumina-arcade = { workspace = true, features = ["gpu"] }
+pollster = "0.4"
+thiserror.workspace = true
+tracing.workspace = true
+wgpu = { workspace = true, features = ["dx12", "gles", "std", "vulkan", "wgsl"] }

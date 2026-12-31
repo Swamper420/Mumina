@@ -72,34 +72,6 @@ export component ServerSettingsPage inherits VerticalLayout {
                 edited(t) => { ServerState.draft.share-limit = t; ServerState.edited(); }
             }
         }
-        if ServerState.games-built: GroupBox {
-            title: "Games";
-            Muted { text: "Changes count after a restart."; }
-            ServerCheckBox {
-                text: "Games are offered";
-                checked: ServerState.draft.games;
-                toggled(v) => { ServerState.draft.games = v; ServerState.edited(); }
-            }
-            ServerCheckBox {
-                text: "Racing";
-                enabled: ServerState.draft.games;
-                checked: ServerState.draft.racing;
-                toggled(v) => { ServerState.draft.racing = v; ServerState.edited(); }
-            }
-            ServerCheckBox {
-                text: "Draw & Guess";
-                enabled: ServerState.draft.games;
-                checked: ServerState.draft.draw;
-                toggled(v) => { ServerState.draft.draw = v; ServerState.edited(); }
-            }
-            ServerCheckBox {
-                text: "Pet chickens";
-                enabled: ServerState.draft.games;
-                checked: ServerState.draft.chickens;
-                toggled(v) => { ServerState.draft.chickens = v; ServerState.edited(); }
-            }
-            Muted { text: "While they are off, no chicken can die of neglect."; }
-        }
         if ServerState.web-built: GroupBox {
             title: "Web Client";
             Muted { text: "For browsers and iPhones. Changes count after a restart."; }

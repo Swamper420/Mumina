@@ -92,8 +92,7 @@ pub fn settings() -> SettingsReply {
             max_screen_share_bitrate_kbps: Some(50_000),
             allow_bots: true,
             public_host: Some("a-rather-long-host-name.voice.example.org".into()),
-            games: true,
-            racing: true,
+            arcade: true,
             web_enabled: true,
             memory: MemorySettings {
                 total_mb: 65_536,
@@ -109,7 +108,7 @@ pub fn settings() -> SettingsReply {
             listen_addr: "[::]:7474".into(),
             web_listen_addr: "[::]:7443".into(),
             web_built: true,
-            games_built: true,
+            arcade_built: true,
             own_certificate: false,
             fingerprint: "ab".repeat(32),
             read_only: Some("The configuration file /etc/mumina-server.toml is read-only.".into()),

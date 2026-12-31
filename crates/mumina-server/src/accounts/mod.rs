@@ -20,8 +20,8 @@ use mumina_protocol::{
 use tokio::sync::{RwLock, mpsc};
 use tracing::{info, warn};
 
+use crate::arcade::Arcade;
 use crate::config::ServerError;
-use crate::games::Games;
 use crate::owner::settings::LiveConfig;
 use crate::server::disconnect;
 use crate::state::{ActiveSession, ServerState};
@@ -41,9 +41,9 @@ pub(crate) struct Accounts {
     store: ServerStore,
     state: Arc<RwLock<ServerState>>,
     parties: Arc<crate::watch_party::WatchPartyHub>,
-    games: Arc<Games>,
+    arcade: Arcade,
     config: Arc<LiveConfig>,
-    /// The games and the web client, which stay as they are until the server restarts.
+    /// The web client, which stays as it is until the server restarts.
     offered: ServerCapabilities,
     notice: Mutex<Option<Notice>>,
     guesses: Mutex<Guesses>,
@@ -118,19 +118,19 @@ impl Accounts {
         store: ServerStore,
         state: Arc<RwLock<ServerState>>,
         parties: Arc<crate::watch_party::WatchPartyHub>,
-        games: Arc<Games>,
+        arcade: Arcade,
     ) -> Self {
         let offered = ServerCapabilities {
             web_url: config.get().effective_web_url(),
             server_admin: true,
-            ..games.offered()
+            ..ServerCapabilities::default()
         };
         Self {
             offered,
             store,
             state,
             parties,
-            games,
+            arcade,
             config,
             notice: Mutex::default(),
             guesses: Mutex::default(),
@@ -154,6 +154,7 @@ impl Accounts {
             max_screen_share_bitrate_kbps: config.max_screen_share_bitrate_kbps,
             max_upload_bytes: Some(config.max_upload_bytes),
             notice,
+            arcade: self.arcade.is_on(),
             ..self.offered.clone()
         }
     }
@@ -310,7 +311,7 @@ impl Accounts {
             disconnect(kicked.conn, &kicked.control_tx, kicked.reason);
         }
         for (session_id, name) in applied.renamed {
-            self.games.renamed(session_id, &name).await;
+            self.arcade.renamed(session_id, &name);
         }
         let capabilities = applied
             .has_admin

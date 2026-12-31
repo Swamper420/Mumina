@@ -75,17 +75,10 @@ before_updates = true
 [updates]
 mode = "when_idle"
 
-# Games offered to desktop clients. Everything is on when this section or a line is missing, and
-# clients are told when a game is switched off. Saved circuits, word lists and chickens are kept.
-[games]
-# Master switch for all games
+# Games. Put `.mgame` files into the `arcade` folder of the data directory, or add them in the app
+# under Server settings (docs/ARCADE.md). Players open them with the Arcade button.
+[arcade]
 enabled = true
-# Race rooms and shared circuits
-racing = true
-# Draw & Guess and its word lists
-draw = true
-# Pet chickens (nobody has one until they first open the page; none die while this is off)
-chickens = true
 
 # Optional self-hosted Web / iOS PWA gateway (requires `mumina-server --features web`, ADR 0017).
 [web]

@@ -1,0 +1,30 @@
+[package]
+name = "mumina-arcade-client"
+description = "The arcade without its windows: what games there are, their downloads, and playing them (NO GUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+mumina-arcade = { workspace = true, features = ["package"] }
+mumina-arcade-gpu.workspace = true
+mumina-arcade-host.workspace = true
+mumina-audio.workspace = true
+mumina-client-core.workspace = true
+mumina-net.workspace = true
+mumina-protocol.workspace = true
+serde.workspace = true
+serde_bytes = "0.11"
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27"
+wat = "1"

@@ -4,8 +4,8 @@
 //! feature is implemented in `mumina-client-core`; this crate maps its typed state onto the
 //! Slint view model (`ui/*.slint`) and forwards user intents back to the `ClientController`.
 //!
-//! The games live behind the `games` feature: `arcade` and the modules it opens, with their own
-//! Slint crate (`games-ui/`) and client (`mumina-games-client`).
+//! The games of the server's arcade live behind the `arcade` feature: the module of that name and
+//! `mumina-arcade-client`.
 
 use mumina_desktop_ui::*;
 
@@ -13,7 +13,7 @@ mod account;
 #[cfg(target_os = "android")]
 pub mod android;
 mod app;
-#[cfg(feature = "games")]
+#[cfg(feature = "arcade")]
 mod arcade;
 mod attach;
 mod chat;
@@ -21,11 +21,7 @@ mod clipboard;
 #[cfg(target_os = "linux")]
 mod clipboard_wayland;
 mod connect;
-#[cfg(feature = "games")]
-mod coop;
 mod dialogs;
-#[cfg(feature = "games")]
-mod draw;
 mod editors;
 mod files;
 #[cfg(test)]
@@ -43,8 +39,6 @@ mod notify;
 mod pages;
 mod photo_editor;
 mod pixels;
-#[cfg(feature = "games")]
-mod racing;
 mod server;
 mod settings_map;
 mod settings_ui;

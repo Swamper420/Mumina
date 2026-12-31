@@ -19,7 +19,7 @@ const MAX_HOST_CHARS: usize = 253;
 /// The configuration as it is now. Read it anew whenever it is needed.
 pub(crate) struct LiveConfig {
     current: RwLock<Arc<ServerConfig>>,
-    /// What the server started with, which is what the games and the web client still use.
+    /// What the server started with, which is what the web client still uses.
     started_with: ServerConfig,
     path: Option<PathBuf>,
     /// Counts changes. Held while saving, so that changes happen one after another.
@@ -47,7 +47,7 @@ impl LiveConfig {
     /// Something was saved that only counts after a restart.
     pub(crate) fn restart_needed(&self) -> bool {
         let now = self.get();
-        now.games != self.started_with.games || now.web != self.started_with.web
+        now.web != self.started_with.web
     }
 
     pub(crate) fn reply(&self, fingerprint: String) -> SettingsReply {
@@ -62,7 +62,7 @@ impl LiveConfig {
                 listen_addr: config.listen_addr.to_string(),
                 web_listen_addr: config.web.listen_addr.to_string(),
                 web_built: cfg!(feature = "web"),
-                games_built: cfg!(feature = "games"),
+                arcade_built: cfg!(feature = "arcade"),
                 own_certificate: config.tls_cert_path.is_some(),
                 fingerprint,
                 read_only: self.read_only(),
@@ -151,10 +151,7 @@ fn from_config(c: &ServerConfig) -> ServerSettings {
         allow_bots: c.allow_bots,
         allow_member_invites: c.allow_member_invites,
         public_host: c.public_host.clone(),
-        games: c.games.enabled,
-        racing: c.games.racing,
-        draw: c.games.draw,
-        chickens: c.games.chickens,
+        arcade: c.arcade_enabled(),
         web_enabled: c.web.enabled,
         web_public_url: c.web.public_url.clone(),
         memory: c.memory,
@@ -173,10 +170,10 @@ fn with_settings(old: &ServerConfig, s: &ServerSettings) -> ServerConfig {
     c.allow_bots = s.allow_bots;
     c.allow_member_invites = s.allow_member_invites;
     c.public_host.clone_from(&s.public_host);
-    c.games.enabled = s.games;
-    c.games.racing = s.racing;
-    c.games.draw = s.draw;
-    c.games.chickens = s.chickens;
+    if s.arcade != old.arcade_enabled() {
+        c.arcade.enabled = s.arcade;
+        c.old_games.enabled = true;
+    }
     c.web.enabled = s.web_enabled;
     c.web.public_url.clone_from(&s.web_public_url);
     c.memory = s.memory;
@@ -312,10 +309,7 @@ fn edit_toml(
         Some(new.allow_member_invites.into())
     );
     changed!(public_host, "", "public_host", text(&new.public_host));
-    changed!(games, "games", "enabled", Some(new.games.into()));
-    changed!(racing, "games", "racing", Some(new.racing.into()));
-    changed!(draw, "games", "draw", Some(new.draw.into()));
-    changed!(chickens, "games", "chickens", Some(new.chickens.into()));
+    changed!(arcade, "arcade", "enabled", Some(new.arcade.into()));
     changed!(web_enabled, "web", "enabled", Some(new.web_enabled.into()));
     changed!(
         web_public_url,
@@ -377,6 +371,10 @@ fn edit_toml(
         UpdateMode::Manual => "manual",
     };
     changed!(update_mode, "updates", "mode", Some(mode.into()));
+    if old.arcade != new.arcade {
+        // Its old name, which would still count.
+        doc.remove("games");
+    }
     Ok(doc.to_string())
 }
 
@@ -471,10 +469,7 @@ pub(crate) fn describe_changes(old: &ServerSettings, new: &ServerSettings) -> Ve
             old.allow_member_invites,
             new.allow_member_invites,
         ),
-        ("Games", old.games, new.games),
-        ("Racing", old.racing, new.racing),
-        ("Draw & Guess", old.draw, new.draw),
-        ("Chickens", old.chickens, new.chickens),
+        ("Arcade", old.arcade, new.arcade),
         ("Web client", old.web_enabled, new.web_enabled),
         (
             "Backup before updates",
@@ -546,7 +541,8 @@ mod tests {
         let mut wanted = read.settings.clone();
         wanted.server_name = "  Pöllö \"HQ\" ".into();
         wanted.max_screen_share_bitrate_kbps = Some(20_000);
-        wanted.chickens = false;
+        wanted.arcade = false;
+        wanted.web_enabled = true;
         wanted.memory.files_mb = Some(64);
         wanted.update_mode = UpdateMode::Manual;
         live.save(read.revision, &wanted).expect("save");
@@ -560,9 +556,12 @@ mod tests {
         assert_eq!(loaded.max_screen_share_bitrate_kbps, Some(20_000));
         assert_eq!(loaded.memory.files_mb, Some(64));
         assert_eq!(loaded.updates.mode, UpdateMode::Manual);
-        assert!(!loaded.games.chickens && loaded.games.racing);
+        assert!(!loaded.arcade_enabled());
         assert_eq!(from_config(&loaded), from_config(&live.get()));
-        assert!(live.restart_needed(), "games change with a restart");
+        assert!(
+            live.restart_needed(),
+            "the web client changes with a restart"
+        );
         let backup = path.with_file_name("mumina-server.toml.bak");
         assert_eq!(fs::read_to_string(backup).unwrap(), before);
 

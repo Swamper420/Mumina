@@ -1,0 +1,275 @@
+// A running game: its picture, the controls it gets, and what the app says over it. On desktop it
+// has a window of its own, on phones it covers the main window (`src/arcade/game.rs`).
+
+import { Theme } from "theme.slint";
+import { AeroButton, Muted, ProgressBar, WindowFrame } from "widgets.slint";
+import { DialogFrame, ModalBackdrop } from "widgets_layout.slint";
+
+export enum GamePhase { none, loading, running, over }
+
+export global GameState {
+    in property <string> name;
+    in property <string> room;
+    in property <image> icon;
+    in property <GamePhase> phase;
+    // What it is waiting for, or why it ended.
+    in property <string> text;
+    // Of the download, or negative.
+    in property <float> progress: -1;
+    in property <image> picture;
+    // The game wants the keyboard on the screen.
+    in property <bool> typing;
+    // Seconds of the microphone it asks for, or 0.
+    in property <int> wants-mic;
+    in property <bool> recording;
+    // Phones: what Back opens.
+    in-out property <bool> menu-open;
+
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    in property <bool> fullscreen;
+
+    // Where the picture is in its window.
+    in-out property <length> area-x;
+    in-out property <length> area-y;
+    in-out property <length> area-width;
+    in-out property <length> area-height;
+    callback resized();
+
+    // id, 0 down 1 up 2 move 3 gone, place, 0 left 1 right 2 middle
+    callback pointer(int, int, length, length, int);
+    // place and distance
+    callback wheel(length, length, length, length);
+    // text, down, repeat
+    callback key(string, bool, bool);
+    callback typed(string);
+    // The game has all touches, or the app's own buttons need them (phones).
+    callback catch-touches(bool);
+    callback answer-mic(bool);
+    callback leave();
+    callback again();
+
+    callback drag-window();
+    callback minimize();
+    callback toggle-maximize();
+    callback toggle-fullscreen();
+    callback start-resize(int);
+
+    /// Android's Back: the menu, and from there back to the game.
+    public function go-back() {
+        if root.phase != GamePhase.running {
+            root.leave();
+        } else if root.wants-mic > 0 {
+            root.answer-mic(false);
+        } else {
+            root.menu-open = !root.menu-open;
+        }
+    }
+}
+
+component Notice inherits ModalBackdrop {
+    in property <string> title;
+    in property <string> text;
+    DialogFrame {
+        x: (root.width - self.width) / 2;
+        y: max(8px, (root.height - self.height) / 2);
+        width: min(parent.width - 24px, 360px);
+        height: min(parent.height - 16px, self.preferred-height);
+        title: root.title;
+        icon: GameState.icon;
+        show-close: false;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 12px;
+            if root.text != "": Text {
+                text: root.text;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
+export component GameView inherits Rectangle {
+    background: Theme.surface-media;
+
+    function measure() {
+        GameState.area-x = root.absolute-position.x;
+        GameState.area-y = root.absolute-position.y;
+        GameState.area-width = root.width;
+        GameState.area-height = root.height;
+        GameState.resized();
+    }
+    init => { root.measure(); keys.focus(); }
+    changed width => { root.measure(); }
+    changed height => { root.measure(); }
+    property <length> top: root.absolute-position.y;
+    changed top => { root.measure(); }
+
+    property <bool> typing: GameState.typing && GameState.phase == GamePhase.running && !GameState.menu-open;
+    changed typing => {
+        if root.typing {
+            typed.focus();
+            typed.set-selection-offsets(1, 1);
+        } else {
+            keys.focus();
+        }
+    }
+    property <bool> catching: GameState.phase == GamePhase.running && !GameState.menu-open && GameState.wants-mic == 0;
+    changed catching => { GameState.catch-touches(root.catching); }
+    property <GamePhase> phase: GameState.phase;
+    changed phase => { keys.focus(); }
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: GameState.picture;
+        image-fit: contain;
+    }
+    touch := TouchArea {
+        function button(b: PointerEventButton) -> int {
+            b == PointerEventButton.right ? 1 : b == PointerEventButton.middle ? 2 : 0
+        }
+        pointer-event(e) => {
+            let kind = e.kind == PointerEventKind.down ? 0 : e.kind == PointerEventKind.up ? 1
+                : e.kind == PointerEventKind.move ? 2 : 3;
+            if e.button != PointerEventButton.back && e.button != PointerEventButton.forward {
+                GameState.pointer(e.touch-finger-id, kind, self.mouse-x, self.mouse-y, self.button(e.button));
+            }
+        }
+        changed has-hover => {
+            if !self.has-hover { GameState.pointer(0, 3, 0px, 0px, 0); }
+        }
+        scroll-event(e) => {
+            GameState.wheel(self.mouse-x, self.mouse-y, e.delta-x, e.delta-y);
+            accept
+        }
+    }
+    keys := FocusScope {
+        // Tab is the game's too.
+        capture-key-pressed(e) => {
+            if e.text == Key.Back { return reject; }
+            if e.text == Key.F11 && !Theme.touch {
+                if !e.repeat { GameState.toggle-fullscreen(); }
+                return accept;
+            }
+            if GameState.phase != GamePhase.running || root.typing { return reject; }
+            GameState.key(e.text, true, e.repeat);
+            accept
+        }
+        capture-key-released(e) => {
+            if e.text == Key.Back || GameState.phase != GamePhase.running || root.typing { return reject; }
+            GameState.key(e.text, false, false);
+            accept
+        }
+        // Takes what the keyboard on the screen types. As a password field, so that it types
+        // letter by letter. Its one dash is there to be deleted.
+        typed := TextInput {
+            x: 0;
+            y: 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            text: "-";
+            input-type: password;
+            edited => {
+                GameState.typed(self.text);
+                self.text = "-";
+                self.set-selection-offsets(1, 1);
+            }
+            accepted => { GameState.typed("-\n"); }
+        }
+    }
+
+    if GameState.phase == GamePhase.loading || GameState.phase == GamePhase.over: Notice {
+        title: GameState.name;
+        text: GameState.text;
+        if GameState.phase == GamePhase.loading && GameState.progress >= 0: ProgressBar {
+            progress: GameState.progress;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            AeroButton {
+                text: GameState.phase == GamePhase.over ? "Close" : "Cancel";
+                sound: 7;
+                clicked => { GameState.leave(); }
+            }
+            if GameState.phase == GamePhase.over: AeroButton {
+                text: "Play Again";
+                primary: true;
+                clicked => { GameState.again(); }
+            }
+        }
+    }
+    if GameState.phase == GamePhase.running && GameState.wants-mic > 0: Notice {
+        title: GameState.recording ? "Recording…" : "Microphone";
+        text: GameState.recording ? "Make some noise!"
+            : GameState.name + " wants to record " + GameState.wants-mic + (GameState.wants-mic == 1 ? " second" : " seconds") + " of your microphone. Other players may hear it.";
+        if !GameState.recording: HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            AeroButton {
+                text: "No";
+                clicked => { GameState.answer-mic(false); }
+            }
+            AeroButton {
+                text: "Record";
+                icon: @image-url("icons/mic.svg");
+                primary: true;
+                clicked => { GameState.answer-mic(true); }
+            }
+        }
+    }
+    if GameState.phase == GamePhase.running && GameState.menu-open: Notice {
+        title: GameState.name;
+        text: GameState.room;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            AeroButton {
+                text: "Leave";
+                danger: true;
+                clicked => { GameState.leave(); }
+            }
+            AeroButton {
+                text: "Keep Playing";
+                primary: true;
+                clicked => { GameState.menu-open = false; }
+            }
+        }
+    }
+}
+
+export component GameWindow inherits Window {
+    title: GameState.name + " - Mumina";
+    icon: GameState.icon;
+    no-frame: true;
+    min-width: 480px;
+    min-height: 360px;
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    default-font-family: Theme.font-ui;
+    default-font-size: Theme.font-size;
+    background: Theme.surface-media;
+    WindowFrame {
+        width: parent.width;
+        height: parent.height;
+        icon: GameState.icon;
+        title: GameState.name;
+        subtitle: GameState.room;
+        focused: GameState.focused;
+        maximized: GameState.maximized || GameState.fullscreen;
+        show-titlebar: !GameState.fullscreen;
+        drag => { GameState.drag-window(); }
+        minimize => { GameState.minimize(); }
+        toggle-maximize => { GameState.toggle-maximize(); }
+        close => { GameState.leave(); }
+        start-resize(d) => { GameState.start-resize(d); }
+        GameView {
+            vertical-stretch: 1;
+        }
+    }
+}

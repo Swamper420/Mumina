@@ -8,6 +8,8 @@ import android.app.PendingIntent;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -17,7 +19,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -41,6 +45,7 @@ import java.util.List;
  */
 public class MuminaActivity extends NativeActivity {
     private final CameraPreview preview = new CameraPreview(this);
+    private final GameTouch gameTouch = new GameTouch(this);
 
     @Override protected void onResume() {
         super.onResume();
@@ -112,6 +117,7 @@ public class MuminaActivity extends NativeActivity {
     native void nativeBack();
 
     native void nativeVisible(boolean visible);
+    native void nativeGameTouch(int finger, int kind, float x, float y);
     native void nativeScreenResult(int id, int size, int hz, String error);
     native void nativeScreenStopped(int id);
     native int nativeScreenSize(int width, int height);
@@ -155,6 +161,7 @@ public class MuminaActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
+        gameTouch.set(false);
         ScreenCapture.destroy(this);
         super.onDestroy();
     }
@@ -266,6 +273,34 @@ public class MuminaActivity extends NativeActivity {
                         : 0);
             }
         });
+    }
+
+    /** A game of the arcade takes all touches, see {@link GameTouch}. */
+    public void catchTouches(boolean on) { runOnUiThread(() -> gameTouch.set(on)); }
+
+    /** Add a game's picture to the gallery, in Pictures/Mumina. Any thread but the main one. */
+    public boolean savePicture(String name, byte[] png) {
+        ContentValues picture = new ContentValues();
+        picture.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
+        picture.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        if (Build.VERSION.SDK_INT >= 29) {
+            picture.put(MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/Mumina");
+        }
+        ContentResolver resolver = getContentResolver();
+        Uri uri = null;
+        try {
+            uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, picture);
+            if (uri == null) return false;
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                out.write(png);
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            Log.w("Mumina", "cannot save a picture", e);
+            if (uri != null) resolver.delete(uri, null, null);
+            return false;
+        }
     }
 
     /** Ask for the microphone (voice), notifications (Android 13+) and legacy storage access. */

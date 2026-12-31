@@ -10,6 +10,7 @@ import { MemoryPage, ServerSettingsPage } from "server_settings.slint";
 import { BackupsPage, StoragePage, UpdatesPage } from "server_storage.slint";
 import { BotPage } from "server_bot.slint";
 import { StatisticsPage } from "server_statistics.slint";
+import { ArcadeGamesPage } from "server_arcade.slint";
 
 struct NavItem {
     page: ServerPage,
@@ -27,15 +28,17 @@ export component ServerNav inherits VerticalLayout {
         { page: ServerPage.backups, text: "Backups", icon: @image-url("icons/save.svg") },
         { page: ServerPage.updates, text: "Updates", icon: @image-url("icons/download.svg") },
         { page: ServerPage.bot, text: "Music Bot", icon: @image-url("icons/music.svg") },
+        { page: ServerPage.arcade, text: "Arcade", icon: @image-url("icons/game.svg") },
         { page: ServerPage.statistics, text: "Statistics", icon: @image-url("icons/grid.svg") },
         { page: ServerPage.changes, text: "Changes", icon: @image-url("icons/history.svg") },
     ];
     // In the order of `items`.
-    property <[string]> names: ["Overview", "Settings", "Memory", "Storage", "Backups", "Updates", "Music Bot", "Statistics", "Changes"];
+    property <[string]> names: ["Overview", "Settings", "Memory", "Storage", "Backups", "Updates", "Music Bot", "Arcade", "Statistics", "Changes"];
     property <int> index: ServerState.page == ServerPage.overview ? 0 : ServerState.page == ServerPage.settings ? 1
         : ServerState.page == ServerPage.memory ? 2 : ServerState.page == ServerPage.storage ? 3
         : ServerState.page == ServerPage.backups ? 4 : ServerState.page == ServerPage.updates ? 5
-        : ServerState.page == ServerPage.bot ? 6 : ServerState.page == ServerPage.statistics ? 7 : 8;
+        : ServerState.page == ServerPage.bot ? 6 : ServerState.page == ServerPage.arcade ? 7
+        : ServerState.page == ServerPage.statistics ? 8 : 9;
     spacing: 2px;
 
     function back() {
@@ -88,6 +91,7 @@ export component ServerPages inherits VerticalLayout {
     if ServerState.page == ServerPage.backups: BackupsPage { }
     if ServerState.page == ServerPage.updates: UpdatesPage { }
     if ServerState.page == ServerPage.bot: BotPage { }
+    if ServerState.page == ServerPage.arcade: ArcadeGamesPage { }
     if ServerState.page == ServerPage.statistics: StatisticsPage { }
     if ServerState.page == ServerPage.changes: ChangesPage { }
 }

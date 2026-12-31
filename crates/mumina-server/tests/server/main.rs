@@ -1,8 +1,8 @@
 //! The server over real loopback connections, spoken to with bare protocol messages.
 
 mod accounts;
+mod arcade;
 mod chat;
-mod games;
 mod moderation;
 #[cfg(unix)]
 mod program;

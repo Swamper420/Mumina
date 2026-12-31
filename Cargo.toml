@@ -2,19 +2,22 @@
 resolver = "3"
 members = [
     "crates/mumina-protocol",
-    "crates/mumina-racing",
-    "crates/mumina-chicken",
-    "crates/mumina-draw",
+    "crates/mumina-arcade",
+    "crates/mumina-arcade-host",
+    "crates/mumina-arcade-gpu",
+    "crates/mumina-arcade-server",
+    "crates/mumina-arcade-client",
+    "crates/mumina-arcade-sdk",
+    "crates/mumina-arcade-slint",
+    "crates/mumina-arcade-tool",
     "crates/mumina-photo",
     "crates/mumina-crypto",
     "crates/mumina-audio",
     "crates/mumina-video",
     "crates/mumina-net",
-    "crates/mumina-games-server",
     "crates/mumina-server",
     "crates/mumina-session",
     "crates/mumina-client-core",
-    "crates/mumina-games-client",
     "crates/mumina-e2e-tests",
     "crates/mumina-bot",
     "crates/mumina-update",
@@ -22,14 +25,13 @@ members = [
     "crates/mumina-web-core",
     "apps/desktop",
     "apps/desktop/ui",
-    "apps/desktop/games-ui",
     "apps/android",
 ]
 
 [workspace.package]
 version = "10.5.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.98"
 license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
@@ -41,18 +43,18 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 # Internal crates
 mumina-protocol = { path = "crates/mumina-protocol" }
-mumina-racing = { path = "crates/mumina-racing" }
-mumina-chicken = { path = "crates/mumina-chicken" }
-mumina-draw = { path = "crates/mumina-draw" }
+mumina-arcade = { path = "crates/mumina-arcade" }
+mumina-arcade-client = { path = "crates/mumina-arcade-client" }
+mumina-arcade-gpu = { path = "crates/mumina-arcade-gpu" }
+mumina-arcade-host = { path = "crates/mumina-arcade-host" }
+mumina-arcade-server = { path = "crates/mumina-arcade-server" }
 mumina-photo = { path = "crates/mumina-photo" }
 mumina-crypto = { path = "crates/mumina-crypto" }
 mumina-audio = { path = "crates/mumina-audio" }
 mumina-video = { path = "crates/mumina-video" }
 mumina-net = { path = "crates/mumina-net" }
-mumina-games-server = { path = "crates/mumina-games-server" }
 mumina-session = { path = "crates/mumina-session" }
 mumina-client-core = { path = "crates/mumina-client-core" }
-mumina-games-client = { path = "crates/mumina-games-client" }
 mumina-delta = { path = "crates/mumina-delta" }
 mumina-update = { path = "crates/mumina-update" }
 
@@ -78,6 +80,10 @@ rand = "0.10"
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"
+
+# Graphics of arcade games
+wgpu = { version = "31", default-features = false }
+wgpu-types = { version = "31", default-features = false, features = ["serde", "std"] }
 
 # Networking & async
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
@@ -151,13 +157,25 @@ opt-level = 2
 opt-level = 2
 debug-assertions = false
 
+# Compiling a large arcade game takes a minute without optimization.
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+
+[profile.dev.package.cranelift-entity]
+opt-level = 2
+
+[profile.dev.package.regalloc2]
+opt-level = 2
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
+
 # Slint regenerates one large Rust module per UI crate. Cache the compiled libraries across
 # desktop edits without retaining gigabytes of compiler state for generated code.
 [profile.dev.package.mumina-desktop-ui]
-debug = false
-incremental = false
-
-[profile.dev.package.mumina-games-ui]
 debug = false
 incremental = false
 
@@ -184,7 +202,4 @@ codegen-units = 1
 # All Slint rendering/layout crates (`slint`, `i-slint-*`) stay at opt-level 3; keeping
 # the giant generated binding glue at opt-level 1 cuts release compile time sharply.
 [profile.release.package.mumina-desktop-ui]
-opt-level = 1
-
-[profile.release.package.mumina-games-ui]
 opt-level = 1

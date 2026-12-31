@@ -1,0 +1,37 @@
+[package]
+name = "mumina-arcade-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Write arcade games for Mumina in Rust"
+
+[lints]
+workspace = true
+
+[features]
+# Draw with the graphics card through the `wgpu` crate.
+gpu = ["dep:wgpu", "mumina-arcade/gpu"]
+
+[dependencies]
+ciborium.workspace = true
+mumina-arcade = { path = "../mumina-arcade", default-features = false }
+serde.workspace = true
+serde_bytes = "0.11"
+wgpu = { workspace = true, optional = true, features = ["custom", "std", "wgsl"] }
+
+[dev-dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+
+# A small 3D game, see docs/ARCADE.md.
+[[example]]
+name = "cubes_server"
+path = "examples/cubes/server.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "cubes_client"
+path = "examples/cubes/client.rs"
+crate-type = ["cdylib"]
+required-features = ["gpu"]

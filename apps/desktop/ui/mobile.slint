@@ -4,6 +4,7 @@ import { PageId, Store, PartyState } from "store.slint";
 import { SettingsState } from "settings_state.slint";
 import { MusicBar, MusicState } from "music_state.slint";
 import { FilesState } from "files_state.slint";
+import { ArcadeState } from "arcade_state.slint";
 import { AeroButton, FlatIconButton, Led, UiSound } from "widgets.slint";
 import { TalkButton } from "talk_button.slint";
 
@@ -118,7 +119,7 @@ component Destination inherits Rectangle {
     }
 }
 
-enum DockTarget { channels, chat, files, music, settings }
+enum DockTarget { channels, chat, files, arcade, music, settings }
 struct DockItem { target: DockTarget, label: string, icon: image }
 
 export component MobileDock inherits Rectangle {
@@ -127,13 +128,16 @@ export component MobileDock inherits Rectangle {
     property <DockItem> channels: { target: DockTarget.channels, label: "Channels", icon: @image-url("icons/channel-voice.svg") };
     property <DockItem> chat: { target: DockTarget.chat, label: "Chat", icon: @image-url("icons/chat.svg") };
     property <DockItem> files: { target: DockTarget.files, label: "Files", icon: @image-url("icons/folder.svg") };
+    property <DockItem> arcade: { target: DockTarget.arcade, label: "Arcade", icon: @image-url("icons/game.svg") };
     property <DockItem> music: { target: DockTarget.music, label: "Music", icon: @image-url("icons/music.svg") };
     property <DockItem> settings: { target: DockTarget.settings, label: "Settings", icon: @image-url("icons/settings.svg") };
     property <[DockItem]> items: MusicBar.visible
-        ? [channels, chat, files, music, settings] : [channels, chat, files, settings];
+        ? (Store.arcade ? [channels, chat, files, arcade, music, settings] : [channels, chat, files, music, settings])
+        : (Store.arcade ? [channels, chat, files, arcade, settings] : [channels, chat, files, settings]);
     property <DockTarget> active: SettingsState.open ? DockTarget.settings
         : Store.page == PageId.files ? DockTarget.files
         : Store.page == PageId.music ? DockTarget.music
+        : Store.page == PageId.arcade ? DockTarget.arcade
         : Store.mobile-pane == 0 ? DockTarget.channels : DockTarget.chat;
     height: root.voice ? 108px : 54px;
     background: Theme.dock;
@@ -147,6 +151,7 @@ export component MobileDock inherits Rectangle {
         root.prepare();
         if Store.page == PageId.music { MusicState.back(); }
         if Store.page == PageId.files { FilesState.back(); }
+        if Store.page == PageId.arcade { ArcadeState.back(); }
         Store.mobile-pane = index;
     }
 
@@ -156,6 +161,10 @@ export component MobileDock inherits Rectangle {
         if target == DockTarget.files {
             root.prepare();
             if Store.page != PageId.files { Store.open-files(); }
+        }
+        if target == DockTarget.arcade {
+            root.prepare();
+            if Store.page != PageId.arcade { Store.open-arcade(); }
         }
         if target == DockTarget.music {
             root.prepare();
@@ -240,6 +249,7 @@ export component MobileDock inherits Rectangle {
                 label: item.label;
                 icon: item.icon;
                 active: root.active == item.target;
+                live: item.target == DockTarget.arcade && Store.arcade-waiting + Store.arcade-open > 0;
                 available: item.target != DockTarget.chat || Store.selected-channel >= 0;
                 selected => { root.navigate(item.target); }
                 changed active => { if self.active { root.reveal(self.x, self.x + self.width); } }

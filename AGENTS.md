@@ -54,9 +54,6 @@ graphify god-nodes
 ```text
 crates/
   mumina-protocol/      Pure wire types, datagram/stream codecs, protocol version. ZERO I/O, ZERO tokio.
-  mumina-racing/        Pure racing simulation, circuit geometry and course/car pixel renderer. ZERO I/O, ZERO tokio, ZERO Slint.
-  mumina-draw/          Pure Draw & Guess engine, word matcher and canvas rasterizer. ZERO I/O, ZERO tokio, ZERO Slint.
-  mumina-chicken/       Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds, roaming simulation. ZERO I/O, ZERO tokio.
   mumina-photo/         Pure photo editing (steps, painter, gestures) and removal of hidden data from photos and videos. ZERO tokio, ZERO Slint.
   mumina-crypto/        Ed25519 identity, TOFU fingerprints, XChaCha20-Poly1305 AEAD. ZERO net/tokio.
   mumina-audio/         cpal I/O, ringbuf, rubato, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer. ZERO net/GUI.
@@ -65,8 +62,14 @@ crates/
   mumina-server/        Linux server binary: SFU router, Mumble-style auth, SQLite + AEAD store, media blobs.
   mumina-session/       Shared headless QUIC sessions, auth, chat, transfers, files, bot panels and watch-party clocks. NO audio/video or GUI dependencies.
   mumina-client-core/   Headless client engine (net + audio + hotkeys + typed ClientSettings). Testable without GUI!
-  mumina-games-server/  Optional (feature `games`): race rooms, Draw & Guess and chicken hubs + their SQLite tables. Never depends on mumina-server.
-  mumina-games-client/  Optional (feature `games`): `GamesClient` on top of client-core. Headless, NO GUI.
+  mumina-arcade/        Pure: manifest, `.mgame` files, events and calls of games, graphics commands, wire types. ZERO I/O, ZERO tokio, ZERO sandbox.
+  mumina-arcade-host/   The sandbox (wasmtime) with its limits. ZERO net/GUI.
+  mumina-arcade-gpu/    Carries out a game's graphics commands with wgpu. ZERO GUI.
+  mumina-arcade-server/ Optional (feature `arcade`): arcade folder, rooms, saved data. Never depends on mumina-server.
+  mumina-arcade-client/ Optional (feature `arcade`): downloads and runs games on top of client-core. Headless, NO GUI.
+  mumina-arcade-sdk/    For games only: traits, calls, wgpu backend, sound, tests, the Cubes example.
+  mumina-arcade-slint/  For games only: Slint with Mumina's widgets inside the sandbox.
+  mumina-arcade-tool/   `mumina-arcade` CLI: pack, inspect and try games.
   mumina-bot/           Bot SDK + `mumina-bot` CLI on top of mumina-session: hear/speak (dedicated Opus OS threads), chat, host watch parties, `mumina-bot-bridge` (JSON lines over stdio for non-Rust bots). NO GUI.
   mumina-e2e-tests/     Loopback tests of client-core against a real mumina-server (test targets only, `publish = false`).
   mumina-update/        Linux `mumina-update`: Minisign-verified self-updater for the server & bot release bundles (root systemd timer, symlinked releases, health-checked rollback). Feature `client`: update logic of the desktop & Android client. Only Mumina dep: mumina-delta (with `client`).
@@ -74,8 +77,7 @@ crates/
 apps/
   desktop/
     src/                Native Slint client (`mumina-desktop`): thin view layer mapping ClientController snapshots/events onto Slint globals; updater. NO net/audio/crypto logic.
-    ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs. NO games.
-    games-ui/           Optional (feature `games`): Race, Draw & Guess and Chickens windows (`mumina-games-ui`).
+    ui/                 `.slint` markup: Dark Aero widget kit, main window, dialogs, settings tabs.
     packaging/          AppImage (linux/) and per-user NSIS installer (windows/) used by release CI.
     src/android/        Android-only glue for the same client (JNI to MuminaActivity, storage paths, picker, Back, voice service).
   android/              `mumina-android` cdylib (`android_main`), Java NativeActivity + services, manifest, Gradle-free `build-apk.sh` and LGPL `build-ffmpeg.sh`.
@@ -83,8 +85,9 @@ apps/
 
 ### Enforced Boundary Rules
 - **Respect the DAG:** `mumina-protocol` and `mumina-crypto` are leaf crates. Never invert dependencies.
-- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` (games: `mumina-games-client`) so it can be integration-tested against `mumina-server` (in `crates/mumina-e2e-tests`) via `cargo test` without launching the desktop UI or a display server.
-- **Games stay optional:** Game code lives only in the game crates and behind the `games` feature. The main window, Android and the core crates must build without it (`cargo check-core`).
+- **Headless-first testing:** Every client feature (connect, auth, join channel, send/receive voice, chat, media upload/download, settings update) MUST live in `mumina-client-core` (games: `mumina-arcade-client`) so it can be integration-tested against `mumina-server` (in `crates/mumina-e2e-tests`) via `cargo test` without launching the desktop UI or a display server.
+- **No games here:** Games are plugins with repositories of their own ([docs/ARCADE.md](./docs/ARCADE.md)). The arcade itself is behind the `arcade` feature, and the main window and the core crates must build without it (`cargo check-core`).
+- **The arcade API is a promise:** Everything a game sees (`mumina-arcade::{abi, gpu, manifest}`) may grow, but never change, without raising `ARCADE_API`. Games never get a call that reaches files, the network or other people's data.
 - **Typed UI boundary:** `apps/desktop/src` maps typed core state onto typed Slint structs and globals (`Store`, `SettingsState` + `SettingsData`, ...). Never pass opaque JSON strings for core state or settings.
 - **No giant files:** Keep modules focused (~300–500 LOC target). Split cleanly by responsibility when a file grows beyond ~600 LOC.
 
@@ -161,7 +164,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
    ```bash
    cargo test --workspace
    ```
-   While iterating, `cargo check-core`, `clippy-core` and `test-core` (`.cargo/config.toml`) skip the game crates' own targets, and `cargo dev-ui` runs the desktop client with `.slint` hot reload. With several worktrees side by side, prefix cargo with `scripts/with-sccache.sh`.
+   While iterating, `cargo check-core`, `clippy-core` and `test-core` (`.cargo/config.toml`) skip the arcade crates' own targets, and `cargo dev-ui` runs the desktop client with `.slint` hot reload. With several worktrees side by side, prefix cargo with `scripts/with-sccache.sh`.
 3. **Android (when touching `apps/android`, `apps/desktop/src/android/` or `cfg(target_os = "android")` code):** `apps/android/build-apk.sh --clippy --abi arm64-v8a` (needs the Android SDK + NDK r30, see `docs/DEPLOYMENT.md` §7.0); for UI changes also build an APK and look at it on a phone or emulator. `MUMINA_TOUCH_UI=1 cargo run -p mumina-desktop` previews the touch layout on the desktop.
 4. **Desktop UI:** the `.slint` files are compiled by `apps/desktop/ui/build.rs`, so steps 1–2 already check them. For UI changes, also run the client (`cargo run -p mumina-desktop`) and look at the result, because layout bugs don't fail the build.
 5. **Graphify Sync (when code structure or docs changed):**
@@ -198,7 +201,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v10.5.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.5.0.md](./docs/release-notes/v10.5.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), [ADR 0025](./docs/adr/0025-superuser.md), and [ADR 0026](./docs/adr/0026-photo-and-video-editor.md).
+- **Current release:** `v10.5.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.5.0.md](./docs/release-notes/v10.5.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), [ADR 0025](./docs/adr/0025-superuser.md), [ADR 0026](./docs/adr/0026-photo-and-video-editor.md), and [ADR 0027](./docs/adr/0027-arcade-plugins.md).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

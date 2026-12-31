@@ -19,18 +19,12 @@ name = "mumina-desktop"
 path = "src/main.rs"
 
 [features]
-default = ["games"]
-# Racing, Draw & Guess and Chickens, each in its own window behind the Arcade menu. Without it
-# (Android, `cargo run-core`) no game crate is built.
-games = [
-    "dep:mumina-chicken",
-    "dep:mumina-draw",
-    "dep:mumina-games-client",
-    "dep:mumina-games-ui",
-    "dep:mumina-racing",
-]
+default = ["arcade"]
+# The games of the server's arcade. Without it (`cargo run-core`) neither the sandbox nor the
+# graphics code they need is built.
+arcade = ["dep:mumina-arcade-client"]
 # Hot-reloading UI for `cargo dev-ui`. Never enabled in releases.
-preview = ["mumina-desktop-ui/preview", "mumina-games-ui?/preview"]
+preview = ["mumina-desktop-ui/preview"]
 
 [dependencies]
 ab_glyph = "0.2"
@@ -40,15 +34,11 @@ fontique = "0.14"
 # OpenGL calls for `video_gl`, with the version Slint's own renderer uses.
 glow = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-mumina-chicken = { workspace = true, optional = true }
+mumina-arcade-client = { workspace = true, optional = true }
 mumina-client-core.workspace = true
 mumina-desktop-ui = { path = "ui" }
-mumina-draw = { workspace = true, optional = true }
-mumina-games-client = { workspace = true, optional = true }
-mumina-games-ui = { path = "games-ui", optional = true }
 mumina-photo.workspace = true
 mumina-protocol.workspace = true
-mumina-racing = { workspace = true, optional = true }
 mumina-update = { workspace = true, features = ["client"] }
 semver.workspace = true
 serde.workspace = true

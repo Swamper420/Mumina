@@ -183,8 +183,8 @@ pub struct Main {
     pub music: Rc<MusicPresenter>,
     pub files: Rc<FilesPresenter>,
     pub viewers: Rc<crate::video::Viewers>,
-    #[cfg(feature = "games")]
-    pub arcade: Rc<ArcadeMenu>,
+    #[cfg(feature = "arcade")]
+    pub arcade: Rc<ArcadePresenter>,
 }
 
 pub type MainPresenter = Presenter<Main>;
@@ -194,8 +194,8 @@ pub type SettingsPresenter = Presenter<RefCell<crate::settings_ui::SettingsUi>>;
 pub type ServerPresenter = Presenter<RefCell<crate::server::ServerUi>>;
 pub type MusicPresenter = Presenter<crate::music::MusicUi>;
 pub type FilesPresenter = Presenter<RefCell<Option<Rc<crate::files::FilesUi>>>>;
-#[cfg(feature = "games")]
-pub type ArcadeMenu = Presenter<crate::arcade::Arcade>;
+#[cfg(feature = "arcade")]
+pub type ArcadePresenter = Presenter<crate::arcade::Arcade>;
 
 impl MainPresenter {
     pub fn new(
@@ -221,8 +221,8 @@ impl MainPresenter {
                 music: MusicPresenter::bind(&context, Default::default()),
                 files: FilesPresenter::bind(&context, Default::default()),
                 viewers: crate::video::Viewers::new(context.ctrl.video_hub(), context.rt.clone()),
-                #[cfg(feature = "games")]
-                arcade: ArcadeMenu::bind(&context, crate::arcade::Arcade::new(&context.ctrl)),
+                #[cfg(feature = "arcade")]
+                arcade: ArcadePresenter::bind(&context, crate::arcade::Arcade::new(&context.ctrl)),
             };
             Self { context, model }
         })
@@ -235,7 +235,7 @@ impl MainPresenter {
         crate::media::close_all(self);
         crate::files::close(&self.model.files);
         crate::music::close(&self.model.music);
-        #[cfg(feature = "games")]
+        #[cfg(feature = "arcade")]
         crate::arcade::shutdown(&self.model.arcade);
     }
 }
@@ -263,7 +263,7 @@ pub fn install(app: &Rc<MainPresenter>) {
     crate::media::install(app);
     crate::files::install(&app.model.files);
     crate::music::install(&app.model.music);
-    #[cfg(feature = "games")]
+    #[cfg(feature = "arcade")]
     crate::arcade::install(&app.model.arcade);
     crate::updater::install(app);
     start_event_pump(app);
@@ -378,13 +378,6 @@ impl ChatPresenter {
             crate::notify::on_chat_message(&main, msg, selected);
         }
     }
-
-    #[cfg(feature = "games")]
-    pub fn channel_changed(&self, snap: &ClientSnapshot) {
-        if let Some(main) = self.main.upgrade() {
-            crate::draw::on_snapshot(&main.model.arcade, snap);
-        }
-    }
 }
 
 impl SettingsPresenter {
@@ -433,14 +426,18 @@ impl MusicPresenter {
     }
 }
 
-#[cfg(feature = "games")]
-impl ArcadeMenu {
-    pub fn session_id(&self) -> Option<u16> {
-        self.current().and_then(|snap| snap.session_id)
-    }
-    pub fn set_games(&self, rooms: std::collections::HashSet<u32>) {
+#[cfg(feature = "arcade")]
+impl ArcadePresenter {
+    /// The invites in chat that still lead somewhere.
+    pub fn set_invites(&self, invites: std::collections::HashSet<String>) {
         if let Some(main) = self.main.upgrade() {
-            crate::chat::set_games(&main.model.chat, rooms);
+            crate::chat::set_invites(&main.model.chat, invites);
         }
+    }
+
+    /// The channel whose chat is open.
+    pub fn selected_channel(&self) -> Option<u16> {
+        let main = self.main.upgrade()?;
+        main.model.chat.conversation().chat.selected
     }
 }

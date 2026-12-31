@@ -33,8 +33,7 @@
 - **Files:** send any file in chat and find it later under Files, or sort files into shared folders. Interrupted transfers resume.
 - **Watch parties and music:** play a video in sync for the whole channel with GPU playback on supported desktops, or let the music bot take requests.
 - **Bots:** write your own in Rust, or in any language that can read and write JSON lines.
-
-There are also a few [games](docs/GAMES.md).
+- **Games:** the arcade is empty until the owner of the server adds games to it. They run sealed off, on desktops and Android, and everybody can [make one](docs/ARCADE.md).
 
 ## Hosting
 
@@ -55,11 +54,11 @@ Traffic is encrypted with TLS 1.3, and clients remember the server's certificate
 - [Hosting and installers](docs/DEPLOYMENT.md)
 - [Bots and watch parties](docs/BOTS.md)
 - [Architecture](ARCHITECTURE.md)
-- [Games](docs/GAMES.md)
+- [The arcade: adding and making games](docs/ARCADE.md)
 
 ## Build from source
 
-You need stable Rust, 1.96 or newer.
+You need stable Rust, 1.98 or newer.
 
 On Debian or Ubuntu, install these first:
 
@@ -90,10 +89,6 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
-
-## Credits
-
-Racing circuit data: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) and [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/). Details are in [docs/GAMES.md](docs/GAMES.md#racing).
 
 ## License
 

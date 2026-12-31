@@ -343,7 +343,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
-                if Store.arcade && !Theme.touch: ArcadeButton { }
+                if Store.arcade: ArcadeButton { }
                 AeroButton {
                     icon: @image-url("icons/telemetry.svg");
                     active: Store.show-telemetry;

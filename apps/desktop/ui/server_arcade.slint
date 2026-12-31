@@ -1,0 +1,87 @@
+// Settings → Server → Arcade: whether there is one, and the games in it.
+
+import { Theme } from "theme.slint";
+import { AeroButton, GroupBox, Muted } from "widgets.slint";
+import { InstalledGame, ServerState } from "server_state.slint";
+import { ReadOnlyNote } from "server_settings.slint";
+import { ServerCheckBox } from "server_widgets.slint";
+
+component GameRow inherits Rectangle {
+    in property <InstalledGame> data;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.data.name;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.detail;
+                // A file name can be one long word.
+                min-width: 0px;
+                color: root.data.id == "" ? Theme.text-warn : Theme.text-muted;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+        }
+        if root.data.id != "": VerticalLayout {
+            alignment: center;
+            ServerCheckBox {
+                text: "On";
+                enabled: ServerState.connected && !ServerState.busy;
+                checked: root.data.on;
+                toggled(v) => { ServerState.switch-game(root.data.id, v); }
+            }
+        }
+        if root.data.id != "": VerticalLayout {
+            alignment: center;
+            AeroButton {
+                icon: @image-url("icons/trash.svg");
+                tip: "Remove this game";
+                enabled: ServerState.connected && !ServerState.busy;
+                clicked => { ServerState.ask-remove-game(root.data.id); }
+            }
+        }
+    }
+}
+
+export component ArcadeGamesPage inherits VerticalLayout {
+    spacing: 8px;
+    if !ServerState.settings-ready: Muted { text: "Asking the server…"; }
+    if ServerState.settings-ready && !ServerState.arcade-built: Muted {
+        text: "This server was built without the arcade.";
+    }
+    if ServerState.settings-ready && ServerState.arcade-built: VerticalLayout {
+        spacing: 8px;
+        ReadOnlyNote { }
+        GroupBox {
+            title: "Arcade";
+            ServerCheckBox {
+                text: "Members can play games";
+                checked: ServerState.draft.arcade;
+                toggled(v) => { ServerState.draft.arcade = v; ServerState.edited(); }
+            }
+            Muted { text: "Games come from their own projects as .mgame files. They run sealed off from the server and from the players' devices."; }
+        }
+        GroupBox {
+            title: "Games";
+            if !ServerState.games-ready: Muted { text: "Asking the server…"; }
+            if ServerState.games-ready && ServerState.games.length == 0: Muted { text: "There are none yet."; }
+            for game in ServerState.games: GameRow { data: game; }
+            HorizontalLayout {
+                alignment: end;
+                AeroButton {
+                    icon: @image-url("icons/plus.svg");
+                    text: "Add or Update a Game...";
+                    tip: "Choose the game's .mgame file. A game that is there already is updated and keeps what it saved.";
+                    enabled: ServerState.connected && !ServerState.busy;
+                    clicked => { ServerState.add-game(); }
+                }
+            }
+        }
+    }
+}

@@ -96,6 +96,22 @@ pub fn call_with_bool_string(name: &JNIStr, flag: bool, value: &str) -> JniResul
     })
 }
 
+/// `MuminaActivity.savePicture(name, png)`.
+#[cfg(feature = "arcade")]
+pub(super) fn save_picture(name: &str, png: &[u8]) -> JniResult<bool> {
+    with_activity(|env, activity| {
+        let name = env.new_string(name)?;
+        let png = env.byte_array_from_slice(png)?;
+        env.call_method(
+            activity,
+            jni_str!("savePicture"),
+            jni_sig!("(Ljava/lang/String;[B)Z"),
+            &[JValue::Object(&name), JValue::Object(&png)],
+        )?
+        .z()
+    })
+}
+
 pub(super) fn call_bool(name: &JNIStr) -> JniResult<bool> {
     with_activity(|env, activity| env.call_method(activity, name, jni_sig!("()Z"), &[])?.z())
 }
@@ -140,7 +156,7 @@ pub fn resources_dir() -> Option<PathBuf> {
 
 /// The natives `MuminaActivity` calls back into. The macro checks each signature against the
 /// function below that implements it, and logs an error or panic instead of passing it to Java.
-const NATIVES: [NativeMethod<'static>; 8] = [
+const NATIVES: [NativeMethod<'static>; 9] = [
     native_method! {
         fn native_screen_result(id:jint, size:jint, hz:jint, error:JString),
         error_policy = LogErrorAndDefault,
@@ -163,6 +179,10 @@ const NATIVES: [NativeMethod<'static>; 8] = [
     },
     native_method! {
         fn native_back(),
+        error_policy = LogErrorAndDefault,
+    },
+    native_method! {
+        fn native_game_touch(finger: jint, kind: jint, x: jfloat, y: jfloat),
         error_policy = LogErrorAndDefault,
     },
     native_method! {
@@ -234,6 +254,24 @@ fn native_visible<'local>(
 /// `MuminaActivity.nativeBack()` (Java main thread): Back gesture or key.
 fn native_back<'local>(_env: &mut Env<'local>, _this: JObject<'local>) -> JniResult<()> {
     let _ = slint::invoke_from_event_loop(super::on_back);
+    Ok(())
+}
+
+/// `MuminaActivity.nativeGameTouch(finger, kind, x, y)` (Java main thread), see `GameTouch.java`.
+fn native_game_touch<'local>(
+    _env: &mut Env<'local>,
+    _this: JObject<'local>,
+    finger: i32,
+    kind: i32,
+    x: f32,
+    y: f32,
+) -> JniResult<()> {
+    #[cfg(feature = "arcade")]
+    let _ = slint::invoke_from_event_loop(move || {
+        crate::arcade::touch::on_touch(finger, kind, x, y);
+    });
+    #[cfg(not(feature = "arcade"))]
+    let _ = (finger, kind, x, y);
     Ok(())
 }
 

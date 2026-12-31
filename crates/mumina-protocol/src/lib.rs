@@ -70,10 +70,10 @@ pub use probe::{
     ProbeReply, ProbeStart,
 };
 pub use server_admin::{
-    AdminReply, AdminRequest, BackupInfo, BackupSettings, CacheKind, CacheStats, ChangeEntry,
-    DayUsage, FixedSettings, MAX_CHANGES_PAGE, MAX_RESTART_DELAY_SECS, MAX_UNLISTED_PAGE,
-    MemorySettings, Problem, ServerOverview, ServerSettings, SettingsReply, Severity, Statistics,
-    StorageShare, UnlistedFile, UnlistedFiles, UpdateMode, UpdateStatus,
+    AdminReply, AdminRequest, ArcadeGame, BackupInfo, BackupSettings, CacheKind, CacheStats,
+    ChangeEntry, DayUsage, FixedSettings, MAX_CHANGES_PAGE, MAX_RESTART_DELAY_SECS,
+    MAX_UNLISTED_PAGE, MemorySettings, Problem, ServerOverview, ServerSettings, SettingsReply,
+    Severity, Statistics, StorageShare, UnlistedFile, UnlistedFiles, UpdateMode, UpdateStatus,
 };
 pub use video::{ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader};
 pub use voice::{
@@ -173,21 +173,11 @@ pub enum StreamKind {
     MediaUploadChunked = 0x07,
     /// Range / chunked media download.
     MediaDownloadChunked = 0x08,
-    /// One request and response for the server's Draw & Guess word lists.
-    DrawWordLists = 0x09,
     /// Bidirectional bot panel stream: bots publish panels, clients send them requests
     /// (see `BotPanelFrame`).
     BotPanel = 0x0A,
-    /// Optional bidirectional arcade race, one driver per authenticated session (see
-    /// `mumina_racing::wire`).
-    Racing = 0x0D,
-    TrackLibrary = 0x0E,
-    /// Optional bidirectional pet-chicken stream (see `mumina_chicken::wire`).
-    Coop = 0x0F,
     /// Unidirectional media stream carrying screen-share pictures.
     VideoTrack = 0x10,
-    /// Optional bidirectional Draw & Guess room (see `mumina_draw::wire`).
-    DrawGame = 0x11,
     /// Bidirectional voice-connection binding handshake (`session_id` + `voice_token` -> ack byte)
     /// sent as the first stream on a dedicated audio-only QUIC connection.
     VoiceBind = 0x12,
@@ -198,6 +188,9 @@ pub enum StreamKind {
     VideoProbe = 0x14,
     /// Bidirectional: one request of a SuperUser and its answer (see `AdminRequest`).
     ServerAdmin = 0x15,
+    /// Bidirectional: the games of the server's arcade (see `mumina_arcade::wire`).
+    Arcade = 0x16,
+    // 0x09, 0x0D to 0x0F and 0x11 belonged to games that were part of Mumina 10 and older.
 }
 
 impl StreamKind {
@@ -218,17 +211,13 @@ impl TryFrom<u8> for StreamKind {
             0x06 => Ok(Self::MediaThumbnail),
             0x07 => Ok(Self::MediaUploadChunked),
             0x08 => Ok(Self::MediaDownloadChunked),
-            0x09 => Ok(Self::DrawWordLists),
             0x0A => Ok(Self::BotPanel),
-            0x0D => Ok(Self::Racing),
-            0x0E => Ok(Self::TrackLibrary),
-            0x0F => Ok(Self::Coop),
             0x10 => Ok(Self::VideoTrack),
-            0x11 => Ok(Self::DrawGame),
             0x12 => Ok(Self::VoiceBind),
             0x13 => Ok(Self::ShareAudio),
             0x14 => Ok(Self::VideoProbe),
             0x15 => Ok(Self::ServerAdmin),
+            0x16 => Ok(Self::Arcade),
             other => Err(ProtocolError::UnknownStreamKind(other)),
         }
     }

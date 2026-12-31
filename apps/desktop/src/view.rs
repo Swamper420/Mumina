@@ -135,7 +135,7 @@ pub fn apply_snapshot(app: &Rc<MainPresenter>, snap: ClientSnapshot) {
     crate::server::on_snapshot(&app.model.server, &snap);
     crate::files::on_snapshot(&app.model.files, &snap);
     crate::music::on_snapshot(&app.model.music, &snap);
-    #[cfg(feature = "games")]
+    #[cfg(feature = "arcade")]
     crate::arcade::on_snapshot(&app.model.arcade, &snap);
     if !had_snapshot {
         crate::updater::on_first_snapshot(app, &snap);

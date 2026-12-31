@@ -147,6 +147,8 @@ fn on_focus_changed(focused: bool) {
     } else {
         crate::window::release_ptt(&app);
     }
+    #[cfg(feature = "arcade")]
+    crate::arcade::focus(&app.model.arcade, focused);
 }
 
 /// Called on the UI thread for the system Back gesture/key, whatever has focus.
@@ -241,6 +243,32 @@ pub fn set_full_view(on: bool, landscape: bool) {
         &[JValue::Bool(on), JValue::Bool(landscape)],
     ) {
         tracing::warn!("cannot fill the screen with a video: {e}");
+    }
+}
+
+/// Send all touches to the running game, or to the app again.
+#[cfg(feature = "arcade")]
+pub fn catch_touches(on: bool) {
+    if let Err(e) = jvm::call_void(
+        jni_str!("catchTouches"),
+        jni_sig!("(Z)V"),
+        &[JValue::Bool(on)],
+    ) {
+        tracing::warn!("cannot catch the touches for a game: {e}");
+    }
+}
+
+/// Put a game's picture into the gallery. Not on the UI thread.
+#[cfg(feature = "arcade")]
+pub fn save_picture(name: &str, png: &[u8]) -> Result<(), String> {
+    const FAILED: &str = "The picture could not be saved.";
+    match jvm::save_picture(name, png) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(FAILED.into()),
+        Err(e) => {
+            tracing::warn!("cannot save a picture: {e}");
+            Err(FAILED.into())
+        }
     }
 }
 

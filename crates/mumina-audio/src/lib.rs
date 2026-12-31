@@ -4,7 +4,7 @@
 //! Real-time invariant: NEVER allocate, lock, log, or do I/O inside `cpal` callbacks.
 
 #[cfg(feature = "devices")]
-pub mod clip;
+pub mod clip_recorder;
 #[cfg(feature = "devices")]
 pub mod cue_player;
 #[cfg(feature = "devices")]
@@ -41,13 +41,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(feature = "devices")]
-pub use clip::{ClipRecorder, decode_clip, encode_clip};
+pub use clip_recorder::ClipRecorder;
 #[cfg(feature = "devices")]
 pub use cue_player::CuePlayer;
 #[cfg(feature = "devices")]
 pub use cues::{
-    CueMixer, CueSound, CueSynth, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue,
-    SoundGroup, SoundOrigin,
+    CueMixer, CueSound, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue, SoundGroup,
+    SoundOrigin,
 };
 pub use devices::{AudioDeviceInfo, AudioDeviceInventory, DeviceChoice};
 #[cfg(feature = "devices")]

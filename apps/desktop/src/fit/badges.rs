@@ -84,7 +84,7 @@ fn member_list(touch: bool, name: &str, (width, height): (u32, u32)) {
         bot: true,
         pinned: true,
         mentioned: true,
-        game_channel: -1,
+        invite: SharedString::new(),
         ..ChatRow::default()
     }]));
     screen.shot(name, width, height);

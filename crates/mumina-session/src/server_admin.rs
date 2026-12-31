@@ -16,6 +16,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 fn timeout(request: &AdminRequest) -> Duration {
     match request {
         AdminRequest::CreateBackup
+        | AdminRequest::InstallGame { .. }
         | AdminRequest::Unlisted
         | AdminRequest::DeleteUnlisted { .. }
         | AdminRequest::Statistics { .. } => LONG_TIMEOUT,
@@ -27,10 +28,28 @@ impl ClientSession {
     /// Ask the server for something only SuperUsers may do. A refusal is a
     /// [`ClientError::Server`], so the answer is never [`AdminReply::Failed`].
     pub async fn admin_request(&self, request: AdminRequest) -> Result<AdminReply, ClientError> {
+        self.admin_exchange(request, &[]).await
+    }
+
+    /// Add the game in `file` to the server's arcade, or update it.
+    pub async fn install_game(&self, file: Vec<u8>) -> Result<AdminReply, ClientError> {
+        let bytes = file.len() as u64;
+        self.admin_exchange(AdminRequest::InstallGame { bytes }, &file)
+            .await
+    }
+
+    /// `file` follows the request on the stream.
+    async fn admin_exchange(
+        &self,
+        request: AdminRequest,
+        file: &[u8],
+    ) -> Result<AdminReply, ClientError> {
         let wait = timeout(&request);
         let exchange = async {
             let (mut send, mut recv) = self.open_stream(StreamKind::ServerAdmin).await?;
             write_cbor_frame(&mut send, &request).await?;
+            // A server that refuses doesn't read the file, but it does say why.
+            let _ = send.write_all(file).await;
             Ok::<_, ClientError>(read_cbor_frame::<AdminReply>(&mut recv).await?)
         };
         match tokio::time::timeout(wait, exchange).await {

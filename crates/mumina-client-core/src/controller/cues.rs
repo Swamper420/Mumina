@@ -47,7 +47,7 @@ impl CueRouter {
             output_device: RwLock::new(None),
             active_audio: Mutex::new(None),
             player: CuePlayer::new(),
-            bank: SoundBank::new(sound_dir).with_synth(super::extension::installed_synth),
+            bank: SoundBank::new(sound_dir),
             pack: Mutex::default(),
             capture_holds: Arc::default(),
         };
@@ -184,11 +184,6 @@ impl CueRouter {
         self.player.play(device, volume_pct, sound);
     }
 
-    /// `ClientSettings::sound_cues`.
-    pub(crate) fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
-    }
-
     /// Play `cue` synchronously on a temporary output stream until finished (e.g. app shutdown).
     /// Respects the same settings as [`Self::play`].
     pub(crate) fn play_blocking(&self, cue: SoundCue) {
@@ -212,14 +207,14 @@ mod tests {
             ..ClientSettings::default()
         };
         let router = Arc::new(CueRouter::new(&settings, None));
-        assert!(!router.enabled());
+        assert!(!router.enabled.load(Ordering::Relaxed));
         // Should be a clean no-op without spawning a thread when disabled.
         router.play(SoundCue::UiClick);
 
         settings.sound_cues = true;
         settings.output_volume_pct = 85;
         router.sync_settings(&settings);
-        assert!(router.enabled());
+        assert!(router.enabled.load(Ordering::Relaxed));
         assert_eq!(router.output_volume_pct.load(Ordering::Relaxed), 85);
     }
 

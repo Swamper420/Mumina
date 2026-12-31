@@ -151,29 +151,9 @@ def app():
            hit("bass", 7, .54, 1, 470), hit("pluck", 76, .52, 1, 471, .12))
 
 
-def games():
-    render("race_room_opened", .32, hit("toggle", gain=.61, speed=.65),
-           hit("space"), hit("engine", 21, 1, 1.1))
-    render("draw_game_started", .32, hit("page", gain=.75), hit("tok", 113),
-           hit("sketch", 166, .67), hit("block", 313, .84, 1.25, 304))
-    render("draw_start", .30, hit("pen", gain=.75), hit("button", gain=.64),
-           hit("sketch", 42, .84, 1.22))
-    render("draw_end", .30, hit("scrape", gain=.67), hit("flick", 82, .7),
-           hit("stamp", 218, .69, .83), hit("knock", 220, 1, 1.27, 290))
-    render("draw_close", .27, hit("stroke", gain=.69), hit("tap", 85, .96, 1.37))
-    render("draw_correct", .31, hit("stamp", gain=.83), hit("block", length=230),
-           hit("bell", 56, .28, .67, 475), hit("glass", 58, .54, 1, 420))
-    for i, tap in enumerate(["tap", "tok"]):
-        render(f"draw_time_low_{i}", .28, hit("snick", gain=.64), hit(tap, speed=1.24),
-               hit("snap", 163, .63, .82), hit(tap, 167, .85, .88))
-        render(f"draw_time_critical_{i}", .30, hit("tick", gain=.65), hit(tap),
-               hit("switch", 71, .47, .77), hit("block", 77, .83, 1.35, 162))
-
-
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     controls()
     voice()
     chat()
     app()
-    games()

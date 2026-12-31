@@ -1,0 +1,24 @@
+[package]
+name = "mumina-arcade-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Packs arcade games into .mgame files and tries them without a server"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mumina-arcade"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+mumina-arcade.workspace = true
+mumina-arcade-gpu.workspace = true
+mumina-arcade-host.workspace = true
+serde.workspace = true
+serde_bytes = "0.11"
+toml.workspace = true

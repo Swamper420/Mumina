@@ -4,7 +4,6 @@
 import { Theme } from "theme.slint";
 import { AeroButton, AeroCheckBox, AeroLineEdit, AeroSlider, AeroTextArea, Badge, Banner, ContextMenuHeader, ContextMenuItem, ContextMenuLayerBase, DialogFrame, FieldRow, ModalBackdrop, ScrollView, Separator } from "widgets.slint";
 import { ChannelDialogState, EditHistoryState, MenuState, Store } from "store.slint";
-import { ArcadeMenu } from "arcade.slint";
 import { AttachMenu } from "attach_menu.slint";
 import { AdminMenu, MoveMenu } from "moderation.slint";
 
@@ -324,7 +323,6 @@ export component ContextMenuLayer inherits ContextMenuLayerBase {
             Store.open-channel-dialog(1, -1);
         }
     }
-    if MenuState.kind == 4: ArcadeMenu { }
     if MenuState.kind == 6: AttachMenu { }
 }
 

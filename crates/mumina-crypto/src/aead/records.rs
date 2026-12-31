@@ -152,6 +152,37 @@ impl StorageKey {
     ) -> Result<Vec<u8>, CryptoError> {
         self.decrypt_with_aad(&folder_name_aad(folder_id), nonce, data)
     }
+
+    /// Encrypt what an arcade game saved, bound to the game and the key it saved it under.
+    pub fn encrypt_arcade_value(
+        &self,
+        game: &str,
+        key: &str,
+        value: &[u8],
+    ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
+        self.encrypt_with_aad(&arcade_value_aad(game, key), value)
+    }
+    pub fn decrypt_arcade_value(
+        &self,
+        game: &str,
+        key: &str,
+        nonce: &[u8; 24],
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.decrypt_with_aad(&arcade_value_aad(game, key), nonce, data)
+    }
+}
+
+fn arcade_value_aad(game: &str, key: &str) -> Vec<u8> {
+    // The length keeps "ab" + "c" apart from "a" + "bc".
+    let len = (game.len() as u64).to_be_bytes();
+    let parts = [
+        b"mumina/arcade/1".as_slice(),
+        &len,
+        game.as_bytes(),
+        key.as_bytes(),
+    ];
+    parts.concat()
 }
 
 fn folder_name_aad(folder_id: i64) -> Vec<u8> {
@@ -190,6 +221,16 @@ mod tests {
         let (nonce, ct) = key.encrypt_folder_name(7, "Albums").unwrap();
         assert_eq!(key.decrypt_folder_name(7, &nonce, &ct).unwrap(), b"Albums");
         assert!(key.decrypt_folder_name(8, &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn arcade_value_aead_binds_game_and_key() {
+        let key = StorageKey::generate();
+        let (nonce, ct) = key.encrypt_arcade_value("pong", "best", b"7").unwrap();
+        let read = |game, k| key.decrypt_arcade_value(game, k, &nonce, &ct);
+        assert_eq!(read("pong", "best").unwrap(), b"7");
+        assert!(read("pon", "gbest").is_err());
+        assert!(read("pong", "worst").is_err());
     }
 
     #[test]

@@ -1,7 +1,6 @@
-//! Made-up conversations rendered with the real UI. Refresh chat and games with
+//! Made-up conversations rendered with the real UI. Refresh them with
 //! `cargo test -p mumina-desktop --lib -- readme_pictures_desktop readme_pictures_mobile site_pictures --ignored`.
-//! For Chickens use `cargo test -p mumina-games-ui site_pictures_chickens -- --ignored`.
-//! Then run `cargo test -p mumina-desktop --lib sharing_picture -- --ignored` for the shared race.
+//! `sharing_picture` shows the site's picture of a race, which comes from the game's own project.
 use super::*;
 use crate::files::testing::{Browser, library};
 use crate::music::testing::Player;
@@ -83,7 +82,7 @@ fn message(author: &str, time: &str, body: &str) -> ChatRow {
         body: body.into(),
         rich: crate::links::styled(body),
         header: true,
-        game_channel: -1,
+        invite: SharedString::new(),
         ..ChatRow::default()
     }
 }
@@ -274,8 +273,7 @@ fn readme_pictures_mobile() {
 }
 
 #[test]
-#[cfg(feature = "games")]
-#[ignore = "refreshes screen sharing after site_pictures_race"]
+#[ignore = "refreshes screen sharing"]
 fn sharing_picture() {
     let screen = Screen::new();
     let ui = AppWindow::new().unwrap();
@@ -295,7 +293,9 @@ fn sharing_picture() {
         frame: Image::load_from_path(&site_asset("nordschleife")).unwrap(),
         ..Default::default()
     }]));
-    save_game("sharing", &screen.shot("sharing", 2120, 1160), 2120, 1160);
+    let picture = screen.shot("sharing", 2120, 1160);
+    let color = image::ColorType::Rgba8;
+    image::save_buffer(site_asset("sharing"), &picture, 2120, 1160, color).unwrap();
 }
 
 fn fill_video(ui: &AppWindow) {

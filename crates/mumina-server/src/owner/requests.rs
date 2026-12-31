@@ -29,7 +29,7 @@ pub(crate) async fn handle_admin_stream(
     let Ok(Ok(Some(request))) = read.await else {
         return;
     };
-    let reply = match owner.answer(request, session_id).await {
+    let reply = match owner.answer(request, &mut recv, session_id).await {
         Ok(reply) => reply,
         Err(ServerError::Store(message)) => AdminReply::Failed { message },
         Err(error) => {
@@ -44,7 +44,7 @@ pub(crate) async fn handle_admin_stream(
     send.wait_stopped(Duration::from_secs(5)).await;
 }
 
-fn done(message: impl Into<String>) -> Result<AdminReply, ServerError> {
+pub(super) fn done(message: impl Into<String>) -> Result<AdminReply, ServerError> {
     Ok(AdminReply::Done {
         message: message.into(),
     })
@@ -54,6 +54,7 @@ impl Owner {
     async fn answer(
         self: &Arc<Self>,
         request: AdminRequest,
+        recv: &mut PeerRecv,
         session_id: SessionId,
     ) -> Result<AdminReply, ServerError> {
         let who = self.accounts.require_superuser(session_id).await?;
@@ -141,6 +142,10 @@ impl Owner {
                 self.install_updates(who, &status).await?;
                 done("The update was started.")
             }
+            AdminRequest::Arcade => self.arcade_games().await,
+            AdminRequest::InstallGame { bytes } => self.install_game(bytes, recv, session_id).await,
+            AdminRequest::SwitchGame { id, on } => self.switch_game(id, on, who).await,
+            AdminRequest::RemoveGame { id } => self.remove_game(id, who).await,
         }
     }
 
@@ -192,6 +197,7 @@ impl Owner {
         }
         let limits = (after.max_upload_bytes, after.max_media_storage_bytes);
         self.store.set_limits(limits, after.memory).await?;
+        self.arcade.switch(after.arcade);
         self.accounts.announce_capabilities().await;
         // Bots leave when they are not allowed anymore, and members lose sight of their invites.
         self.accounts.refresh(Change::Account).await;

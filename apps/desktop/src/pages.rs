@@ -16,7 +16,7 @@ use crate::AppWindow;
 #[cfg(not(target_os = "android"))]
 use crate::app::MainPresenter;
 use crate::app::UiContext;
-use crate::{FilesState, MusicState, SettingsState};
+use crate::{ArcadeState, FilesState, MusicState, SettingsState};
 
 include!(concat!(env!("OUT_DIR"), "/state_copy.rs"));
 
@@ -122,6 +122,7 @@ fn leave(app: &UiContext, page: PageId) {
     match page {
         PageId::Music => app.ui.global::<MusicState>().invoke_back(),
         PageId::Files => app.ui.global::<FilesState>().invoke_back(),
+        PageId::Arcade => app.ui.global::<ArcadeState>().invoke_back(),
         PageId::None => {}
     }
 }
@@ -163,9 +164,11 @@ pub fn side_button(app: &Rc<MainPresenter>, side: Side) {
     let page = app.store().get_page();
     let music = app.ui.global::<MusicState>();
     let files = app.ui.global::<FilesState>();
+    let arcade = app.ui.global::<ArcadeState>();
     match (side, page) {
         (Side::Back, PageId::Music) if music.invoke_escape() => {}
         (Side::Back, PageId::Files) if files.invoke_step_back() => {}
+        (Side::Back, PageId::Arcade) if arcade.invoke_escape() => {}
         (Side::Back, PageId::None) => {}
         (Side::Back, page) => leave(app, page),
         (Side::Forward, _) if app.ui.invoke_overlay_open() => {}
@@ -175,10 +178,11 @@ pub fn side_button(app: &Rc<MainPresenter>, side: Side) {
             match app.store().get_last_page() {
                 PageId::Music => crate::music::open(&app.model.music),
                 PageId::Files => crate::files::open(&app.model.files),
-                PageId::None => {}
+                PageId::Arcade if app.store().get_arcade() => app.store().invoke_open_arcade(),
+                PageId::Arcade | PageId::None => {}
             }
         }
-        (Side::Forward, PageId::None) => {}
+        (Side::Forward, PageId::None | PageId::Arcade) => {}
     }
 }
 

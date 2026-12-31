@@ -81,9 +81,8 @@ pub enum AuthErrorCode {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerCapabilities {
-    pub racing: bool,
-    pub draw: bool,
-    pub chickens: bool,
+    /// The server has an arcade (`StreamKind::Arcade`), even if no game is in it.
+    pub arcade: bool,
     /// Members may create member invites.
     pub member_invites: bool,
     /// Base URL of the web client, when the server hosts one.

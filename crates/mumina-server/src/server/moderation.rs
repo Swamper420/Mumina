@@ -47,7 +47,7 @@ pub(super) async fn handle(
                 .await;
             let update = update.ok_or("They or the channel are gone.")?;
             info!(session_id, target, ?channel_id, "peer moved by an admin");
-            announce_move(update, &shared.games).await;
+            announce_move(update, &shared.arcade).await;
         }
         ControlMessage::KickPeer {
             session_id: target,

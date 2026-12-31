@@ -208,7 +208,7 @@ export component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
+                    if !root.data.deleted && root.data.invite != "": HorizontalLayout {
                         alignment: start;
                         Rectangle {
                             min-height: Theme.touch ? 54px : 44px;
@@ -233,7 +233,7 @@ export component MessageRow inherits Rectangle {
                                     }
                                 }
                                 Text {
-                                    text: "Draw & Guess — join the game!";
+                                    text: "Everyone here can join";
                                     color: Theme.text;
                                     font-size: Theme.chat-font-size;
                                     vertical-alignment: center;
@@ -245,9 +245,9 @@ export component MessageRow inherits Rectangle {
                                     AeroButton {
                                         roomy: true;
                                         icon: @image-url("icons/game.svg");
-                                        text: "Open";
+                                        text: "Join";
                                         clicked => {
-                                            Store.open-game(root.data.game-channel);
+                                            Store.open-game(root.data.invite);
                                         }
                                     }
                                 }

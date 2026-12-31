@@ -6,14 +6,14 @@ use mumina_protocol::{ControlMessage, SessionId};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{debug, warn};
 
-use crate::games::Games;
+use crate::arcade::Arcade;
 use crate::state::{JoinChannelUpdate, ScreenShareRequest, ServerState, ShareStart};
 
 use super::broadcast_control;
 use super::video::{announce_stop, spawn_watcher_streams, supervise};
 
 /// Tell everyone that a peer changed channels.
-pub(super) async fn announce_move(update: JoinChannelUpdate, games: &Games) {
+pub(super) async fn announce_move(update: JoinChannelUpdate, arcade: &Arcade) {
     let targets = &update.control_targets;
     if let Some((session_id, channel_id)) = update.stopped_share {
         let stopped = ControlMessage::ScreenShareStopped {
@@ -24,7 +24,7 @@ pub(super) async fn announce_move(update: JoinChannelUpdate, games: &Games) {
     }
     let (session_id, channel_id) = (update.peer.session_id, update.peer.channel_id);
     broadcast_control(targets, ControlMessage::PeerUpdated(update.peer)).await;
-    games.moved(session_id, channel_id).await;
+    arcade.moved(session_id, channel_id);
 }
 
 /// Tell everyone about a share that began or changed. Changes are announced as a start too: the
@@ -64,7 +64,7 @@ pub(super) async fn handle_control_message(
     let super::Shared {
         state,
         store,
-        games,
+        arcade,
         accounts,
         parties,
         ..
@@ -75,7 +75,7 @@ pub(super) async fn handle_control_message(
                 .membership(state, |s| s.join_channel(session_id, channel_id))
                 .await;
             if let Some(update) = update {
-                announce_move(update, games).await;
+                announce_move(update, arcade).await;
             }
         }
         ControlMessage::CreateChannel { name, description } => {
@@ -193,7 +193,7 @@ pub(super) async fn handle_control_message(
                         .await;
                     }
                     for peer in removed.evicted {
-                        games.moved(peer.session_id, peer.channel_id).await;
+                        arcade.moved(peer.session_id, peer.channel_id);
                         broadcast_control(
                             &removed.control_targets,
                             ControlMessage::PeerUpdated(peer),

@@ -66,7 +66,7 @@ fn mobile_navigation_and_video_actions() {
     ui.global::<Theme>().set_touch(true);
     window.set_size(PhysicalSize::new(390, 800));
     store.set_mobile_pane(0);
-    // Channels, Chat, Files and Settings share the dock: no games on phones.
+    // Channels, Chat, Files and Settings share the dock.
     let dock = |slot: f32| tap(97.5 * slot + 48., 772.);
     dock(1.);
     assert_eq!(store.get_mobile_pane(), 1);
