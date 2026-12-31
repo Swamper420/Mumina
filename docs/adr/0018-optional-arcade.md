@@ -1,5 +1,7 @@
 # ADR 0018: Games are an optional, desktop-only layer
 
+Replaced by [ADR 0027](0027-arcade-plugins.md): games are plugins now, on Android too.
+
 ## Context
 
 Racing, Draw & Guess and Pet Chickens made up 38 % of the code. Every build of the server, the

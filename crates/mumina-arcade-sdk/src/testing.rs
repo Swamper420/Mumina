@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use mumina_arcade::abi::{MAX_KEYS, Reply};
 pub use mumina_arcade::abi::{ClientCall, ServerCall};
+use mumina_arcade::abi::{MAX_KEYS, Reply};
 
 use crate::To;
 
@@ -117,6 +117,9 @@ mod tests {
         server::delete("n/0007");
         assert_eq!(server::load::<i32>("n/0007"), None);
         server::send(crate::To::Everyone, &"hi");
-        assert_eq!(super::take_sent::<String>(), [(crate::To::Everyone, "hi".into())]);
+        assert_eq!(
+            super::take_sent::<String>(),
+            [(crate::To::Everyone, "hi".into())]
+        );
     }
 }

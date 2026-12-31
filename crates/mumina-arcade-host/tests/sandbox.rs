@@ -71,13 +71,18 @@ fn events_go_in_and_calls_come_out() {
     let mut sandbox = trial.sandbox.unwrap();
     let call = mumina_arcade::encode(&ServerCall::Get { key: "x".into() });
     let reply = mumina_arcade::encode(&Reply::Value(Some(b"answer".to_vec().into())));
-    assert_eq!(sandbox.event(&call).unwrap(), i32::try_from(reply.len()).unwrap());
+    assert_eq!(
+        sandbox.event(&call).unwrap(),
+        i32::try_from(reply.len()).unwrap()
+    );
     assert_eq!(trial.calls.try_recv().unwrap(), call);
 }
 
 #[test]
 fn an_endless_loop_is_stopped_and_stays_stopped() {
-    let mut sandbox = trial("", "(loop $again (br $again)) (i32.const 0)").sandbox.unwrap();
+    let mut sandbox = trial("", "(loop $again (br $again)) (i32.const 0)")
+        .sandbox
+        .unwrap();
     let began = Instant::now();
     assert!(matches!(sandbox.event(b"x"), Err(SandboxError::TooSlow)));
     assert!(began.elapsed() < Duration::from_secs(5));
@@ -90,7 +95,10 @@ fn memory_has_a_limit() {
     let body = "(if (i32.eq (memory.grow (i32.const 100)) (i32.const -1)) (then unreachable))
         (i32.const 0)";
     let mut sandbox = trial("", body).sandbox.unwrap();
-    assert!(matches!(sandbox.event(b"x"), Err(SandboxError::OutOfMemory)));
+    assert!(matches!(
+        sandbox.event(b"x"),
+        Err(SandboxError::OutOfMemory)
+    ));
 }
 
 #[test]
@@ -103,15 +111,24 @@ fn pointers_outside_the_game_reach_nothing() {
         (CALL, "(call $call (i32.const -8) (i32.const 64))"),
         (CALL, "(call $call (i32.const 131000) (i32.const 1000))"),
         (CALL, "(call $call (i32.const 0) (i32.const -1))"),
-        (present, "(call $f (i32.const 0) (i32.const 4096) (i32.const 4096)) (i32.const 0)"),
-        (present, "(call $f (i32.const 0) (i32.const 0) (i32.const 1)) (i32.const 0)"),
+        (
+            present,
+            "(call $f (i32.const 0) (i32.const 4096) (i32.const 4096)) (i32.const 0)",
+        ),
+        (
+            present,
+            "(call $f (i32.const 0) (i32.const 0) (i32.const 1)) (i32.const 0)",
+        ),
         (audio, "(call $f (i32.const 131068) (i32.const 1))"),
         (random, "(call $f (i32.const 131071) (i32.const 2))"),
         ("", "(i32.load (i32.const 0x7fffffff))"),
     ] {
         let trial = trial(imports, body);
         let result = trial.sandbox.unwrap().event(b"x");
-        assert!(matches!(result, Err(SandboxError::Crashed(_))), "{body}: {result:?}");
+        assert!(
+            matches!(result, Err(SandboxError::Crashed(_))),
+            "{body}: {result:?}"
+        );
         assert!(trial.calls.try_recv().is_err(), "{body}");
     }
 }
@@ -119,7 +136,11 @@ fn pointers_outside_the_game_reach_nothing() {
 #[test]
 fn there_is_no_way_to_files_or_the_network() {
     for (from, name, kind) in [
-        ("wasi_snapshot_preview1", "sock_open", "(param i32) (result i32)"),
+        (
+            "wasi_snapshot_preview1",
+            "sock_open",
+            "(param i32) (result i32)",
+        ),
         ("env", "system", "(param i32) (result i32)"),
         ("mumina_arcade", "read_file", "(param i32) (result i32)"),
     ] {

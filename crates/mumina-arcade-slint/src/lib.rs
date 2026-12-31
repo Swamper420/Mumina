@@ -15,9 +15,13 @@
 //! // import { Theme } from "@mumina/theme.slint";
 //! // import { AeroButton } from "@mumina/widgets.slint";
 //! ```
+//!
+//! A game that draws with the graphics card puts its menus on top with `Overlay` (feature `gpu`).
 
 #[cfg(feature = "stage")]
 mod keys;
+#[cfg(feature = "gpu")]
+mod overlay;
 #[cfg(feature = "stage")]
 mod platform;
 #[cfg(feature = "stage")]
@@ -26,6 +30,8 @@ mod stage;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "gpu")]
+pub use overlay::Overlay;
 #[cfg(feature = "stage")]
 pub use stage::Stage;
 

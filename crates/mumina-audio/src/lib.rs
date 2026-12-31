@@ -46,8 +46,8 @@ pub use clip_recorder::ClipRecorder;
 pub use cue_player::CuePlayer;
 #[cfg(feature = "devices")]
 pub use cues::{
-    CueMixer, CueSound, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue,
-    SoundGroup, SoundOrigin,
+    CueMixer, CueSound, PackClip, SOUND_GROUPS, SoundBank, SoundClip, SoundCue, SoundGroup,
+    SoundOrigin,
 };
 pub use devices::{AudioDeviceInfo, AudioDeviceInventory, DeviceChoice};
 #[cfg(feature = "devices")]

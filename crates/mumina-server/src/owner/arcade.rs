@@ -59,8 +59,12 @@ impl Owner {
     ) -> Result<AdminReply, ServerError> {
         let (arcade, game) = (self.arcade.clone(), id.clone());
         let there = blocking(move || Ok(arcade.switch_game(&game, on)?)).await?;
-        self.game_changed(there, format!("Game {id}: {}", if on { "on" } else { "off" }), who)
-            .await?;
+        self.game_changed(
+            there,
+            format!("Game {id}: {}", if on { "on" } else { "off" }),
+            who,
+        )
+        .await?;
         done(if on {
             "Players can see the game again."
         } else {
@@ -80,7 +84,12 @@ impl Owner {
         done("The game is gone. What it saved is kept in case you add it again.")
     }
 
-    async fn game_changed(&self, there: bool, what: String, who: String) -> Result<(), ServerError> {
+    async fn game_changed(
+        &self,
+        there: bool,
+        what: String,
+        who: String,
+    ) -> Result<(), ServerError> {
         if !there {
             return Err(failed("That game is not in the arcade any more."));
         }

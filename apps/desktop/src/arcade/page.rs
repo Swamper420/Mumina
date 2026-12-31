@@ -44,7 +44,11 @@ pub(super) fn show(app: &Rc<ArcadePresenter>) {
             ..row(&lobby, game, icon, touch)
         }
     });
-    sync_model_prop(page.get_games(), |model| page.set_games(model), rows.collect());
+    sync_model_prop(
+        page.get_games(),
+        |model| page.set_games(model),
+        rows.collect(),
+    );
     page.set_known(lobby.known);
     page.set_manages(app.ui.global::<ServerState>().get_available());
     let channel = app.selected_channel().and_then(|id| {
@@ -83,7 +87,8 @@ fn read_icons(app: &ArcadePresenter, lobby: &Lobby) {
 }
 
 fn decode_icon(png: &[u8]) -> Option<Image> {
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_ICON_SIDE);
     limits.max_image_height = Some(MAX_ICON_SIDE);

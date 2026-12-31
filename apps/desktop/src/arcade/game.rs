@@ -344,7 +344,10 @@ impl GameUi {
             return false;
         }
         let scale = self.window().scale_factor();
-        let at = (x - state.get_area_x() * scale, y - state.get_area_y() * scale);
+        let at = (
+            x - state.get_area_x() * scale,
+            y - state.get_area_y() * scale,
+        );
         let inside = (0. ..state.get_area_width() * scale).contains(&at.0)
             && (0. ..state.get_area_height() * scale).contains(&at.1);
         if kind == PointerKind::Down && !inside {
@@ -396,7 +399,9 @@ impl GameUi {
             game.event(key);
         });
         #[cfg(target_os = "android")]
-        on!(on_catch_touches, |game, on| super::touch::set(on.then_some(game.number)));
+        on!(on_catch_touches, |game, on| super::touch::set(
+            on.then_some(game.number)
+        ));
         on!(on_answer_mic, |game, yes| game.answer_mic(yes));
         on!(on_leave, |game| game.leave());
         on!(on_again, |game| if let Some(app) = game.app.upgrade() {
@@ -423,7 +428,9 @@ impl GameUi {
         }
         on!(on_drag_window, |w| crate::window::start_move(&w));
         on!(on_minimize, |w| crate::window::minimize(&w));
-        on!(on_start_resize, |w, dir| crate::window::start_resize(&w, dir));
+        on!(on_start_resize, |w, dir| crate::window::start_resize(
+            &w, dir
+        ));
         on!(on_toggle_maximize, |w| {
             let on = crate::window::toggle_maximize(&w);
             w.global::<GameState>().set_maximized(on);
@@ -520,6 +527,8 @@ fn to_image(picture: &Picture) -> Image {
 }
 
 fn to_pcm(sound: &[f32]) -> Vec<u8> {
-    let samples = sound.iter().map(|s| (s.clamp(-1., 1.) * f32::from(i16::MAX)) as i16);
+    let samples = sound
+        .iter()
+        .map(|s| (s.clamp(-1., 1.) * f32::from(i16::MAX)) as i16);
     samples.flat_map(i16::to_le_bytes).collect()
 }

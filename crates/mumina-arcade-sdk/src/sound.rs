@@ -35,7 +35,11 @@ impl Clip {
     #[must_use]
     pub fn from_pcm(pcm: &[u8]) -> Self {
         let samples = pcm.as_chunks().0.iter();
-        Self(samples.map(|s| f32::from(i16::from_le_bytes(*s)) / 32768.).collect())
+        Self(
+            samples
+                .map(|s| f32::from(i16::from_le_bytes(*s)) / 32768.)
+                .collect(),
+        )
     }
 
     #[must_use]

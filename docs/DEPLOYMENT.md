@@ -20,7 +20,7 @@ The bundle also contains `mumina-update`, which keeps the server current (§4.1)
 
 ### 1.2 From source
 
-Ensure Rust (`>= 1.91`) and a C toolchain (`build-essential` / `pkg-config`) are installed:
+Ensure Rust (`>= 1.98`) and a C toolchain (`build-essential` / `pkg-config`) are installed:
 
 ```bash
 cargo build --release -p mumina-server
@@ -116,9 +116,11 @@ v8 and v9 cannot talk to each other, so update the server, all clients and all b
 
 ### 2.2 Games (optional)
 
-The `[games]` section turns the games off for the whole server: `enabled = false` for all of them, or `racing`, `draw` and `chickens` one by one. Everything is on by default, and a config without the section keeps working. Turning a game off keeps its saved data. No chicken dies of neglect while chickens are off.
+Games are files that you add to the server yourself, in the app under **Settings → Server → Arcade**, with `mumina-server arcade add <file>`, or by putting them into the `arcade` folder of the data directory. See [the arcade](ARCADE.md). `[arcade] enabled = false` turns them all off. An older config with a `[games]` section keeps working.
 
-`cargo build --release -p mumina-server --no-default-features` builds a server without any game code. That build cannot pause the 14-day neglect rule, so if you later go back to a normal build, chickens whose owners seem to have been away that long are gone. To pause the games, prefer `[games]`.
+Race, Draw & Guess and Pet Chickens came with Mumina up to version 10.4. After the update the arcade is empty until you add them. What they had saved is still in the database, and the games take it over.
+
+`cargo build --release -p mumina-server --no-default-features` builds a server without the arcade.
 
 ---
 

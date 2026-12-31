@@ -12,9 +12,11 @@ workspace = true
 [dependencies]
 getrandom = "0.4"
 mumina-arcade.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 # Compiles games to machine code on the spot and keeps them in their own memory.
 wasmtime = { version = "52", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "std"] }
 
 [dev-dependencies]
+tempfile = "3"
 wat = "1"

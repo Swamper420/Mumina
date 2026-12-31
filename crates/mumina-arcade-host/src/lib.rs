@@ -11,9 +11,12 @@ mod limits;
 mod sandbox;
 mod wasi;
 
+use std::fs;
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use wasmtime::{Config, Engine};
 
@@ -69,6 +72,32 @@ fn engine() -> Result<&'static Engine, SandboxError> {
         .map_err(|e| SandboxError::Engine(e.clone()))
 }
 
+const CHECKSUM: usize = 32;
+
+/// Says which game the code belongs to, and that the disk didn't damage it.
+fn checksum(wasm: &[u8], code: &[u8]) -> [u8; CHECKSUM] {
+    let game = Sha256::digest(wasm);
+    Sha256::new()
+        .chain_update(game)
+        .chain_update(code)
+        .finalize()
+        .into()
+}
+
+fn load_kept(engine: &Engine, wasm: &[u8], kept: &Path) -> Option<wasmtime::Module> {
+    let bytes = fs::read(kept).ok()?;
+    let (sum, code) = bytes.split_first_chunk::<CHECKSUM>()?;
+    if *sum != checksum(wasm, code) {
+        return None;
+    }
+    // SAFETY: `compile_kept` wrote this file from a compiled module, and the checksum says that
+    // it is whole. Wasmtime itself refuses code of another version or processor.
+    #[allow(unsafe_code)]
+    unsafe {
+        wasmtime::Module::deserialize(engine, code).ok()
+    }
+}
+
 /// A compiled half of a game. Clones are cheap.
 #[derive(Clone)]
 pub struct Module(wasmtime::Module);
@@ -84,10 +113,55 @@ impl Module {
             .map_err(|e| SandboxError::Module(format!("{e:#}")))
     }
 
+    /// Like [`compile`](Self::compile), but quick from the second time on: the machine code stays
+    /// in the file `kept`. Whoever can change that file can change what this program does, so it
+    /// belongs next to the program's own data, where games can't write.
+    ///
+    /// # Errors
+    /// See [`compile`](Self::compile).
+    pub fn compile_kept(wasm: &[u8], kept: &Path) -> Result<Self, SandboxError> {
+        if let Some(module) = load_kept(engine()?, wasm, kept) {
+            return Ok(Self(module));
+        }
+        let module = Self::compile(wasm)?;
+        // Without the file it only takes as long again.
+        if let Ok(code) = module.0.serialize() {
+            let staged = kept.with_extension("new");
+            let bytes = [&checksum(wasm, &code)[..], &code].concat();
+            let _ = fs::write(&staged, bytes).and_then(|()| fs::rename(&staged, kept));
+        }
+        Ok(module)
+    }
+
     /// Whether it draws with the graphics card, if there is one.
     #[must_use]
     pub fn uses_gpu(&self) -> bool {
         let mut imports = self.0.imports();
         imports.any(|i| i.module() == mumina_arcade::abi::MODULE && i.name() == "gpu")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_code_is_only_used_when_it_is_whole_and_of_the_same_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("code");
+        let game = wat::parse_str("(module (func (export \"a\")))").unwrap();
+        let other = wat::parse_str("(module (func (export \"b\")))").unwrap();
+        let load = |wasm| load_kept(engine().unwrap(), wasm, &kept);
+        assert!(load(&game).is_none());
+        Module::compile_kept(&game, &kept).unwrap();
+        assert!(load(&game).is_some());
+        assert!(load(&other).is_none());
+        let mut bytes = fs::read(&kept).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&kept, bytes).unwrap();
+        assert!(load(&game).is_none());
+        // It is made again then.
+        Module::compile_kept(&game, &kept).unwrap();
+        assert!(load(&game).is_some());
     }
 }

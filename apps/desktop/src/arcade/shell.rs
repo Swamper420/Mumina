@@ -74,7 +74,9 @@ fn write_new(dir: &Path, name: &str, png: &[u8]) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("there are too many pictures of this name"))
+    Err(std::io::Error::other(
+        "there are too many pictures of this name",
+    ))
 }
 
 #[cfg(test)]
@@ -87,6 +89,9 @@ mod tests {
         write_new(dir.path(), "race", b"1").unwrap();
         write_new(dir.path(), "race", b"2").unwrap();
         let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
-        assert_eq!((read("race.png"), read("race-2.png")), (b"1".to_vec(), b"2".to_vec()));
+        assert_eq!(
+            (read("race.png"), read("race-2.png")),
+            (b"1".to_vec(), b"2".to_vec())
+        );
     }
 }

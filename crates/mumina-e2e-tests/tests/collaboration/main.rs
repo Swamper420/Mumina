@@ -9,8 +9,6 @@ mod watch_party_queue;
 mod support;
 
 use std::net::SocketAddr;
-use std::path::Path;
-use std::sync::Arc;
 
 use mumina_client_core::{ClientController, ConnectRequest, ConnectResult};
 use mumina_server::ServerStore;

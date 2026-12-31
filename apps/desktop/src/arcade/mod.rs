@@ -211,7 +211,10 @@ fn name_room(app: &Rc<ArcadePresenter>, id: &str) {
     let Some(game) = lobby.game(id) else { return };
     let page = app.ui.global::<ArcadeState>();
     let me = app.current().and_then(|snap| {
-        let me = snap.peers.iter().find(|p| Some(p.session_id) == snap.session_id)?;
+        let me = snap
+            .peers
+            .iter()
+            .find(|p| Some(p.session_id) == snap.session_id)?;
         Some(me.nickname.clone())
     });
     let name = me.map_or_else(|| "New room".into(), |me| format!("{me}'s room"));

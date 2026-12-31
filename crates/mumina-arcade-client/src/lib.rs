@@ -5,6 +5,7 @@
 //! the device goes through a [`Shell`], which the app implements.
 
 mod files;
+mod legacy;
 mod lobby;
 mod play;
 mod runner;
@@ -55,7 +56,10 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        let follower = self.follower.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let follower = self
+            .follower
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(follower) = follower.take() {
             follower.abort();
         }
@@ -78,8 +82,10 @@ impl Arcade {
         });
         // It only holds a weak reference, so it ends with the last clone.
         let follower = tokio::spawn(follow_sessions(Arc::downgrade(&inner), signals));
-        *inner.follower.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(follower.abort_handle());
+        *inner
+            .follower
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(follower.abort_handle());
         Self { inner }
     }
 
@@ -91,13 +97,27 @@ impl Arcade {
 
     /// Download a game if needed, and play it. Never blocks: the [`Play`] says how it goes.
     #[must_use]
-    pub fn play(&self, choice: Choice, screen: mumina_arcade::abi::Screen, shell: Arc<dyn Shell>) -> Play {
-        let session = self.inner.session();
+    pub fn play(
+        &self,
+        choice: Choice,
+        screen: mumina_arcade::abi::Screen,
+        shell: Arc<dyn Shell>,
+    ) -> Play {
         let game = self.lobby().borrow().game(&choice.game).cloned();
-        let controller = Arc::clone(&self.inner.controller);
-        let files = self.inner.files.clone();
-        let threads = self.inner.threads.clone();
-        play::start(controller, threads, files, session, game, choice, screen, shell)
+        let at = match (self.inner.session(), game) {
+            (Some(session), Some(game)) => Ok(play::At {
+                controller: Arc::clone(&self.inner.controller),
+                threads: self.inner.threads.clone(),
+                files: self.inner.files.clone(),
+                session,
+                game,
+                choice,
+                screen,
+            }),
+            (None, _) => Err("Connect to a server first."),
+            (_, None) => Err("This server doesn't have that game any more."),
+        };
+        play::start(at, shell)
     }
 
     /// Give the games that were just left a moment to save, before the app ends.
@@ -194,7 +214,10 @@ async fn follow_sessions(arcade: Weak<Inner>, mut signals: UnboundedReceiver<Ses
         match signal {
             SessionSignal::Connected { session, .. } => {
                 // The session that already ran may still have its own signal waiting.
-                if inner.session().is_some_and(|old| Arc::ptr_eq(&old, &session)) {
+                if inner
+                    .session()
+                    .is_some_and(|old| Arc::ptr_eq(&old, &session))
+                {
                     continue;
                 }
                 inner.set_session(Some(Arc::clone(&session)));

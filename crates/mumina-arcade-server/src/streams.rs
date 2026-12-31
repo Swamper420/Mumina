@@ -106,12 +106,7 @@ async fn watch(
     }
 }
 
-async fn download(
-    hub: &Hub,
-    send: &mut quinn::SendStream,
-    game: &str,
-    digest: [u8; 32],
-) -> Done {
+async fn download(hub: &Hub, send: &mut quinn::SendStream, game: &str, digest: [u8; 32]) -> Done {
     let _ = send.set_priority(STREAM_PRIORITY_BULK);
     let Some(game) = hub.game(game).filter(|g| g.digest == digest) else {
         let reason = "The server doesn't have this version of the game any more.".into();

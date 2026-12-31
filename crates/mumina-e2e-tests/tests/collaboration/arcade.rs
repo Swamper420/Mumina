@@ -119,7 +119,10 @@ fn enter(arcade: &Arcade, place: Place) -> (Play, Arc<Window>) {
         touch: false,
     };
     let window = Arc::new(Window::default());
-    (arcade.play(choice, screen, Arc::clone(&window) as _), window)
+    (
+        arcade.play(choice, screen, Arc::clone(&window) as _),
+        window,
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -139,7 +142,10 @@ async fn a_game_is_added_and_played_by_two() {
 
     let open = |name: &str| -> (Arc<ClientController>, PathBuf) {
         let dir = dir.join(name);
-        (Arc::new(ClientController::open_in_dir(&dir).expect("client")), dir.join("arcade"))
+        (
+            Arc::new(ClientController::open_in_dir(&dir).expect("client")),
+            dir.join("arcade"),
+        )
     };
     let (alice, alice_dir) = open("alice");
     let (bob, bob_dir) = open("bob");
@@ -182,7 +188,10 @@ async fn a_game_is_added_and_played_by_two() {
     assert_eq!((room.title.as_str(), room.players), ("Friday", 1));
     let (his_play, his_window) = enter(&his, Place::Room(room.id));
     until(&his_play, &his_window, picture).await;
-    lobby(&hers, |lobby| lobby.activities.iter().any(|(_, room)| room.players == 2)).await;
+    lobby(&hers, |lobby| {
+        lobby.activities.iter().any(|(_, room)| room.players == 2)
+    })
+    .await;
 
     // His game closes itself. Hers ends when the game is updated.
     his_play.event(ClientEvent::Key {

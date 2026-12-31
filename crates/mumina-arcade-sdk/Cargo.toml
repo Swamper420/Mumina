@@ -19,3 +19,19 @@ mumina-arcade = { path = "../mumina-arcade", default-features = false }
 serde.workspace = true
 serde_bytes = "0.11"
 wgpu = { workspace = true, optional = true, features = ["custom", "std", "wgsl"] }
+
+[dev-dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+
+# A small 3D game, see docs/ARCADE.md.
+[[example]]
+name = "cubes_server"
+path = "examples/cubes/server.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "cubes_client"
+path = "examples/cubes/client.rs"
+crate-type = ["cdylib"]
+required-features = ["gpu"]

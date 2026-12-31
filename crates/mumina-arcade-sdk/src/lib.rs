@@ -11,6 +11,38 @@
 //! [`server_game!`] and [`client_game!`] make a module out of them. Build with
 //! `--target wasm32-wasip1`. The guide is `docs/ARCADE.md` in Mumina's repository.
 //!
+//! A whole server half, which counts taps:
+//!
+//! ```no_run
+//! use mumina_arcade_sdk::{ServerEvent, ServerGame, To, server, server_game};
+//!
+//! struct Counter {
+//!     taps: u32,
+//! }
+//!
+//! impl ServerGame for Counter {
+//!     fn start(_room: Option<String>) -> Self {
+//!         Self { taps: server::load("taps").unwrap_or(0) }
+//!     }
+//!
+//!     fn event(&mut self, event: ServerEvent) {
+//!         match event {
+//!             ServerEvent::Join(player) => server::send(To::One(player.id), &self.taps),
+//!             ServerEvent::Message { .. } => {
+//!                 self.taps += 1;
+//!                 server::send(To::Everyone, &self.taps);
+//!             }
+//!             ServerEvent::Stop => {
+//!                 let _ = server::save("taps", &self.taps);
+//!             }
+//!             _ => {}
+//!         }
+//!     }
+//! }
+//!
+//! server_game!(Counter);
+//! ```
+//!
 //! Outside of the sandbox nothing answers a game, so tests on the desktop use [`testing`].
 
 pub mod client;
@@ -67,7 +99,11 @@ impl Wake {
             Self::After(ms) => u64::from(ms) + 1,
             Self::Idle => u64::MAX,
         };
-        if rank(self) <= rank(other) { self } else { other }
+        if rank(self) <= rank(other) {
+            self
+        } else {
+            other
+        }
     }
 
     #[doc(hidden)]

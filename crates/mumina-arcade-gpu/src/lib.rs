@@ -17,8 +17,8 @@ use mumina_arcade::abi::GpuInfo;
 use mumina_arcade::gpu::{Command, Id};
 use thiserror::Error;
 
-pub use picture::Shown;
 use picture::Pictures;
+pub use picture::Shown;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[error("graphics: {0}")]
@@ -89,9 +89,8 @@ impl Gpu {
     }
 
     async fn request() -> Option<Self> {
-        let instance = wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
-        );
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,

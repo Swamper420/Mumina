@@ -1,0 +1,7 @@
+api = 1
+id = "cubes"
+name = "Cubes"
+version = "1.0.0"
+summary = "Push cubes around a floor together."
+max_players = 16
+gpu = true

@@ -145,7 +145,10 @@ impl Hub {
     pub(crate) fn offer(self: &Arc<Self>, mut games: BTreeMap<String, Arc<Loaded>>) {
         while games.len() > MAX_GAMES {
             if let Some((id, _)) = games.pop_last() {
-                warn!(game = id, "too many games in the arcade folder: at most {MAX_GAMES}");
+                warn!(
+                    game = id,
+                    "too many games in the arcade folder: at most {MAX_GAMES}"
+                );
             }
         }
         {
@@ -211,7 +214,8 @@ impl Hub {
             }
         }
         let thread = {
-            let (hub, loaded, place) = (Arc::clone(self), Arc::clone(&offered.loaded), place.clone());
+            let (hub, loaded, place) =
+                (Arc::clone(self), Arc::clone(&offered.loaded), place.clone());
             std::thread::Builder::new()
                 .name(format!("arcade-{}", place.game))
                 .spawn(move || instance::run(&hub, &loaded, &place, &received))
@@ -404,7 +408,10 @@ impl Hub {
     }
 
     /// Somebody connected, or something about them changed.
-    pub(crate) fn person(&self, change: impl FnOnce(&mut BTreeMap<SessionId, Person>) -> Option<Person>) {
+    pub(crate) fn person(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<SessionId, Person>) -> Option<Person>,
+    ) {
         let mut state = self.state();
         let State { games, people, .. } = &mut *state;
         let Some(person) = change(people) else { return };
@@ -414,7 +421,8 @@ impl Hub {
             }
             for room in offered.rooms.values_mut() {
                 let mine = room.players.values_mut();
-                for (_, player) in mine.filter(|(session, _)| u32::from(*session) == person.session) {
+                for (_, player) in mine.filter(|(session, _)| u32::from(*session) == person.session)
+                {
                     if player.name != person.name {
                         player.name.clone_from(&person.name);
                         let changed = ServerEvent::Changed(player.clone());
@@ -436,7 +444,11 @@ impl Hub {
 
     pub(crate) fn games(&self) -> Vec<Arc<Loaded>> {
         let state = self.state();
-        state.games.values().map(|o| Arc::clone(&o.loaded)).collect()
+        state
+            .games
+            .values()
+            .map(|o| Arc::clone(&o.loaded))
+            .collect()
     }
 
     pub(crate) fn game(&self, id: &str) -> Option<Arc<Loaded>> {
@@ -463,7 +475,11 @@ impl Hub {
     /// People in the rooms of a game.
     pub(crate) fn playing(&self, id: &str) -> usize {
         let state = self.state();
-        let rooms = state.games.get(id).into_iter().flat_map(|o| o.rooms.values());
+        let rooms = state
+            .games
+            .get(id)
+            .into_iter()
+            .flat_map(|o| o.rooms.values());
         rooms.map(|r| r.players.len()).sum()
     }
 

@@ -3,9 +3,7 @@
 use std::time::{Duration, Instant};
 
 use mumina_arcade::abi::{MAX_PICTURE_SIDE, MODULE, Reply};
-use wasmtime::{
-    Caller, Engine, Extern, Linker, Memory, Store, Trap, TypedFunc, UpdateDeadline,
-};
+use wasmtime::{Caller, Engine, Extern, Linker, Memory, Store, Trap, TypedFunc, UpdateDeadline};
 
 use crate::limits::{Limiter, Limits};
 use crate::{EPOCH, Module, SandboxError, wasi};
@@ -116,7 +114,9 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
         "call",
         |mut caller: Caller<'_, State>, ptr: u32, len: u32| -> wasmtime::Result<u32> {
             if len as usize > MAX_CALL_BYTES {
-                return Err(wasmtime::Error::msg("the game made a call that is too long"));
+                return Err(wasmtime::Error::msg(
+                    "the game made a call that is too long",
+                ));
             }
             let (memory, state) = memory_and_state(&mut caller)?;
             let call = slice(memory, ptr, len as usize)?;
@@ -194,11 +194,7 @@ impl Sandbox {
     ///
     /// # Errors
     /// The module asks for something a game can't have, or fails at once.
-    pub fn new(
-        module: &Module,
-        limits: Limits,
-        host: impl Host,
-    ) -> Result<Self, SandboxError> {
+    pub fn new(module: &Module, limits: Limits, host: impl Host) -> Result<Self, SandboxError> {
         let engine = module.0.engine();
         let state = State {
             host: Box::new(host),

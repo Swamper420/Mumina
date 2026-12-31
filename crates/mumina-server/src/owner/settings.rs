@@ -558,7 +558,10 @@ mod tests {
         assert_eq!(loaded.updates.mode, UpdateMode::Manual);
         assert!(!loaded.arcade_enabled());
         assert_eq!(from_config(&loaded), from_config(&live.get()));
-        assert!(live.restart_needed(), "the web client changes with a restart");
+        assert!(
+            live.restart_needed(),
+            "the web client changes with a restart"
+        );
         let backup = path.with_file_name("mumina-server.toml.bak");
         assert_eq!(fs::read_to_string(backup).unwrap(), before);
 

@@ -169,8 +169,14 @@ impl Arcade {
                     players: u32::try_from(self.hub.playing(&id)).unwrap_or(u32::MAX),
                     saved_bytes: self.hub.store().used(&id).unwrap_or(0),
                     problem,
-                    name: manifest.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
-                    version: manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default(),
+                    name: manifest
+                        .as_ref()
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default(),
+                    version: manifest
+                        .as_ref()
+                        .map(|m| m.version.clone())
+                        .unwrap_or_default(),
                     author: manifest.map(|m| m.author).unwrap_or_default(),
                     id,
                 }
@@ -180,7 +186,8 @@ impl Arcade {
 
     /// Let every game save what it has to. Blocking.
     pub fn stop(&self) {
-        self.hub.stop_all("The server is restarting.", STOP_PATIENCE);
+        self.hub
+            .stop_all("The server is restarting.", STOP_PATIENCE);
     }
 
     /// Serve one stream until it closes.

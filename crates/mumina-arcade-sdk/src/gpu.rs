@@ -55,6 +55,13 @@ impl Canvas {
 
     #[must_use]
     pub fn new(device: &wgpu::Device, screen: Screen) -> Self {
+        Self::with_format(device, screen, Self::FORMAT)
+    }
+
+    /// [`Self::FORMAT`] mixes colours like light does. `Rgba8Unorm` mixes them like most picture
+    /// editors, which suits flat drawings.
+    #[must_use]
+    pub fn with_format(device: &wgpu::Device, screen: Screen, format: wgpu::TextureFormat) -> Self {
         let max = device.limits().max_texture_dimension_2d;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -66,7 +73,7 @@ impl Canvas {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: Self::FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,

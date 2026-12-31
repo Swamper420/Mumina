@@ -1,5 +1,5 @@
-//! Runs a game's halves against each other in this process. Time in the game goes by one frame at
-//! a time, as fast as the computer can.
+//! Runs a game's halves against each other in this process. Every frame of the game happens,
+//! at its time or, on a slow computer, later.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -17,6 +17,8 @@ use mumina_arcade::{Rooms, decode, encode};
 use mumina_arcade_gpu::Gpu;
 use mumina_arcade_host::{Host, Limits, Module, Picture, Sandbox};
 
+use crate::script::Step;
+
 #[derive(Args)]
 pub struct Options {
     pub game: PathBuf,
@@ -33,9 +35,10 @@ pub struct Options {
     /// Save the first player's last picture as a PNG
     #[arg(long)]
     picture: Option<PathBuf>,
-    /// Keys that the first player holds down, such as ArrowRight
-    #[arg(long)]
-    hold: Vec<String>,
+    /// What the first player does and when: 1.5:Enter presses a key, 2:+ArrowUp holds it,
+    /// 4:-ArrowUp lets go, "3:tap 100,200" clicks and "3:touch 100,200" leaves a finger there
+    #[arg(long = "do", value_name = "SECONDS:ACTION")]
+    steps: Vec<Step>,
     /// Pretend there is no graphics card
     #[arg(long)]
     no_gpu: bool,
@@ -308,18 +311,7 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
             },
             gpu: info,
         };
-        let mut calls = client.event(&ClientEvent::Start(start), 0.)?;
-        if id == 1 {
-            for key in &options.hold {
-                let key = ClientEvent::Key {
-                    down: true,
-                    repeat: false,
-                    key: key.clone(),
-                    text: String::new(),
-                };
-                calls.extend(client.event(&key, 0.)?);
-            }
-        }
+        let calls = client.event(&ClientEvent::Start(start), 0.)?;
         clients.push(client);
         server.event(&ServerEvent::Join(me))?;
         mail.extend(server_calls(&server, &clients, &mut tick)?);
@@ -327,8 +319,12 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
     }
 
     let frames = (options.seconds * 60.).ceil() as u32;
+    let began = Instant::now();
     for frame in 0..frames {
         let now = f64::from(frame) * 1000. / 60.;
+        // Games look at the clock too.
+        let ahead = Duration::from_secs_f64(now / 1000.).saturating_sub(began.elapsed());
+        std::thread::sleep(ahead);
         if let Some(every) = tick
             && now >= next_tick
         {
@@ -340,6 +336,17 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
             let id = clients[i].id;
             let calls = clients[i].event(&event, now)?;
             deliver(&mut server, id, calls)?;
+        }
+        let due = |step: &&Step| (step.at * 60.).round() as u32 == frame;
+        for (finger, step) in (1..).zip(&options.steps).filter(|(_, step)| due(step)) {
+            // Without a touch screen it is the mouse.
+            let finger = if options.touch { finger } else { 0 };
+            for event in step.events(finger) {
+                if let Some(client) = clients.first_mut() {
+                    let calls = client.event(&event, now)?;
+                    deliver(&mut server, client.id, calls)?;
+                }
+            }
         }
         for client in &mut clients {
             if client.wake.is_some_and(|wake| wake <= now) {
@@ -366,7 +373,11 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn deliver(server: &mut Half, from: PlayerId, calls: Vec<ClientCall>) -> Result<(), Box<dyn Error>> {
+fn deliver(
+    server: &mut Half,
+    from: PlayerId,
+    calls: Vec<ClientCall>,
+) -> Result<(), Box<dyn Error>> {
     for call in calls {
         match call {
             ClientCall::Send(data) => {

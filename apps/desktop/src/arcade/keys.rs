@@ -43,7 +43,9 @@ const NAMED: [(Key, &str); 34] = [
 /// A key as Slint reports it, or nothing for one that games don't know.
 pub(super) fn from_slint(text: &str, down: bool, repeat: bool) -> Option<ClientEvent> {
     let code = text.chars().next()?;
-    let named = NAMED.iter().find(|(key, _)| char::from(key.clone()) == code);
+    let named = NAMED
+        .iter()
+        .find(|(key, _)| char::from(*key) == code);
     let types = !code.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&code);
     let key = match named {
         Some((_, name)) => (*name).to_owned(),
@@ -54,7 +56,11 @@ pub(super) fn from_slint(text: &str, down: bool, repeat: bool) -> Option<ClientE
         down,
         repeat,
         key,
-        text: if down && types { text.into() } else { String::new() },
+        text: if down && types {
+            text.into()
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -68,7 +74,10 @@ pub(super) fn typed(field: &str) -> Vec<ClientEvent> {
     };
     let presses = keys.chars().flat_map(|key| {
         let key = key.to_string();
-        [from_slint(&key, true, false), from_slint(&key, false, false)]
+        [
+            from_slint(&key, true, false),
+            from_slint(&key, false, false),
+        ]
     });
     presses.flatten().collect()
 }
@@ -112,16 +121,30 @@ mod tests {
     #[test]
     fn keys_have_names_and_letters_are_small() {
         let up = slint::SharedString::from(Key::UpArrow);
-        assert_eq!(key(from_slint(&up, true, false)), ("ArrowUp".into(), String::new()));
+        assert_eq!(
+            key(from_slint(&up, true, false)),
+            ("ArrowUp".into(), String::new())
+        );
         assert_eq!(key(from_slint("A", true, false)), ("a".into(), "A".into()));
-        assert_eq!(key(from_slint(" ", true, false)), ("Space".into(), " ".into()));
-        assert_eq!(key(from_slint("A", false, false)), ("a".into(), String::new()));
+        assert_eq!(
+            key(from_slint(" ", true, false)),
+            ("Space".into(), " ".into())
+        );
+        assert_eq!(
+            key(from_slint("A", false, false)),
+            ("a".into(), String::new())
+        );
         assert_eq!(from_slint("\u{F8FE}", true, false), None);
     }
 
     #[test]
     fn the_keyboard_on_the_screen_types_and_deletes() {
-        let names = |field| typed(field).into_iter().map(|e| key(Some(e)).0).collect::<Vec<_>>();
+        let names = |field| {
+            typed(field)
+                .into_iter()
+                .map(|e| key(Some(e)).0)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(names("-hi"), ["h", "h", "i", "i"]);
         assert_eq!(names(""), ["Backspace", "Backspace"]);
         assert_eq!(names("-\n"), ["Enter", "Enter"]);

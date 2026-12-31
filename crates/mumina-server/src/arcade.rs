@@ -7,9 +7,9 @@ mod imp;
 #[path = "arcade/hosted.rs"]
 mod imp;
 
-pub(crate) use imp::{Arcade, StreamPeer, open_arcade};
 #[cfg(feature = "arcade")]
 pub use imp::folder;
+pub(crate) use imp::{Arcade, StreamPeer, open_arcade};
 
 /// The folder inside of the data folder that games go into.
 pub const ARCADE_DIR: &str = "arcade";

@@ -114,7 +114,9 @@ impl Folder {
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let Some(on) = is_on(&path) else { continue };
-            let Ok(meta) = fs::metadata(&path) else { continue };
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
             if meta.is_file() {
                 let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 let len = meta.len();
@@ -149,11 +151,20 @@ impl Folder {
         for file in self.files.values() {
             let Some(game) = &file.game else { continue };
             let id = &game.manifest.id;
-            if games.get(id).is_none_or(|(time, _)| *time < file.stamp.modified) {
-                games.insert(id.clone(), (file.stamp.modified, std::sync::Arc::clone(game)));
+            if games
+                .get(id)
+                .is_none_or(|(time, _)| *time < file.stamp.modified)
+            {
+                games.insert(
+                    id.clone(),
+                    (file.stamp.modified, std::sync::Arc::clone(game)),
+                );
             }
         }
-        games.into_iter().map(|(id, (_, game))| (id, game)).collect()
+        games
+            .into_iter()
+            .map(|(id, (_, game))| (id, game))
+            .collect()
     }
 }
 
@@ -252,7 +263,11 @@ mod tests {
         let dir = temp_dir("folder");
         let mut folder = Folder::default();
         assert!(!folder.scan(&dir, true), "an empty folder is nothing new");
-        fs::write(dir.join("any name.mgame"), game("pong", "1").to_file().unwrap()).unwrap();
+        fs::write(
+            dir.join("any name.mgame"),
+            game("pong", "1").to_file().unwrap(),
+        )
+        .unwrap();
         fs::write(dir.join("notes.txt"), "hello").unwrap();
         assert!(!folder.scan(&dir, true), "it may still be on its way");
         assert!(folder.scan(&dir, true));

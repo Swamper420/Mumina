@@ -408,7 +408,9 @@ pub fn strip_invite(body: &str) -> Option<(String, String)> {
     let inner = body.trim_end().strip_suffix(']')?;
     let start = inner.rfind('[')?;
     let (kind, rest) = inner[start + 1..].split_once(':')?;
-    let digits = |text: &str, radix| (1..=10).contains(&text.len()) && text.chars().all(|c| c.is_digit(radix));
+    let digits = |text: &str, radix| {
+        (1..=10).contains(&text.len()) && text.chars().all(|c| c.is_digit(radix))
+    };
     let valid = match kind {
         "arcade" => {
             let (game, number) = rest.split_once(':')?;

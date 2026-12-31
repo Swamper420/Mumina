@@ -147,7 +147,9 @@ impl Host for ClientHost {
             ClientCall::Get { key } => return self.saves.get(&key),
             ClientCall::Put { key, value } => return self.saves.put(key, value.into_vec()),
             ClientCall::Delete { key } => return self.saves.delete(&key),
-            ClientCall::Keys { prefix, after } => return self.saves.keys(&prefix, after.as_deref()),
+            ClientCall::Keys { prefix, after } => {
+                return self.saves.keys(&prefix, after.as_deref());
+            }
             ClientCall::Keyboard(show) => self.shell.request(Request::Keyboard(show)),
             ClientCall::Copy(text) => self.shell.request(Request::Copy(text)),
             ClientCall::Paste => self.shell.request(Request::Paste),
@@ -213,7 +215,10 @@ pub(crate) fn fit(screen: Screen) -> Screen {
     let pixels = f64::from(w) * f64::from(h);
     let side = f64::from(w.max(h));
     let most = f64::from(mumina_arcade::abi::MAX_PICTURE_SIDE);
-    let factor = (f64::from(MAX_PICTURE_PIXELS) / pixels).sqrt().min(most / side).min(1.);
+    let factor = (f64::from(MAX_PICTURE_PIXELS) / pixels)
+        .sqrt()
+        .min(most / side)
+        .min(1.);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Smaller than before.
     let scaled = |n: u32| ((f64::from(n) * factor) as u32).max(1);
     #[allow(clippy::cast_possible_truncation)]
@@ -272,7 +277,11 @@ impl Running {
         let now = Instant::now();
         let wanted = u64::try_from(wake).ok().map(|ms| {
             // Without a picture, nothing else keeps a game from spinning.
-            let least = if is_frame && !drew { IDLE_FRAME } else { MIN_FRAME };
+            let least = if is_frame && !drew {
+                IDLE_FRAME
+            } else {
+                MIN_FRAME
+            };
             let ms = Duration::from_millis(ms);
             (now + ms).max(self.last_frame + least)
         });

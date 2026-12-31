@@ -26,7 +26,11 @@ pub fn send_bytes(data: Vec<u8>) {
 /// # Panics
 /// `rgba` is not `width * height * 4` bytes long.
 pub fn present(rgba: &[u8], width: u32, height: u32) {
-    assert_eq!(rgba.len(), width as usize * height as usize * 4, "picture size");
+    assert_eq!(
+        rgba.len(),
+        width as usize * height as usize * 4,
+        "picture size"
+    );
     host::present(rgba, width, height);
 }
 

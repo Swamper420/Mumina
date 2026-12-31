@@ -176,7 +176,12 @@ impl StorageKey {
 fn arcade_value_aad(game: &str, key: &str) -> Vec<u8> {
     // The length keeps "ab" + "c" apart from "a" + "bc".
     let len = (game.len() as u64).to_be_bytes();
-    let parts = [b"mumina/arcade/1".as_slice(), &len, game.as_bytes(), key.as_bytes()];
+    let parts = [
+        b"mumina/arcade/1".as_slice(),
+        &len,
+        game.as_bytes(),
+        key.as_bytes(),
+    ];
     parts.concat()
 }
 

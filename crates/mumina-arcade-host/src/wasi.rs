@@ -126,7 +126,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         linker.func_wrap(WASI, list, |_: u32, _: u32| OK)?;
     }
     linker.func_wrap(WASI, "proc_exit", |code: i32| -> wasmtime::Result<()> {
-        Err(wasmtime::Error::msg(format!("it stopped itself (code {code})")))
+        Err(wasmtime::Error::msg(format!(
+            "it stopped itself (code {code})"
+        )))
     })?;
     linker.func_wrap(WASI, "sched_yield", || OK)?;
     // Files don't exist.
@@ -138,7 +140,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     linker.func_wrap(WASI, "fd_filestat_get", |_: u32, _: u32| BAD_FD)?;
     linker.func_wrap(WASI, "fd_read", |_: u32, _: u32, _: u32, _: u32| BAD_FD)?;
     linker.func_wrap(WASI, "fd_seek", |_: u32, _: i64, _: u32, _: u32| BAD_FD)?;
-    linker.func_wrap(WASI, "fd_readdir", |_: u32, _: u32, _: u32, _: u64, _: u32| BAD_FD)?;
+    linker.func_wrap(
+        WASI,
+        "fd_readdir",
+        |_: u32, _: u32, _: u32, _: u64, _: u32| BAD_FD,
+    )?;
     linker.func_wrap(
         WASI,
         "path_open",
@@ -154,7 +160,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         "path_filestat_get",
         |_: u32, _: u32, _: u32, _: u32, _: u32| NOT_SUPPORTED,
     )?;
-    for path in ["path_create_directory", "path_remove_directory", "path_unlink_file"] {
+    for path in [
+        "path_create_directory",
+        "path_remove_directory",
+        "path_unlink_file",
+    ] {
         linker.func_wrap(WASI, path, |_: u32, _: u32, _: u32| NOT_SUPPORTED)?;
     }
     linker.func_wrap(
@@ -162,6 +172,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         "path_rename",
         |_: u32, _: u32, _: u32, _: u32, _: u32, _: u32| NOT_SUPPORTED,
     )?;
-    linker.func_wrap(WASI, "poll_oneoff", |_: u32, _: u32, _: u32, _: u32| NOT_SUPPORTED)?;
+    linker.func_wrap(WASI, "poll_oneoff", |_: u32, _: u32, _: u32, _: u32| {
+        NOT_SUPPORTED
+    })?;
     Ok(())
 }

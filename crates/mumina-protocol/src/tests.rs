@@ -47,7 +47,7 @@ fn stream_kind_round_trip() {
         StreamKind::MediaThumbnail,
         StreamKind::MediaUploadChunked,
         StreamKind::MediaDownloadChunked,
-        StreamKind::DrawWordLists,
+        StreamKind::Arcade,
         StreamKind::BotPanel,
         StreamKind::VideoTrack,
     ] {

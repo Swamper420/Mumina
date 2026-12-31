@@ -124,13 +124,21 @@ async fn a_game_in_the_folder_is_downloaded_and_played_together() {
     };
     let mut download = Stream::open(&ann, &wanted).await;
     let reply: DownloadReply = download.next().await;
-    assert_eq!(reply, DownloadReply::Sending { bytes: game.download_bytes });
+    assert_eq!(
+        reply,
+        DownloadReply::Sending {
+            bytes: game.download_bytes
+        }
+    );
     let mut file = Vec::new();
     while (file.len() as u64) < game.download_bytes {
         file.extend(download.next::<ByteBuf>().await.into_vec());
     }
     assert_eq!(digest(&file), game.digest);
-    assert_eq!(ClientPart::from_file(&file).expect("client").client, b"\0asm1.0");
+    assert_eq!(
+        ClientPart::from_file(&file).expect("client").client,
+        b"\0asm1.0"
+    );
 
     let mut hers = Stream::open(&ann, &play(&game, Place::NewRoom("Friday".into()))).await;
     let PlayEvent::Joined { player, room } = hers.next().await else {
@@ -189,7 +197,10 @@ async fn admin(client: &Client, request: AdminRequest, file: &[u8]) -> AdminRepl
         .expect("kind");
     write_cbor_frame(&mut send, &request).await.expect("ask");
     let _ = send.write_all(file).await;
-    read_cbor_frame(&mut recv).await.expect("read").expect("answer")
+    read_cbor_frame(&mut recv)
+        .await
+        .expect("read")
+        .expect("answer")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -203,7 +214,10 @@ async fn only_a_superuser_adds_updates_and_removes_games() {
     };
     let first = game("1.0");
     let refused = admin(&other, install(&first), &first).await;
-    assert!(matches!(refused, AdminReply::Failed { .. }), "an admin is not enough");
+    assert!(
+        matches!(refused, AdminReply::Failed { .. }),
+        "an admin is not enough"
+    );
 
     let broken = admin(&owner, install(b"MZ"), b"MZ").await;
     assert!(matches!(broken, AdminReply::Failed { .. }), "{broken:?}");
@@ -220,7 +234,15 @@ async fn only_a_superuser_adds_updates_and_removes_games() {
     while !matches!(playing.next().await, PlayEvent::Ended(_)) {}
 
     let id = || "pong".to_owned();
-    admin(&owner, AdminRequest::SwitchGame { id: id(), on: false }, &[]).await;
+    admin(
+        &owner,
+        AdminRequest::SwitchGame {
+            id: id(),
+            on: false,
+        },
+        &[],
+    )
+    .await;
     let AdminReply::Arcade(games) = admin(&owner, AdminRequest::Arcade, &[]).await else {
         panic!("no list");
     };

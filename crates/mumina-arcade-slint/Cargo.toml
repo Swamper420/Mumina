@@ -13,6 +13,8 @@ workspace = true
 default = ["stage"]
 # Run Slint inside a game. A build script only needs `library_paths`, which works without it.
 stage = ["dep:bytemuck", "dep:i-slint-core", "dep:mumina-arcade-sdk", "dep:slint"]
+# Put the screens on top of what a game draws with the graphics card.
+gpu = ["stage", "mumina-arcade-sdk/gpu"]
 
 [dependencies]
 bytemuck = { version = "1", optional = true }
@@ -23,6 +25,7 @@ mumina-arcade-sdk = { path = "../mumina-arcade-sdk", optional = true }
 [dependencies.i-slint-core]
 version = "=1.19.1"
 default-features = false
+features = ["image-decoders", "svg"]
 optional = true
 
 [dependencies.slint]

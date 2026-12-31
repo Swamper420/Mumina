@@ -67,7 +67,9 @@ fn lock(desk: &Mutex<Desk>) -> MutexGuard<'_, Desk> {
 
 /// A message to players as it goes over the wire.
 pub(crate) fn frame(event: &PlayEvent) -> Option<Bytes> {
-    mumina_protocol::encode_cbor_frame(event).ok().map(Bytes::from)
+    mumina_protocol::encode_cbor_frame(event)
+        .ok()
+        .map(Bytes::from)
 }
 
 fn too_long() -> Reply {
@@ -104,9 +106,9 @@ impl ServerHost {
                 .map(|value| Reply::Value(value.map(Into::into))),
             ServerCall::Put { key, value } => store.put(game, &key, &value).map(|()| Reply::Done),
             ServerCall::Delete { key } => store.delete(game, &key).map(|()| Reply::Done),
-            ServerCall::Keys { prefix, after } => store
-                .keys(game, &prefix, after.as_deref())
-                .map(Reply::Keys),
+            ServerCall::Keys { prefix, after } => {
+                store.keys(game, &prefix, after.as_deref()).map(Reply::Keys)
+            }
             _ => return Reply::Error("this Mumina doesn't know that call".into()),
         };
         reply.unwrap_or_else(|e| Reply::Error(e.to_string()))
@@ -305,7 +307,11 @@ pub(crate) fn run(hub: &Arc<Hub>, game: &Loaded, place: &Place, inputs: &Receive
     let reason = match end {
         End::Over(reason) => reason,
         End::Crashed(e) => {
-            warn!(game = place.game, room = place.room, "the game stopped: {e}");
+            warn!(
+                game = place.game,
+                room = place.room,
+                "the game stopped: {e}"
+            );
             format!("The game stopped working: {e}.")
         }
     };

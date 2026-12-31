@@ -102,7 +102,8 @@ impl ArcadeStore {
             .optional()?;
         let (nonce, data) = self.key.encrypt_arcade_value(game, key, value)?;
         let size = |data: u64| data + key.len() as u64;
-        let used = used - old.map_or(0, |len| size(len.unsigned_abs())).min(used) + size(data.len() as u64);
+        let used = used - old.map_or(0, |len| size(len.unsigned_abs())).min(used)
+            + size(data.len() as u64);
         if used > QUOTA_BYTES {
             return Err(StoreError::Full);
         }
@@ -199,7 +200,9 @@ pub(crate) mod tests {
         store.put("pong", "b/1", b"").unwrap();
         let first = store.keys("pong", "a/", None).unwrap();
         assert_eq!((first.len(), first[0].as_str()), (MAX_KEYS, "a/00000"));
-        let rest = store.keys("pong", "a/", first.last().map(String::as_str)).unwrap();
+        let rest = store
+            .keys("pong", "a/", first.last().map(String::as_str))
+            .unwrap();
         assert_eq!(rest.len(), 5);
         assert_eq!(store.keys("pong", "c", None).unwrap(), Vec::<String>::new());
     }
@@ -208,13 +211,19 @@ pub(crate) mod tests {
     fn a_game_has_a_limit() {
         let store = store();
         let big = vec![0; MAX_VALUE_BYTES];
-        assert!(matches!(store.put("pong", "", b"x"), Err(StoreError::BadKey)));
+        assert!(matches!(
+            store.put("pong", "", b"x"),
+            Err(StoreError::BadKey)
+        ));
         assert!(matches!(
             store.put("pong", "x", &vec![0; MAX_VALUE_BYTES + 1]),
             Err(StoreError::TooLarge)
         ));
         lock(&store.used).insert("pong".into(), QUOTA_BYTES - 100);
-        assert!(matches!(store.put("pong", "x", &big), Err(StoreError::Full)));
+        assert!(matches!(
+            store.put("pong", "x", &big),
+            Err(StoreError::Full)
+        ));
         store.put("golf", "x", &big).unwrap();
         store.put("golf", "x", b"small again").unwrap();
         assert!(store.used("golf").unwrap() < 100);

@@ -20,8 +20,8 @@ use mumina_protocol::{
 use tokio::sync::{RwLock, mpsc};
 use tracing::{info, warn};
 
-use crate::config::ServerError;
 use crate::arcade::Arcade;
+use crate::config::ServerError;
 use crate::owner::settings::LiveConfig;
 use crate::server::disconnect;
 use crate::state::{ActiveSession, ServerState};

@@ -104,7 +104,7 @@ impl Stage {
                 self.surface.pasted.replace(Some(text.clone()));
                 let control = Key::Control;
                 for (down, text) in [
-                    (true, control.clone().into()),
+                    (true, control.into()),
                     (true, "v".into()),
                     (false, "v".into()),
                     (false, control.into()),

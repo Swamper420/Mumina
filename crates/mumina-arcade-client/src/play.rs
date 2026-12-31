@@ -12,10 +12,10 @@ use serde_bytes::ByteBuf;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::AbortHandle;
 
-use crate::{Choice, Threads};
 use crate::files::{Files, Ready};
 use crate::runner::{self, Input, Picture, Setup, Shell, Slot, fit};
 use crate::sound::{Sound, Volume};
+use crate::{Choice, Threads};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
@@ -95,16 +95,8 @@ impl Play {
     }
 }
 
-pub(crate) fn start(
-    controller: Arc<ClientController>,
-    threads: Threads,
-    files: Files,
-    session: Option<Arc<ClientSession>>,
-    game: Option<Game>,
-    choice: Choice,
-    screen: Screen,
-    shell: Arc<dyn Shell>,
-) -> Play {
+/// Play `at`, or say why that's impossible.
+pub(crate) fn start(at: Result<At, &'static str>, shell: Arc<dyn Shell>) -> Play {
     let shared = Arc::new(Shared {
         status: Mutex::new(Status::Starting),
         shell,
@@ -115,21 +107,9 @@ pub(crate) fn start(
     let task = {
         let (shared, inputs) = (Arc::clone(&shared), inputs.clone());
         tokio::spawn(async move {
-            let played = match (session, game) {
-                (Some(session), Some(game)) => {
-                    let at = At {
-                        controller,
-                        threads,
-                        files,
-                        session,
-                        game,
-                        choice,
-                        screen,
-                    };
-                    play(at, &shared, inputs, received).await
-                }
-                (None, _) => Err("Connect to a server first.".into()),
-                (_, None) => Err("This server doesn't have that game any more.".into()),
+            let played = match at {
+                Ok(at) => play(at, &shared, inputs, received).await,
+                Err(reason) => Err(reason.into()),
             };
             if let Err(reason) = played {
                 shared.set(Status::Over(Some(reason)));
@@ -143,14 +123,14 @@ pub(crate) fn start(
     }
 }
 
-struct At {
-    controller: Arc<ClientController>,
-    threads: Threads,
-    files: Files,
-    session: Arc<ClientSession>,
-    game: Game,
-    choice: Choice,
-    screen: Screen,
+pub(crate) struct At {
+    pub(crate) controller: Arc<ClientController>,
+    pub(crate) threads: Threads,
+    pub(crate) files: Files,
+    pub(crate) session: Arc<ClientSession>,
+    pub(crate) game: Game,
+    pub(crate) choice: Choice,
+    pub(crate) screen: Screen,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -160,7 +140,11 @@ async fn blocking<T: Send + 'static>(
     done.map_err(|e| e.to_string())?
 }
 
-async fn download(session: &ClientSession, game: &Game, shared: &Shared) -> Result<Vec<u8>, String> {
+async fn download(
+    session: &ClientSession,
+    game: &Game,
+    shared: &Shared,
+) -> Result<Vec<u8>, String> {
     const LOST: &str = "The download was interrupted. Try again.";
     shared.set(Status::Downloading(0.));
     let wanted = Open::Download {

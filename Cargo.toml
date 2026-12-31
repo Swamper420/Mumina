@@ -31,7 +31,7 @@ members = [
 [workspace.package]
 version = "10.4.1"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.98"
 license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
@@ -156,6 +156,22 @@ opt-level = 2
 [profile.dev.package.rav1d]
 opt-level = 2
 debug-assertions = false
+
+# Compiling a large arcade game takes a minute without optimization.
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+
+[profile.dev.package.cranelift-entity]
+opt-level = 2
+
+[profile.dev.package.regalloc2]
+opt-level = 2
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
 
 # Slint regenerates one large Rust module per UI crate. Cache the compiled libraries across
 # desktop edits without retaining gigabytes of compiler state for generated code.

@@ -189,7 +189,10 @@ pub(crate) mod tests {
             m.check().unwrap_err()
         };
         assert_eq!(with(|m| m.api = 99), ManifestError::TooNew(99));
-        assert_eq!(with(|m| m.name = " ".into()), ManifestError::BadText("name"));
+        assert_eq!(
+            with(|m| m.name = " ".into()),
+            ManifestError::BadText("name")
+        );
         assert_eq!(with(|m| m.max_players = 0), ManifestError::BadPlayers);
         assert_eq!(
             with(|m| m.permissions = vec![Permission::Presence]),

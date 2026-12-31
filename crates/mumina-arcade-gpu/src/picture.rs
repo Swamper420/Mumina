@@ -86,9 +86,11 @@ impl Pictures {
         );
         queue.submit([encoder.finish()]);
         let (done, mapped) = mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            let _ = done.send(result.is_ok());
-        });
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = done.send(result.is_ok());
+            });
         self.waiting.push_back(Copy {
             width,
             height,

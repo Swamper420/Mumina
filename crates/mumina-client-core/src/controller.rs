@@ -59,8 +59,8 @@ mod tests;
 mod types;
 pub use bot_panel::{BotPanelView, BotPanelsView, panel_request_timeout};
 use cues::CueRouter;
-use extension::SessionSignals;
 pub use extension::SessionSignal;
+use extension::SessionSignals;
 pub use files::{SharedFileView, SharedFilesView};
 pub use folders::{FolderUpload, SharedFolderView};
 pub use invite::{

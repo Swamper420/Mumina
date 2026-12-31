@@ -64,7 +64,14 @@ fn a_game_on_a_phone_gets_keys_and_fingers() {
     press(Key::Escape.into());
     assert_eq!(
         *heard.borrow(),
-        ["0 at 100 200", "1 at 100 200", "w true", "w false", "\u{1b} true", "\u{1b} false"]
+        [
+            "0 at 100 200",
+            "1 at 100 200",
+            "w true",
+            "w false",
+            "\u{1b} true",
+            "\u{1b} false"
+        ]
     );
     // The keyboard on the screen types into a hidden field that always holds one dash.
     heard.borrow_mut().clear();

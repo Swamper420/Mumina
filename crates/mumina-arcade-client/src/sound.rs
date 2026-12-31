@@ -138,7 +138,11 @@ fn run(
     }));
     let mut waiting: Vec<f32> = Vec::new();
     loop {
-        match samples.recv_timeout(Duration::from_millis(if waiting.is_empty() { 100 } else { 5 })) {
+        match samples.recv_timeout(Duration::from_millis(if waiting.is_empty() {
+            100
+        } else {
+            5
+        })) {
             Ok(more) => resampler.process(&more, &mut waiting),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,

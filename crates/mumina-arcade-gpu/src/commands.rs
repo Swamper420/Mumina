@@ -30,7 +30,8 @@ fn texture_bytes(texture: &Texture) -> u64 {
     let bytes = u64::from(texture.format.block_copy_size(None).unwrap_or(8));
     let size = texture.size;
     let blocks = u64::from(size.width.div_ceil(block.0)) * u64::from(size.height.div_ceil(block.1));
-    let one = blocks * bytes * u64::from(size.depth_or_array_layers) * u64::from(texture.sample_count);
+    let one =
+        blocks * bytes * u64::from(size.depth_or_array_layers) * u64::from(texture.sample_count);
     if texture.mip_level_count > 1 {
         one * 4 / 3
     } else {
@@ -60,7 +61,9 @@ impl Gpu {
                 let bytes = texture_bytes(&texture);
                 self.room_for(bytes)?;
                 if texture.sample_count == 1
-                    && texture.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                    && texture
+                        .usage
+                        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
                 {
                     // It might get presented.
                     texture.usage |= wgpu::TextureUsages::COPY_SRC;
@@ -274,7 +277,10 @@ impl Gpu {
             })
             .collect();
         let vertex = constants(&pipeline.vertex);
-        let fragment = pipeline.fragment.as_ref().map(|(stage, _)| constants(stage));
+        let fragment = pipeline
+            .fragment
+            .as_ref()
+            .map(|(stage, _)| constants(stage));
         Ok(self
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -382,7 +388,11 @@ impl Gpu {
         })
     }
 
-    fn render(&self, encoder: &mut wgpu::CommandEncoder, pass: &RenderPass) -> Result<(), GpuError> {
+    fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pass: &RenderPass,
+    ) -> Result<(), GpuError> {
         let colors = pass
             .colors
             .iter()
@@ -448,7 +458,11 @@ impl Gpu {
         Ok(())
     }
 
-    fn compute(&self, encoder: &mut wgpu::CommandEncoder, steps: &[Compute]) -> Result<(), GpuError> {
+    fn compute(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        steps: &[Compute],
+    ) -> Result<(), GpuError> {
         let mut gpu = encoder.begin_compute_pass(&Default::default());
         for step in steps {
             match step {
@@ -486,9 +500,11 @@ impl Gpu {
         encoder.copy_buffer_to_buffer(source, from.offset, &buffer, 0, size);
         self.queue.submit([encoder.finish()]);
         let (done, mapped) = mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            let _ = done.send(result.is_ok());
-        });
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = done.send(result.is_ok());
+            });
         self.reads.push(Read {
             ticket,
             buffer,

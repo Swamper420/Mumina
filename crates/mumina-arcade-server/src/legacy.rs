@@ -93,13 +93,15 @@ fn chickens(store: &ArcadeStore, conn: &Connection, found: &mut Found) -> Result
     let key = store.storage_key();
     for row in rows {
         let (owner, mut chicken, (nonce, profile), cluck) = row?;
-        let value = key.decrypt_chicken(&owner, &nonce, &profile).map(|profile| {
-            chicken.profile = profile;
-            if let (Some(nonce), Some(cluck)) = cluck {
-                chicken.cluck = key.decrypt_cluck(&owner, &nonce, &cluck).ok();
-            }
-            mumina_arcade::encode(&chicken)
-        });
+        let value = key
+            .decrypt_chicken(&owner, &nonce, &profile)
+            .map(|profile| {
+                chicken.profile = profile;
+                if let (Some(nonce), Some(cluck)) = cluck {
+                    chicken.cluck = key.decrypt_cluck(&owner, &nonce, &cluck).ok();
+                }
+                mumina_arcade::encode(&chicken)
+            });
         let name = format!("legacy/chicken/{}", hex::encode(owner));
         keep(found, "chickens", name, value.map_err(Into::into));
     }
@@ -112,13 +114,25 @@ fn tracks(store: &ArcadeStore, conn: &Connection, found: &mut Found) -> Result<(
     )?;
     let rows = rows.query_map([], |r| {
         let nonce: [u8; 24] = r.get(2)?;
-        Ok((r.get::<_, String>(0)?, r.get(1)?, nonce, r.get::<_, Vec<u8>>(3)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get(1)?,
+            nonce,
+            r.get::<_, Vec<u8>>(3)?,
+        ))
     })?;
     for row in rows {
         let (name, owner, nonce, data) = row?;
-        let track = store.storage_key().decrypt_track(&owner, &name, &nonce, &data);
+        let track = store
+            .storage_key()
+            .decrypt_track(&owner, &name, &nonce, &data);
         let value = track.map(|track| mumina_arcade::encode(&Track { owner, track }));
-        keep(found, "race", format!("legacy/track/{name}"), value.map_err(Into::into));
+        keep(
+            found,
+            "race",
+            format!("legacy/track/{name}"),
+            value.map_err(Into::into),
+        );
     }
     Ok(())
 }
@@ -147,7 +161,12 @@ fn words(store: &ArcadeStore, conn: &Connection, found: &mut Found) -> Result<()
             list.words = words;
             mumina_arcade::encode(&list)
         });
-        keep(found, "draw-and-guess", format!("legacy/words/{id}"), value.map_err(Into::into));
+        keep(
+            found,
+            "draw-and-guess",
+            format!("legacy/words/{id}"),
+            value.map_err(Into::into),
+        );
     }
     Ok(())
 }
@@ -171,13 +190,18 @@ pub(crate) fn import(store: &ArcadeStore) -> Result<(), StoreError> {
         }
     }
     if !found.is_empty() {
-        info!(count = found.len(), "carrying over what the old games saved");
+        info!(
+            count = found.len(),
+            "carrying over what the old games saved"
+        );
     }
     found.push((NOBODY, DONE.into(), Vec::new()));
     // All of it or nothing, so that a server that stops in between starts over.
     let all = conn.transaction()?;
     for (game, key, value) in found {
-        let (nonce, data) = store.storage_key().encrypt_arcade_value(game, &key, &value)?;
+        let (nonce, data) = store
+            .storage_key()
+            .encrypt_arcade_value(game, &key, &value)?;
         all.execute(
             "INSERT OR IGNORE INTO arcade_saves (game, key, nonce, ciphertext)
              VALUES (?1, ?2, ?3, ?4)",
@@ -218,8 +242,10 @@ mod tests {
         let owner = [9_u8; 32];
         let (nonce, data) = key.encrypt_track(&owner, "Dunes", b"circuit").unwrap();
         let add = "INSERT INTO race_tracks VALUES (?1, ?2, ?3, ?4)";
-        conn.execute(add, params!["Dunes", owner, nonce, data]).unwrap();
-        conn.execute(add, params!["Broken", owner, nonce, data]).unwrap();
+        conn.execute(add, params!["Dunes", owner, nonce, data])
+            .unwrap();
+        conn.execute(add, params!["Broken", owner, nonce, data])
+            .unwrap();
         let (nonce, data) = key.encrypt_chicken(&owner, b"profile").unwrap();
         conn.execute(
             "INSERT INTO chickens VALUES (?1, 60, 2, 1, ?2, ?3, NULL, NULL)",
@@ -229,11 +255,20 @@ mod tests {
         let conn = Arc::new(Mutex::new(conn));
 
         let store = ArcadeStore::open(Arc::clone(&conn), Arc::clone(&key)).unwrap();
-        assert_eq!(store.keys("race", "legacy/", None).unwrap(), ["legacy/track/Dunes"]);
+        assert_eq!(
+            store.keys("race", "legacy/", None).unwrap(),
+            ["legacy/track/Dunes"]
+        );
         let track = store.get("race", "legacy/track/Dunes").unwrap().unwrap();
         let track: ReadTrack = mumina_arcade::decode(&track).unwrap();
         assert_eq!(track.track, b"circuit");
-        assert_eq!(store.keys("chickens", "legacy/chicken/", None).unwrap().len(), 1);
+        assert_eq!(
+            store
+                .keys("chickens", "legacy/chicken/", None)
+                .unwrap()
+                .len(),
+            1
+        );
 
         // The new game is done with it. It must not come back with the next start.
         store.delete("race", "legacy/track/Dunes").unwrap();

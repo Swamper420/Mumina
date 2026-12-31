@@ -53,7 +53,8 @@ impl Lobby {
         match event {
             WatchEvent::Games(games) => {
                 self.known = true;
-                self.icons.retain(|id, _| games.iter().any(|g| g.manifest.id == *id));
+                self.icons
+                    .retain(|id, _| games.iter().any(|g| g.manifest.id == *id));
                 self.games = games;
             }
             WatchEvent::Icon { game, png } => {

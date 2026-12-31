@@ -16,5 +16,9 @@ pub(crate) fn open_arcade(
     if let Err(e) = std::fs::create_dir_all(&dir) {
         tracing::warn!("could not create {}: {e}", dir.display());
     }
-    Ok(Arcade::new(dir, store.arcade_store()?, config.arcade_enabled()))
+    Ok(Arcade::new(
+        dir,
+        store.arcade_store()?,
+        config.arcade_enabled(),
+    ))
 }

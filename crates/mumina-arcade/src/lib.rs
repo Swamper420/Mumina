@@ -13,7 +13,7 @@ mod manifest;
 pub mod package;
 pub mod wire;
 
-pub use manifest::{ManifestError, Manifest, Permission, Rooms, is_valid_id};
+pub use manifest::{Manifest, ManifestError, Permission, Rooms, is_valid_id};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -26,7 +26,7 @@ pub const ARCADE_API: u16 = 1;
 pub const OLDEST_ARCADE_API: u16 = 1;
 
 /// Longest message between the two halves of a game.
-pub const MAX_MESSAGE_BYTES: usize = 512 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 900 * 1024;
 
 /// CBOR of a value from this crate.
 ///

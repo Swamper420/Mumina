@@ -15,10 +15,14 @@ fn stage(ui: &AppWindow) {
         id: id.into(),
         name: name.into(),
         summary: summary.into(),
-        detail: "Version 1.0.0 \u{B7} by Somebody With a Long Name \u{B7} sees who is online".into(),
+        detail: "Version 1.0.0 \u{B7} by Somebody With a Long Name \u{B7} sees who is online"
+            .into(),
         ..ArcadeGame::default()
     };
-    let rooms = [("Friday", "Spa, 5 laps", true), ("The room of somebody with a long name", "", false)];
+    let rooms = [
+        ("Friday", "Spa, 5 laps", true),
+        ("The room of somebody with a long name", "", false),
+    ];
     let rooms = model(rooms.map(|(title, detail, can_join)| ArcadeRoom {
         id: 1,
         title: title.into(),
@@ -34,7 +38,11 @@ fn stage(ui: &AppWindow) {
         ArcadeGame {
             world: true,
             waiting: "Alice challenges your chicken to a battle".into(),
-            ..game("chickens", "Chickens", "Raise a chicken and send it into battle against those of others.")
+            ..game(
+                "chickens",
+                "Chickens",
+                "Raise a chicken and send it into battle against those of others.",
+            )
         },
         ArcadeGame {
             rooms,
@@ -95,7 +103,11 @@ fn a_phone_can_always_leave_a_game() {
         game.set_phase(GamePhase::Over);
         game.set_text("The connection to the game was lost.".into());
         screen.shot("game-over", width, height);
-        assert!(screen.reaches(&left, (10, width as i32), (height as i32 / 2, height as i32 - 100)));
+        assert!(screen.reaches(
+            &left,
+            (10, width as i32),
+            (height as i32 / 2, height as i32 - 100)
+        ));
 
         let (left, raise) = flag();
         game.on_leave(raise);
@@ -103,7 +115,11 @@ fn a_phone_can_always_leave_a_game() {
         ui.invoke_handle_back();
         assert!(game.get_menu_open());
         screen.shot("game-menu", width, height);
-        assert!(screen.reaches(&left, (10, width as i32), (height as i32 / 2, height as i32 - 100)));
+        assert!(screen.reaches(
+            &left,
+            (10, width as i32),
+            (height as i32 / 2, height as i32 - 100)
+        ));
         ui.invoke_handle_back();
         assert!(!game.get_menu_open(), "Back goes back to the game");
         game.set_wants_mic(3);

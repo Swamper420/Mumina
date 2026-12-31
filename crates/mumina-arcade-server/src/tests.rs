@@ -37,7 +37,10 @@ fn server(rules: &[(char, Vec<Does>)]) -> Vec<u8> {
     let mut at = 1024;
     for (letter, does) in rules {
         let letter = u32::from(*letter);
-        let _ = write!(code, "(if (i32.eq (local.get $name) (i32.const {letter})) (then ");
+        let _ = write!(
+            code,
+            "(if (i32.eq (local.get $name) (i32.const {letter})) (then "
+        );
         for does in does {
             match does {
                 Does::Crash => code.push_str("unreachable "),
@@ -46,7 +49,10 @@ fn server(rules: &[(char, Vec<Does>)]) -> Vec<u8> {
                     let hex: String = bytes.iter().map(|b| format!("\\{b:02x}")).collect();
                     let _ = write!(data, "(data (i32.const {at}) \"{hex}\") ");
                     let len = bytes.len();
-                    let _ = write!(code, "(drop (call $call (i32.const {at}) (i32.const {len}))) ");
+                    let _ = write!(
+                        code,
+                        "(drop (call $call (i32.const {at}) (i32.const {len}))) "
+                    );
                     at += len;
                 }
             }
@@ -181,13 +187,23 @@ async fn a_room_fills_up_and_everyone_hears_the_game() {
     let second = join(&hub, 2, "pong", wire::Place::Room(room.id)).unwrap();
     assert_eq!(heard(&second).await.unwrap(), "hello");
     assert!(!hub.activities()[0].1.open);
-    assert!(join(&hub, 3, "pong", wire::Place::Room(room.id)).is_err(), "full");
-    assert!(join(&hub, 3, "pong", wire::Place::Room(99)).is_err(), "no such room");
+    assert!(
+        join(&hub, 3, "pong", wire::Place::Room(room.id)).is_err(),
+        "full"
+    );
+    assert!(
+        join(&hub, 3, "pong", wire::Place::Room(99)).is_err(),
+        "no such room"
+    );
     assert!(join(&hub, 3, "pong", wire::Place::World).is_err());
 
     send(&first);
     assert_eq!(heard(&second).await.unwrap(), "moved");
-    assert_eq!(heard(&first).await.unwrap(), "hello", "not what it sent itself");
+    assert_eq!(
+        heard(&first).await.unwrap(),
+        "hello",
+        "not what it sent itself"
+    );
 
     hub.leave(&second);
     assert_eq!(hub.playing("pong"), 1);
@@ -254,7 +270,9 @@ async fn games_with_presence_run_alone_and_listen_to_others() {
             bot: false,
         })
     });
-    until("it hears who is online", || !hub.waiting([5; 32]).is_empty());
+    until("it hears who is online", || {
+        !hub.waiting([5; 32]).is_empty()
+    });
     assert!(hub.waiting([4; 32]).is_empty() && hub.waiting([6; 32]).is_empty());
 
     let seat = join(&hub, 1, "pong", new_room("a")).unwrap();

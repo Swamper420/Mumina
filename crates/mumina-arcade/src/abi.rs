@@ -77,20 +77,30 @@ pub struct Person {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerEvent {
     /// Always first. `room` is its name, or `None` in a world.
-    Start { room: Option<String> },
+    Start {
+        room: Option<String>,
+    },
     Join(Player),
     /// Somebody's name or role changed.
     Changed(Player),
     Leave(PlayerId),
-    Message { from: PlayerId, data: ByteBuf },
+    Message {
+        from: PlayerId,
+        data: ByteBuf,
+    },
     /// See [`ServerCall::Tick`]. `now_ms` starts at zero and never goes back.
-    Tick { now_ms: u64 },
+    Tick {
+        now_ms: u64,
+    },
     /// With the presence permission: somebody connected, moved or changed their name.
     Online(Person),
     /// With the presence permission: this session disconnected.
     Offline(u32),
     /// Another game published something this one listens to.
-    Topic { topic: String, data: ByteBuf },
+    Topic {
+        topic: String,
+        data: ByteBuf,
+    },
     /// Always last: save what is not saved yet.
     Stop,
 }
@@ -112,25 +122,48 @@ pub enum ServerCall {
         latest: bool,
     },
     /// Take a player out of the game.
-    Kick { player: PlayerId, reason: String },
+    Kick {
+        player: PlayerId,
+        reason: String,
+    },
     /// Send [`ServerEvent::Tick`] this often (at least every 8 ms), or not at all.
-    Tick { every_ms: Option<u32> },
+    Tick {
+        every_ms: Option<u32>,
+    },
     /// Answered by [`Reply::Value`].
-    Get { key: String },
-    Put { key: String, value: ByteBuf },
-    Delete { key: String },
+    Get {
+        key: String,
+    },
+    Put {
+        key: String,
+        value: ByteBuf,
+    },
+    Delete {
+        key: String,
+    },
     /// Up to [`MAX_KEYS`] keys in order that start with `prefix` and come after `after`. Answered
     /// by [`Reply::Keys`].
-    Keys { prefix: String, after: Option<String> },
+    Keys {
+        prefix: String,
+        after: Option<String>,
+    },
     /// What the Arcade lists for this game. A room starts out with one activity of its own, and
     /// only its first activity counts.
     Activities(Vec<Activity>),
     /// Something waits for this person: their Arcade button says so until it is `None` again.
-    Nudge { account: Account, text: Option<String> },
+    Nudge {
+        account: Account,
+        text: Option<String>,
+    },
     /// Tell the games that listen to `this-game/topic`.
-    Publish { topic: String, data: ByteBuf },
+    Publish {
+        topic: String,
+        data: ByteBuf,
+    },
     /// End this room.
-    Close { reason: String },
+    Close {
+        reason: String,
+    },
 }
 
 // ---- Client half ----
@@ -194,7 +227,9 @@ pub enum ClientEvent {
     Screen(Screen),
     Message(ByteBuf),
     /// Draw, if something changed. `now_ms` starts at zero and never goes back.
-    Frame { now_ms: f64 },
+    Frame {
+        now_ms: f64,
+    },
     Pointer {
         /// 0 is the mouse. Fingers count from 1.
         id: u32,
@@ -204,7 +239,12 @@ pub enum ClientEvent {
         button: Button,
     },
     /// The mouse wheel, in pixels.
-    Wheel { x: f32, y: f32, dx: f32, dy: f32 },
+    Wheel {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    },
     Key {
         down: bool,
         repeat: bool,
@@ -220,7 +260,10 @@ pub enum ClientEvent {
     /// samples, or nothing when the player said no or there is no microphone.
     Recorded(Option<ByteBuf>),
     /// The answer to `gpu::Command::Read` with this ticket.
-    GpuRead { ticket: u32, data: ByteBuf },
+    GpuRead {
+        ticket: u32,
+        data: ByteBuf,
+    },
     /// The answer to [`ClientCall::Paste`].
     Pasted(String),
     /// The player closes the game: save what is not saved yet.
@@ -234,11 +277,21 @@ pub enum ClientCall {
     /// Leave and close the game.
     Close,
     /// What the game keeps on this device, for this server. Answered by [`Reply::Value`].
-    Get { key: String },
-    Put { key: String, value: ByteBuf },
-    Delete { key: String },
+    Get {
+        key: String,
+    },
+    Put {
+        key: String,
+        value: ByteBuf,
+    },
+    Delete {
+        key: String,
+    },
     /// Like [`ServerCall::Keys`].
-    Keys { prefix: String, after: Option<String> },
+    Keys {
+        prefix: String,
+        after: Option<String>,
+    },
     /// Show or hide the keyboard on the screen.
     Keyboard(bool),
     /// Put text on the clipboard.
@@ -246,9 +299,14 @@ pub enum ClientCall {
     /// Ask for the clipboard's text, only after the player pressed something for it.
     Paste,
     /// Save a PNG among the player's pictures. Answered by [`Reply::Done`] once it is written.
-    SavePicture { name: String, png: ByteBuf },
+    SavePicture {
+        name: String,
+        png: ByteBuf,
+    },
     /// With the microphone permission: record this long (at most [`MAX_RECORD_MS`]).
-    Record { ms: u32 },
+    Record {
+        ms: u32,
+    },
 }
 
 // ---- Both ----

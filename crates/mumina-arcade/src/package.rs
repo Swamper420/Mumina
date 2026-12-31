@@ -179,7 +179,10 @@ mod tests {
     #[test]
     fn a_game_survives_its_file_and_keeps_the_server_half_to_itself() {
         let game = package();
-        assert_eq!(Package::from_file(&game.to_file().unwrap()), Ok(game.clone()));
+        assert_eq!(
+            Package::from_file(&game.to_file().unwrap()),
+            Ok(game.clone())
+        );
         let download = game.client_file().unwrap();
         let part = ClientPart::from_file(&download).unwrap();
         assert_eq!(part.client, game.client);

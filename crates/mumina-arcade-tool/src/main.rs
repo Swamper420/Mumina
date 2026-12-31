@@ -6,6 +6,7 @@
 //! mumina-arcade try pong.mgame --players 2 --picture pong.png
 //! ```
 
+mod script;
 mod trial;
 
 use std::error::Error;
@@ -79,8 +80,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 client: read(&client)?,
             };
             let file = package.to_file()?;
-            std::fs::write(&output, &file)
-                .map_err(|e| format!("{}: {e}", output.display()))?;
+            std::fs::write(&output, &file).map_err(|e| format!("{}: {e}", output.display()))?;
             println!(
                 "{} {} is in {} ({} KiB, players download {} KiB)",
                 package.manifest.name,

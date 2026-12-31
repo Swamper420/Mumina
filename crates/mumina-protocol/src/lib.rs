@@ -69,11 +69,11 @@ pub use probe::{
     PROBE_REPORT_INTERVAL_MS, PROBE_VERSION, ProbeRecordHeader, ProbeRecordKind, ProbeRefusal,
     ProbeReply, ProbeStart,
 };
-pub use server_admin::{ArcadeGame, 
-    AdminReply, AdminRequest, BackupInfo, BackupSettings, CacheKind, CacheStats, ChangeEntry,
-    DayUsage, FixedSettings, MAX_CHANGES_PAGE, MAX_RESTART_DELAY_SECS, MAX_UNLISTED_PAGE,
-    MemorySettings, Problem, ServerOverview, ServerSettings, SettingsReply, Severity, Statistics,
-    StorageShare, UnlistedFile, UnlistedFiles, UpdateMode, UpdateStatus,
+pub use server_admin::{
+    AdminReply, AdminRequest, ArcadeGame, BackupInfo, BackupSettings, CacheKind, CacheStats,
+    ChangeEntry, DayUsage, FixedSettings, MAX_CHANGES_PAGE, MAX_RESTART_DELAY_SECS,
+    MAX_UNLISTED_PAGE, MemorySettings, Problem, ServerOverview, ServerSettings, SettingsReply,
+    Severity, Statistics, StorageShare, UnlistedFile, UnlistedFiles, UpdateMode, UpdateStatus,
 };
 pub use video::{ScreenShareInfo, VideoCodec, VideoFlags, VideoFrame, VideoFrameHeader};
 pub use voice::{

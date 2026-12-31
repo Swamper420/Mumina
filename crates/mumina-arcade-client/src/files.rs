@@ -13,6 +13,8 @@ use mumina_arcade_host::Module;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::legacy;
+
 /// A game nobody opened for this long is downloaded again when somebody does.
 const FORGET_AFTER: Duration = Duration::from_secs(60 * 24 * 3600);
 /// How much one game may save on this device, per server.
@@ -54,10 +56,18 @@ impl Files {
         self.dir.join("games").join(hex::encode(digest))
     }
 
+    /// Where its machine code is kept, because compiling a large game takes a while.
+    fn code_path(&self, digest: &[u8; 32]) -> PathBuf {
+        self.game_path(digest).with_extension("code")
+    }
+
     /// The compiled game with this digest, if it was downloaded before.
     pub(crate) fn load(&self, wanted: &[u8; 32]) -> Result<Option<Ready>, String> {
         let compiled = |files: &Self| {
-            let compiled = files.compiled.lock().unwrap_or_else(PoisonError::into_inner);
+            let compiled = files
+                .compiled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let found = compiled.iter().find(|(digest, _)| digest == wanted);
             found.map(|(_, ready)| ready.clone())
         };
@@ -74,17 +84,20 @@ impl Files {
             return Ok(None);
         }
         // Remember that it was used.
-        let _ = fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|f| f.set_modified(SystemTime::now()));
+        for path in [path, self.code_path(wanted)] {
+            let _ = fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|f| f.set_modified(SystemTime::now()));
+        }
         self.prepare(*wanted, &file).map(Some)
     }
 
     fn prepare(&self, digest: [u8; 32], file: &[u8]) -> Result<Ready, String> {
         let part = ClientPart::from_file(file).map_err(|e| e.to_string())?;
         let ready = Ready {
-            module: Module::compile(&part.client).map_err(|e| e.to_string())?,
+            module: Module::compile_kept(&part.client, &self.code_path(&digest))
+                .map_err(|e| e.to_string())?,
             part: Arc::new(part),
         };
         let mut compiled = self.compiled.lock().unwrap_or_else(PoisonError::into_inner);
@@ -100,13 +113,13 @@ impl Files {
         if digest(file) != *wanted {
             return Err("The download was damaged. Try again.".into());
         }
-        let ready = self.prepare(*wanted, file)?;
         let path = self.game_path(wanted);
         let dir = self.dir.join("games");
         // Without it the game still runs, and is downloaded again next time.
         if let Err(e) = fs::create_dir_all(&dir).and_then(|()| write(&path, file)) {
             tracing::warn!("could not keep a game: {e}");
         }
+        let ready = self.prepare(*wanted, file)?;
         sweep(&dir, SystemTime::now());
         Ok(ready)
     }
@@ -115,7 +128,13 @@ impl Files {
     pub(crate) fn saves(&self, server: Option<[u8; 32]>, game: &str) -> Saves {
         // The first half names it well enough, and leaves room in short paths.
         let server = server.map_or_else(|| "none".into(), |id| hex::encode(&id[..16]));
-        Saves::open(self.dir.join("saves").join(server).join(game))
+        let dir = self.dir.join("saves").join(server).join(game);
+        let first = !dir.exists();
+        let mut saves = Saves::open(dir);
+        if first {
+            legacy::carry_over(&self.dir, game, &mut saves);
+        }
+        saves
     }
 }
 
@@ -208,15 +227,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = Files::new(dir.path().into());
         let mut saves = files.saves(Some([1; 32]), "pong");
-        assert_eq!(saves.put("a/../b \u{1F414}".into(), b"7".to_vec()), Reply::Done);
+        assert_eq!(
+            saves.put("a/../b \u{1F414}".into(), b"7".to_vec()),
+            Reply::Done
+        );
         assert_eq!(saves.put("x".into(), b"8".to_vec()), Reply::Done);
         saves.delete("x");
-        assert!(matches!(saves.put(String::new(), Vec::new()), Reply::Error(_)));
+        assert!(matches!(
+            saves.put(String::new(), Vec::new()),
+            Reply::Error(_)
+        ));
         let saves = files.saves(Some([1; 32]), "pong");
-        assert_eq!(saves.get("a/../b \u{1F414}"), Reply::Value(Some(b"7".to_vec().into())));
-        assert_eq!(saves.keys("a/", None), Reply::Keys(vec!["a/../b \u{1F414}".into()]));
-        for (server, game) in [(Some([2; 32]), "pong"), (Some([1; 32]), "golf"), (None, "pong")] {
-            assert_eq!(files.saves(server, game).keys("", None), Reply::Keys(Vec::new()));
+        assert_eq!(
+            saves.get("a/../b \u{1F414}"),
+            Reply::Value(Some(b"7".to_vec().into()))
+        );
+        assert_eq!(
+            saves.keys("a/", None),
+            Reply::Keys(vec!["a/../b \u{1F414}".into()])
+        );
+        for (server, game) in [
+            (Some([2; 32]), "pong"),
+            (Some([1; 32]), "golf"),
+            (None, "pong"),
+        ] {
+            assert_eq!(
+                files.saves(server, game).keys("", None),
+                Reply::Keys(Vec::new())
+            );
         }
     }
 

@@ -125,7 +125,10 @@ impl PlayEvent {
 /// A room name as others will see it, or `None` when nothing is left of it.
 #[must_use]
 pub fn clean_room_name(name: &str) -> Option<String> {
-    let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = name
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
     let clean: String = words.join(" ").chars().take(MAX_ROOM_NAME).collect();
     let clean = clean.trim_end().to_owned();
     (!clean.is_empty()).then_some(clean)
@@ -149,6 +152,9 @@ mod tests {
     fn room_names_are_tidied() {
         assert_eq!(clean_room_name("  a \n b "), Some("a b".into()));
         assert_eq!(clean_room_name(" \t"), None);
-        assert_eq!(clean_room_name(&"x".repeat(99)).unwrap().len(), MAX_ROOM_NAME);
+        assert_eq!(
+            clean_room_name(&"x".repeat(99)).unwrap().len(),
+            MAX_ROOM_NAME
+        );
     }
 }
