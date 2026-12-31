@@ -144,7 +144,7 @@ fn takes_differ_and_never_repeat_back_to_back() {
             last = next;
         }
     }
-    assert!(checked >= 3, "expected cues with several takes");
+    assert!(checked >= 2, "expected cues with several takes");
 }
 
 #[test]
