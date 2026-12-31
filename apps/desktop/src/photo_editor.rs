@@ -5,111 +5,31 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mumina_photo::{Document, Editor, Encoded, Picture, Point, Rect, Tool};
+use mumina_photo::{Document, Editor, Encoded, Picture, Rect};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::MainPresenter;
 use crate::staged::{self, Edit, Source, Upload};
-use crate::{PhotoEditState, PhotoTool, pixels};
+use crate::{PhotoEditState, PhotoPoint, PhotoTool, pixels};
 
-/// Red first: it is what people mark things with.
-const COLORS: [[u8; 3]; 7] = [
-    [0xe8, 0x1c, 0x23],
-    [0xff, 0xd4, 0x00],
-    [0x2f, 0xb3, 0x44],
-    [0x2b, 0x8c, 0xf0],
-    [0xd0, 0x3c, 0xc8],
-    [0xff, 0xff, 0xff],
-    [0x10, 0x10, 0x10],
-];
+mod controls;
+mod keys;
+
+pub use controls::install;
+#[cfg(test)]
+pub use controls::palette;
+#[cfg(test)]
+pub use keys::rows;
+
 /// Mice report far more often than a screen shows.
 const REDRAW: Duration = Duration::from_millis(12);
 
 pub struct Session {
     id: u64,
-    editor: Editor,
+    pub(crate) editor: Editor,
+    /// What it looked like when it was opened.
+    before: Document,
     redraw: Option<slint::Timer>,
-}
-
-pub fn install(app: &Rc<MainPresenter>) {
-    let state = app.ui.global::<PhotoEditState>();
-    let colors = COLORS.map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b));
-    state.set_colors(ModelRc::new(VecModel::from(colors.to_vec())));
-
-    let a = Rc::clone(app);
-    state.on_view_sized(move |w, h| {
-        change(&a, |e| {
-            e.set_view(w.unsigned_abs(), h.unsigned_abs());
-        });
-    });
-    let a = Rc::clone(app);
-    state.on_press(move |x, y, sx, sy| {
-        change(&a, |e| e.press(Point::new(x, y), Point::new(sx, sy)));
-        show_text(&a);
-    });
-    let a = Rc::clone(app);
-    state.on_drag(move |x, y| {
-        with(&a, |s| s.editor.drag(Point::new(x, y)));
-        show_soon(&a);
-    });
-    let a = Rc::clone(app);
-    state.on_release(move || change(&a, Editor::release));
-    let a = Rc::clone(app);
-    state.on_pick_tool(move |tool| {
-        a.ui.global::<PhotoEditState>().set_tool(tool);
-        change(&a, |e| {
-            e.set_tool(match tool {
-                PhotoTool::Crop => Tool::Crop,
-                PhotoTool::Pen => Tool::Pen,
-                PhotoTool::Arrow => Tool::Arrow,
-                PhotoTool::Text => Tool::Text,
-                PhotoTool::Blur => Tool::Blur,
-                PhotoTool::BlackOut => Tool::BlackOut,
-            });
-        });
-        show_text(&a);
-    });
-    let a = Rc::clone(app);
-    state.on_pick_color(move |i| {
-        a.ui.global::<PhotoEditState>().set_color_index(i);
-        if let Some(&color) = usize::try_from(i).ok().and_then(|i| COLORS.get(i)) {
-            change(&a, |e| e.set_color(color));
-        }
-    });
-    let a = Rc::clone(app);
-    state.on_pick_thickness(move |i| {
-        a.ui.global::<PhotoEditState>().set_thickness(i);
-        change(&a, |e| e.set_thickness(usize::try_from(i).unwrap_or(1)));
-    });
-    let act = |act: fn(&mut Editor)| {
-        let a = Rc::clone(app);
-        move || {
-            change(&a, act);
-            show_text(&a);
-        }
-    };
-    state.on_turn(act(Editor::turn));
-    state.on_undo(act(Editor::undo));
-    state.on_redo(act(Editor::redo));
-    state.on_end_text(act(Editor::end_text));
-    state.on_remove_text(act(Editor::remove_text));
-    let a = Rc::clone(app);
-    state.on_text_edited(move |text| change(&a, |e| e.set_text(&text)));
-    let a = Rc::clone(app);
-    state.on_done(move || finish(&a));
-    let a = Rc::clone(app);
-    state.on_cancel(move || {
-        let changed = with(&a, |s| s.editor.document().can_undo()).unwrap_or(false);
-        let state = a.ui.global::<PhotoEditState>();
-        if state.get_saving() {
-        } else if changed {
-            state.set_confirm_open(true);
-        } else {
-            close(&a);
-        }
-    });
-    let a = Rc::clone(app);
-    state.on_discard(move || close(&a));
 }
 
 fn with<T>(app: &MainPresenter, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
@@ -143,6 +63,11 @@ pub fn open(app: &Rc<MainPresenter>, id: u64) {
     state.set_typing(false);
     state.set_can_undo(false);
     state.set_can_redo(false);
+    state.set_picking(false);
+    state.set_in_field(false);
+    state.set_field_open(false);
+    state.set_keys_open(false);
+    state.set_sizing(false);
     state.set_tool(PhotoTool::Pen);
     state.set_open(true);
     let work = move || {
@@ -170,11 +95,12 @@ pub fn open(app: &Rc<MainPresenter>, id: u64) {
                 }
             };
             state.set_can_write(!editor.fonts().is_empty());
-            let color = usize::try_from(state.get_color_index()).unwrap_or(0);
-            editor.set_color(COLORS[color.min(COLORS.len() - 1)]);
-            editor.set_thickness(usize::try_from(state.get_thickness()).unwrap_or(1));
+            if let Some(styles) = &app.model.st.borrow().media.photo_styles {
+                editor = editor.styled_like(styles);
+            }
             app.model.st.borrow_mut().media.photo_editor = Some(Session {
                 id,
+                before: editor.document().clone(),
                 editor,
                 redraw: None,
             });
@@ -208,22 +134,43 @@ fn show(app: &MainPresenter) {
     let state = app.ui.global::<PhotoEditState>();
     with(app, |s| {
         s.redraw = None;
-        let canvas = s.editor.canvas();
-        if let Some(buffer) = pixels::rgba_from_bytes(&canvas, canvas.width(), canvas.height()) {
-            state.set_picture(slint::Image::from_rgba8(buffer));
-        }
-        let doc = s.editor.document();
-        state.set_can_undo(doc.can_undo());
-        state.set_can_redo(doc.can_redo());
-        let (w, h) = s.editor.result_size();
-        state.set_size_text(format!("{w} × {h}").into());
-        let frame = s.editor.crop_frame().or_else(|| s.editor.text_frame());
-        let Rect { x, y, w, h } = frame.unwrap_or_default();
-        state.set_frame_x(x);
-        state.set_frame_y(y);
-        state.set_frame_w(w);
-        state.set_frame_h(h);
+        present(&state, &mut s.editor);
     });
+}
+
+/// Everything the window shows of the picture and what is chosen.
+pub fn present(state: &PhotoEditState, editor: &mut Editor) {
+    let canvas = editor.canvas();
+    if let Some(buffer) = pixels::rgba_from_bytes(&canvas, canvas.width(), canvas.height()) {
+        state.set_picture(slint::Image::from_rgba8(buffer));
+    }
+    let doc = editor.document();
+    state.set_can_undo(doc.can_undo());
+    state.set_can_redo(doc.can_redo());
+    let (w, h) = editor.result_size();
+    state.set_size_text(format!("{w} × {h}").into());
+    let e = &*editor;
+    let selection = e.selection();
+    state.set_has_selection(selection.is_some());
+    state.set_selected_text(matches!(
+        e.selected(),
+        Some(mumina_photo::Mark::Text { .. })
+    ));
+    let (around, handles) = selection.unzip();
+    let handles = handles.unwrap_or_default();
+    let handles: Vec<_> = handles
+        .iter()
+        .map(|p| PhotoPoint { x: p.x, y: p.y })
+        .collect();
+    state.set_handles(ModelRc::new(VecModel::from(handles)));
+    let frame = e.crop_frame().or_else(|| e.text_frame()).or(around);
+    let Rect { x, y, w, h } = frame.unwrap_or_default();
+    state.set_frame_x(x);
+    state.set_frame_y(y);
+    state.set_frame_w(w);
+    state.set_frame_h(h);
+    state.set_zoom(e.zoom());
+    controls::show(state, e);
 }
 
 /// Another text may have been picked. While typing, the line itself knows best.
@@ -235,7 +182,12 @@ fn show_text(app: &MainPresenter) {
 }
 
 fn close(app: &MainPresenter) {
-    app.model.st.borrow_mut().media.photo_editor = None;
+    {
+        let media = &mut app.model.st.borrow_mut().media;
+        if let Some(s) = media.photo_editor.take() {
+            media.photo_styles = Some(s.editor.styles());
+        }
+    }
     let state = app.ui.global::<PhotoEditState>();
     state.set_confirm_open(false);
     state.set_typing(false);

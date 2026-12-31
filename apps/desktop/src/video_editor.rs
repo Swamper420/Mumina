@@ -17,6 +17,11 @@ use crate::chat::format_bytes;
 use crate::media_pump::{MediaPump, ms_f32, ms_u64};
 use crate::staged::{self, Edit};
 
+mod cutting;
+
+use crate::editors::History;
+use cutting::Choice;
+
 const STRIP: usize = 12;
 /// Often enough to stop at the end of the part that stays.
 const POLL: Duration = Duration::from_millis(40);
@@ -28,6 +33,7 @@ pub struct Session {
     /// `None`: as it is.
     sizes: Vec<Option<u16>>,
     limit: Option<u64>,
+    history: History<Choice>,
     pump: Option<MediaPump>,
     /// The player was sent here and may still say where it was before.
     sought: Option<(u64, Instant)>,
@@ -55,7 +61,24 @@ pub fn install(app: &Rc<MainPresenter>) {
     let a = Rc::clone(app);
     state.on_done(move || done(&a));
     let a = Rc::clone(app);
-    state.on_cancel(move || close(&a));
+    state.on_discard(move || close(&a));
+    let a = Rc::clone(app);
+    state.on_cancel(move || {
+        let changed = {
+            let st = a.model.st.borrow();
+            let state = a.ui.global::<VideoEditState>();
+            st.media
+                .video_editor
+                .as_ref()
+                .is_some_and(|s| s.history.is_changed_to(&Choice::read(&state)))
+        };
+        if changed {
+            a.ui.global::<VideoEditState>().set_confirm_open(true);
+        } else {
+            close(&a);
+        }
+    });
+    cutting::install(app);
 }
 
 /// Open the staged video `id`, with what was chosen before. `smaller`: start with a size that
@@ -107,6 +130,10 @@ pub fn open(app: &Rc<MainPresenter>, id: u64, smaller: bool) {
         let half = (video.source.bytes / 2 / MB).max(1);
         state.set_limit_mb(half.min(mb).to_string().into());
     }
+    state.set_confirm_open(false);
+    state.set_keys_open(false);
+    state.set_can_undo(false);
+    state.set_can_redo(false);
     state.set_open(true);
 
     let poll = slint::Timer::default();
@@ -122,6 +149,7 @@ pub fn open(app: &Rc<MainPresenter>, id: u64, smaller: bool) {
         video: Rc::clone(&video),
         sizes,
         limit,
+        history: History::new(Choice::read(&state)),
         pump: None,
         sought: None,
         strip_stop: Arc::clone(&strip_stop),
@@ -249,6 +277,11 @@ fn show(app: &MainPresenter) {
         )
         .into(),
     );
+    state.set_start_text(format!("from {}", clock(start)).into());
+    state.set_end_text(format!("to {}", clock(end)).into());
+    state.set_length_text(format!("{} stays", clock(end.saturating_sub(start))).into());
+    show_position(&state);
+    state.set_size_notes(size_notes(s, wish.as_ref(), state.get_compatible()));
     let plan = match &wish {
         None => Err("Type how many MB the file may have.".to_owned()),
         Some(wish) => s
@@ -272,6 +305,30 @@ fn show(app: &MainPresenter) {
     };
     state.set_estimate(estimate.into());
     state.set_note(note.into());
+}
+
+fn show_position(state: &VideoEditState) {
+    state.set_position_text(clock(ms_u64(state.get_position())).into());
+}
+
+/// What each size comes to with everything else as it is chosen.
+fn size_notes(s: &Session, wish: Option<&Wish>, compatible: bool) -> ModelRc<SharedString> {
+    let base = wish.cloned().unwrap_or_default();
+    let note = |size: &Option<u16>| {
+        let wish = Wish {
+            size: size.map_or(Size::Original, Size::Lines),
+            ..base
+        };
+        s.video.plan(&wish, compatible).map_or_else(
+            |_| SharedString::new(),
+            |p| format!("~{}", format_bytes(p.bytes)).into(),
+        )
+    };
+    let mut notes: Vec<SharedString> = s.sizes.iter().map(note).collect();
+    if s.video.codec.is_some() {
+        notes.push("you choose".into());
+    }
+    ModelRc::new(VecModel::from(notes))
 }
 
 /// The expected size, and what is good to know.
@@ -426,7 +483,9 @@ fn control(app: &MainPresenter, command: MediaPlayerCommand) {
 }
 
 fn seek(app: &MainPresenter, to: u64) {
-    app.ui.global::<VideoEditState>().set_position(ms_f32(to));
+    let state = app.ui.global::<VideoEditState>();
+    state.set_position(ms_f32(to));
+    show_position(&state);
     if let Some(s) = &mut app.model.st.borrow_mut().media.video_editor {
         s.sought = Some((to, Instant::now()));
     }
@@ -480,6 +539,7 @@ fn watch(app: &MainPresenter) {
         seek(app, ms_u64(state.get_start()));
     } else {
         state.set_position(ms_f32(status.position_ms));
+        show_position(&state);
     }
 }
 
@@ -509,6 +569,7 @@ pub fn close(app: &MainPresenter) {
     }
     let state = app.ui.global::<VideoEditState>();
     state.invoke_set_typing(false);
+    state.set_confirm_open(false);
     state.set_open(false);
     state.set_frame(slint::Image::default());
     state.set_strip(ModelRc::default());

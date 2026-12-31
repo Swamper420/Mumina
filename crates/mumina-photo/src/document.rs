@@ -66,6 +66,24 @@ pub enum HideStyle {
     BlackOut,
 }
 
+/// Changes to light and colours, each from -100 to 100. 0 leaves the picture as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Look {
+    pub brightness: i8,
+    pub contrast: i8,
+    /// -100 is black and white.
+    pub saturation: i8,
+    pub warmth: i8,
+}
+
+/// What a [`Mark::Shape`] looks like between its two points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    Line,
+    Box,
+    Ellipse,
+}
+
 /// Something drawn on the picture.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
@@ -73,6 +91,16 @@ pub enum Mark {
         points: Vec<Point>,
         width: f32,
         color: [u8; 3],
+        /// What is below shines through.
+        highlight: bool,
+    },
+    Shape {
+        kind: ShapeKind,
+        from: Point,
+        to: Point,
+        width: f32,
+        color: [u8; 3],
+        filled: bool,
     },
     Arrow {
         from: Point,
@@ -101,6 +129,19 @@ struct State {
     crop: Option<Rect>,
     /// Clockwise quarter turns.
     turns: u8,
+    /// Mirrored left to right, after turning.
+    flip: bool,
+    look: Look,
+}
+
+/// Changes that come in many small parts, such as dragging a slider. Parts of the same kind that
+/// follow each other are one step for undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Series {
+    Style(usize),
+    Nudge(usize),
+    Look,
+    Erase,
 }
 
 /// The changes to one picture, with undo.
@@ -111,6 +152,7 @@ pub struct Document {
     now: State,
     undo: Vec<State>,
     redo: Vec<State>,
+    series: Option<Series>,
 }
 
 impl Document {
@@ -122,6 +164,7 @@ impl Document {
             now: State::default(),
             undo: Vec::new(),
             redo: Vec::new(),
+            series: None,
         }
     }
 
@@ -151,6 +194,16 @@ impl Document {
         self.now.turns
     }
 
+    #[must_use]
+    pub fn flip(&self) -> bool {
+        self.now.flip
+    }
+
+    #[must_use]
+    pub fn look(&self) -> Look {
+        self.now.look
+    }
+
     pub fn marks(&self) -> impl Iterator<Item = &Mark> {
         self.now.marks.iter().map(Arc::as_ref)
     }
@@ -170,6 +223,12 @@ impl Document {
         self.now != State::default()
     }
 
+    /// Both make the same picture, however they came to it.
+    #[must_use]
+    pub fn looks_like(&self, other: &Self) -> bool {
+        self.size() == other.size() && self.now == other.now
+    }
+
     #[must_use]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -184,6 +243,47 @@ impl Document {
     fn begin(&mut self) {
         self.undo.push(self.now.clone());
         self.redo.clear();
+        self.series = None;
+    }
+
+    /// Like `begin`, unless the change before this one belongs to the same series.
+    fn go_on(&mut self, series: Series) {
+        if self.series != Some(series) {
+            self.begin();
+            self.series = Some(series);
+        }
+    }
+
+    /// Whatever comes next is a step of its own.
+    pub fn end_series(&mut self) {
+        self.series = None;
+    }
+
+    pub fn replace_in(&mut self, series: Series, index: usize, mark: Mark) {
+        if self.mark(index).is_some_and(|before| *before != mark) {
+            self.go_on(series);
+            self.now.marks[index] = Arc::new(mark);
+        }
+    }
+
+    pub fn erase(&mut self, index: usize) {
+        if index < self.now.marks.len() {
+            self.go_on(Series::Erase);
+            self.now.marks.remove(index);
+        }
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        if look != self.now.look {
+            self.go_on(Series::Look);
+            self.now.look = look;
+        }
+    }
+
+    /// Mirror what is seen, left to right.
+    pub fn mirror(&mut self) {
+        self.begin();
+        self.now.flip = !self.now.flip;
     }
 
     pub fn add(&mut self, mark: Mark) {
@@ -209,10 +309,12 @@ impl Document {
         }
     }
 
-    /// One quarter turn clockwise.
-    pub fn turn(&mut self) {
+    /// One quarter turn, as seen on screen.
+    pub fn turn(&mut self, clockwise: bool) {
         self.begin();
-        self.now.turns = (self.now.turns + 1) % 4;
+        // In a mirror, things turn the other way.
+        let by = if clockwise == self.now.flip { 3 } else { 1 };
+        self.now.turns = (self.now.turns + by) % 4;
     }
 
     pub fn set_crop(&mut self, crop: Rect, new_step: bool) {
@@ -223,12 +325,14 @@ impl Document {
     }
 
     pub fn undo(&mut self) {
+        self.series = None;
         if let Some(state) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.now, state));
         }
     }
 
     pub fn redo(&mut self) {
+        self.series = None;
         if let Some(state) = self.redo.pop() {
             self.undo.push(std::mem::replace(&mut self.now, state));
         }
@@ -237,7 +341,7 @@ impl Document {
     /// The finished picture at full size.
     #[must_use]
     pub fn frame(&self) -> Frame {
-        Frame::new(self.crop(), self.now.turns, 1.0)
+        Frame::new(self.crop(), self.now.turns, 1.0).mirrored(self.now.flip)
     }
 }
 
@@ -246,6 +350,8 @@ impl Document {
 pub struct Frame {
     pub area: Rect,
     pub turns: u8,
+    /// Mirrored left to right, after turning.
+    pub flip: bool,
     pub scale: f32,
 }
 
@@ -263,8 +369,14 @@ impl Frame {
                 h: ((area.y + area.h).round() - y).max(1.0),
             },
             turns: turns % 4,
+            flip: false,
             scale,
         }
+    }
+
+    #[must_use]
+    pub fn mirrored(self, flip: bool) -> Self {
+        Self { flip, ..self }
     }
 
     /// The same view, as large as fits into `max` pixels but not larger than the original.
@@ -294,17 +406,27 @@ impl Frame {
         let x = (p.x - self.area.x) * self.scale;
         let y = (p.y - self.area.y) * self.scale;
         let (w, h) = (self.area.w * self.scale, self.area.h * self.scale);
-        match self.turns {
+        let p = match self.turns {
             0 => Point::new(x, y),
             1 => Point::new(h - y, x),
             2 => Point::new(w - x, h - y),
             _ => Point::new(y, w - x),
+        };
+        self.reflect(p)
+    }
+
+    fn reflect(&self, p: Point) -> Point {
+        if self.flip {
+            Point::new(self.size_f().0 - p.x, p.y)
+        } else {
+            p
         }
     }
 
     /// From this view back to the original.
     #[must_use]
     pub fn unmap(&self, p: Point) -> Point {
+        let p = self.reflect(p);
         let (w, h) = (self.area.w * self.scale, self.area.h * self.scale);
         let (x, y) = match self.turns {
             0 => (p.x, p.y),
@@ -340,8 +462,8 @@ mod tests {
             w: 300.0,
             h: 200.0,
         };
-        for turns in 0..4 {
-            let frame = Frame::new(area, turns, 0.5);
+        for (turns, flip) in (0..4).flat_map(|t| [(t, false), (t, true)]) {
+            let frame = Frame::new(area, turns, 0.5).mirrored(flip);
             let (w, h) = frame.size();
             assert_eq!(
                 (w, h),
@@ -371,6 +493,7 @@ mod tests {
             points: vec![Point::new(x, 1.0)],
             width: 2.0,
             color: [0; 3],
+            highlight: false,
         };
         doc.add(dot(1.0));
         doc.replace(0, dot(2.0), true);
@@ -380,13 +503,20 @@ mod tests {
         doc.redo();
         assert_eq!(doc.mark(0), Some(&dot(3.0)));
         doc.undo();
-        doc.turn();
+        doc.turn(true);
         assert!(!doc.can_redo(), "a new change replaces what was undone");
         for _ in 0..3 {
-            doc.turn();
+            doc.turn(true);
         }
         doc.undo();
         assert_eq!(doc.turns(), 3);
+        // Mirrored, a turn still goes the way it looks.
+        let corner = Point::new(0.0, 0.0);
+        doc.mirror();
+        let before = doc.frame();
+        doc.turn(true);
+        let (at, now) = (before.map(corner), doc.frame().map(corner));
+        assert_eq!(now, Point::new(before.size().1 as f32 - at.y, at.x));
         // Cropping to everything is no crop.
         doc.set_crop(doc.bounds(), true);
         assert_eq!(doc.crop(), doc.bounds());

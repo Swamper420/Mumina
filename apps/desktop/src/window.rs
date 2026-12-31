@@ -19,7 +19,7 @@ use crate::app::MainPresenter;
 use crate::{FullVideo, FullView, SettingsState};
 
 mod keys;
-pub(crate) use keys::{KeyState, matches_action, matches_hotkey, release_ptt};
+pub(crate) use keys::{KeyState, belongs_to_voice, matches_action, matches_hotkey, release_ptt};
 
 fn hide_to_tray(app: &Rc<MainPresenter>, closing: bool) -> bool {
     let settings = app.ui.global::<SettingsState>();

@@ -26,6 +26,7 @@ mod coop;
 mod dialogs;
 #[cfg(feature = "games")]
 mod draw;
+mod editors;
 mod files;
 #[cfg(test)]
 mod fit;
