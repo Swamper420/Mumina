@@ -73,7 +73,7 @@ fn clip(name: &str, args: &[&str]) -> Option<Clip> {
 
 /// Red, green, blue and white quarters, with a tone.
 const QUARTERS: &str = "color=red:s=640x360:r=30:d=3,drawbox=320:0:320:180:lime:fill,\
-    drawbox=0:180:320:180:blue:fill,drawbox=320:180:320:180:white:fill";
+    drawbox=0:180:320:180:blue:fill,drawbox=320:180:320:180:white:fill,scale=out_color_matrix=bt709";
 const TONE: &str = "sine=frequency=440:sample_rate=48000:duration=3";
 
 fn quarters(extra: &[&str]) -> Option<Clip> {
@@ -258,6 +258,38 @@ fn every_encoder_of_this_machine_makes_a_good_file() {
             assert_corners(&seen, [RED, GREEN, BLUE, WHITE]);
             assert_eq!((seen.times.len(), seen.times[0]), (45, 0), "{encoder:?}");
         }
+    }
+}
+
+/// Phones pad the rows of an encoder's input to a round number: a Pixel 9a makes 512 out of 480.
+/// FFmpeg has to leave that room too (see `apps/android/patches`).
+#[test]
+fn widths_that_phones_pad_stay_readable() {
+    let upright = "color=red:s=1080x1920:r=30:d=1,drawbox=540:0:540:960:lime:fill,\
+        drawbox=0:960:540:960:blue:fill,drawbox=540:960:540:960:white:fill,scale=out_color_matrix=bt709";
+    let args = ["-f", "lavfi", "-i", upright, "-c:v", "libx264"];
+    let args = [&args[..], &["-pix_fmt", "yuv420p", "-colorspace", "bt709"]].concat();
+    let Some(clip) = clip("upright.mp4", &args) else {
+        return;
+    };
+    let source = source(&clip.path);
+    for (lines, size) in [(720, (720, 1280)), (480, (480, 854))] {
+        let wish = Wish {
+            size: Size::Lines(lines),
+            ..Wish::default()
+        };
+        for codec in [Codec::Hevc, Codec::H264] {
+            let plan = plan(&source, &wish, codec).unwrap();
+            for encoder in working_encoders(codec, size.0, size.1) {
+                let out = clip.out("padded.mp4");
+                convert_with(&clip.path, &out, &plan, &[encoder], &NO, |_| {}).unwrap();
+                let seen = watch(&out);
+                let got = (seen.info.source_width, seen.info.source_height);
+                assert_eq!(got, size, "{encoder:?}");
+                assert_corners(&seen, [RED, GREEN, BLUE, WHITE]);
+            }
+        }
+        assert!(!working_encoders(Codec::H264, size.0, size.1).is_empty());
     }
 }
 

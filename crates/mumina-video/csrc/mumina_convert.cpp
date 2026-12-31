@@ -17,7 +17,6 @@ extern "C" void *mfc_open(void *in, int64_t, MfmReadFn, MfmSeekFn, MfmCloseFn cl
 }
 extern "C" int mfc_step(void *, int64_t *, char *, int) { return -1; }
 extern "C" void mfc_close(void *) {}
-extern "C" int mfc_try(const char *, int, int, int, int, char *, int) { return -1; }
 #else
 
 static const int IO_LEN = 256 * 1024;
@@ -969,58 +968,5 @@ extern "C" void mfc_close(Job *j) {
     if (j) {
         job_free(j);
     }
-}
-
-// Whether an encoder really works here: a few moving pictures have to come out compressed.
-extern "C" int mfc_try(const char *name, int plain, int w, int h, int kbps, char *err, int errlen) {
-    if (!media_loaded()) {
-        copy_err(err, errlen, "FFmpeg not loaded");
-        return -1;
-    }
-    MfcEncoder e;
-    AVFrame *f = p_av_frame_alloc();
-    AVPacket *pkt = p_av_packet_alloc();
-    int packets = -1;
-    if (f && pkt &&
-        convert_encoder_open(&e, name, plain != 0, w, h, 30000, kbps, AVCOL_SPC_BT709, err, errlen)) {
-        f->format = e.sw_fmt;
-        f->width = w;
-        f->height = h;
-        packets = p_av_frame_get_buffer(f, 0) < 0 ? -1 : 0;
-        for (int i = 0; packets >= 0 && i <= 12; ++i) {
-            if (i < 12) {
-                if (p_av_frame_make_writable(f) < 0) {
-                    packets = -1;
-                    break;
-                }
-                for (int y = 0; y < h; ++y) {
-                    std::memset(f->data[0] + y * f->linesize[0], 40 + (y + i * 8) % 160, static_cast<size_t>(w));
-                }
-                const bool nv12 = f->format == AV_PIX_FMT_NV12;
-                for (int c = 1; c < (nv12 ? 2 : 3); ++c) {
-                    for (int y = 0; y < h / 2; ++y) {
-                        std::memset(f->data[c] + y * f->linesize[c], 128, static_cast<size_t>(nv12 ? w : w / 2));
-                    }
-                }
-                f->pts = static_cast<int64_t>(i) * 3000;
-            }
-            const int ret = convert_encoder_send(&e, i < 12 ? f : nullptr, err, errlen);
-            if (ret < 0 && ret != AVERROR(EAGAIN)) {
-                packets = -1;
-                break;
-            }
-            while (p_avcodec_receive_packet(e.ctx, pkt) == 0) {
-                ++packets;
-                p_av_packet_unref(pkt);
-            }
-        }
-        if (packets == 0) {
-            copy_err(err, errlen, "the encoder returned nothing");
-        }
-    }
-    convert_encoder_free(&e);
-    p_av_frame_free(&f);
-    p_av_packet_free(&pkt);
-    return packets > 0 ? 0 : -1;
 }
 #endif
