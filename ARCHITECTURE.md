@@ -26,7 +26,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.91+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
+| Core & Server Language | **Rust** (workspace, edition 2024 / MSRV 1.96+) | Memory safety, zero-GC real-time audio, single-binary Linux server, shared protocol/crypto crates. |
 | Desktop UI | **Slint 1.x** (winit backend, FemtoVG OpenGL renderer with software fallback, on Linux & Windows; `android-activity` backend with Skia on Android) | Native single-binary client with no WebView, Node toolchain or IPC layer. Declarative `.slint` markup is compiled at build time and type-checked by Cargo. The Dark Aero widget kit is hand-written, because Slint's std-widgets animate. See [ADR 0009](docs/adr/0009-slint-desktop.md). |
 | Network Transport | **QUIC (`quinn`)** over single UDP port | Built-in TLS 1.3, unreliable RFC 9221 Datagrams for voice (no head-of-line blocking), multiplexed reliable streams for control/chat/media, connection migration. |
 | Audio I/O | **`cpal`** + **`ringbuf`** + **Catmull-Rom resampling** | Cross-platform WASAPI (Windows) & PipeWire/ALSA/Pulse (Linux), lock-free SPSC queues, high-quality resampling to 48 kHz. |

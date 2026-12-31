@@ -20,7 +20,7 @@ The bundle also contains `mumina-update`, which keeps the server current (§4.1)
 
 ### 1.2 From source
 
-Ensure Rust (`>= 1.91`) and a C toolchain (`build-essential` / `pkg-config`) are installed:
+Ensure Rust (`>= 1.96`) and a C toolchain (`build-essential` / `pkg-config`) are installed:
 
 ```bash
 cargo build --release -p mumina-server

@@ -1,6 +1,7 @@
 //! The compositor owns global shortcut bindings and asks for permission.
 use super::*;
-use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+use ashpd::desktop::CreateSessionOptions;
+use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use std::sync::LazyLock;
 use tokio::runtime::{Builder, Runtime};
@@ -125,7 +126,9 @@ async fn listen(
     mut stop: oneshot::Receiver<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let portal = GlobalShortcuts::new().await?;
-    let session = portal.create_session().await?;
+    let session = portal
+        .create_session(CreateSessionOptions::default())
+        .await?;
     let run = async {
         // ashpd serializes a Session as its D-Bus object path.
         let path = serde_json::to_value(&session)?;
@@ -142,7 +145,7 @@ async fn listen(
         };
         let shortcut = NewShortcut::new(id, label).preferred_trigger(trigger(key).as_deref());
         let bound = portal
-            .bind_shortcuts(&session, &[shortcut], None)
+            .bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default())
             .await?
             .response()?;
         let update = |keys: &[ashpd::desktop::global_shortcuts::Shortcut]| {
