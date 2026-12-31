@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use mumina_arcade::abi::{ClientCall, MAX_KEYS, Reply, ServerCall};
+use mumina_arcade::abi::{MAX_KEYS, Reply};
+pub use mumina_arcade::abi::{ClientCall, ServerCall};
 
 use crate::To;
 

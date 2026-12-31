@@ -18,6 +18,7 @@ pub mod client;
 pub mod gpu;
 mod host;
 pub mod server;
+pub mod sound;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
 

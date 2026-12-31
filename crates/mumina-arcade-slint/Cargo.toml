@@ -1,0 +1,32 @@
+[package]
+name = "mumina-arcade-slint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Slint screens for arcade games, with Mumina's look"
+
+[lints]
+workspace = true
+
+[features]
+default = ["stage"]
+# Run Slint inside a game. A build script only needs `library_paths`, which works without it.
+stage = ["dep:bytemuck", "dep:i-slint-core", "dep:mumina-arcade-sdk", "dep:slint"]
+
+[dependencies]
+bytemuck = { version = "1", optional = true }
+mumina-arcade-sdk = { path = "../mumina-arcade-sdk", optional = true }
+
+# The on-screen keyboard is asked for through Slint's internal interface, so keep this pinned to
+# the exact `slint` version.
+[dependencies.i-slint-core]
+version = "=1.19.1"
+default-features = false
+optional = true
+
+[dependencies.slint]
+version = "1.19"
+default-features = false
+features = ["std", "compat-1-2", "renderer-software", "unstable-fontique-012"]
+optional = true
