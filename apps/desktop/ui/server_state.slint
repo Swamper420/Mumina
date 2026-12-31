@@ -3,7 +3,7 @@
 
 import { AeroLineEdit } from "widgets.slint";
 
-export enum ServerPage { overview, settings, memory, storage, backups, updates, bot, statistics, changes }
+export enum ServerPage { overview, settings, memory, storage, backups, updates, bot, statistics, changes, arcade }
 
 // Follows the draft, also after Discard.
 export component ServerLineEdit inherits AeroLineEdit {
@@ -26,10 +26,7 @@ export struct ServerData {
     allow-bots: bool,
     member-invites: bool,
     public-host: string,
-    games: bool,
-    racing: bool,
-    draw: bool,
-    chickens: bool,
+    arcade: bool,
     web: bool,
     web-url: string,
     memory: string,
@@ -94,6 +91,15 @@ export struct ChangeRow {
     detail: string,
 }
 
+// A file in the server's arcade folder.
+export struct InstalledGame {
+    // Empty when the file can't be used; `detail` says why.
+    id: string,
+    name: string,
+    detail: string,
+    on: bool,
+}
+
 // One day. `a` and `b` (stacked on it) are parts of the chart's height.
 export struct DayBar {
     a: float,
@@ -135,7 +141,7 @@ export global ServerState {
     in property <string> problem;
     // Why nothing can be saved on this server.
     in property <string> read-only;
-    in property <bool> games-built;
+    in property <bool> arcade-built;
     in property <bool> web-built;
     // Settings that are only changed on the server itself.
     in property <[FactRow]> fixed;
@@ -208,6 +214,10 @@ export global ServerState {
     in property <bool> changes-ready;
     in property <bool> more-changes;
 
+    // --- Arcade ---
+    in property <[InstalledGame]> games;
+    in property <bool> games-ready;
+
     // --- Question before something that cannot be undone ---
     in property <bool> confirm-open;
     in property <string> confirm-title;
@@ -239,6 +249,9 @@ export global ServerState {
     callback update-ytdlp();
     callback period-chosen();
     callback load-more-changes();
+    callback add-game();
+    callback switch-game(string, bool);
+    callback ask-remove-game(string);
     callback confirm();
     callback cancel-confirm();
 }

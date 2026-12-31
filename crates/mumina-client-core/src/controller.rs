@@ -60,7 +60,7 @@ mod types;
 pub use bot_panel::{BotPanelView, BotPanelsView, panel_request_timeout};
 use cues::CueRouter;
 use extension::SessionSignals;
-pub use extension::{Cues, SessionSignal, install_cue_synth};
+pub use extension::SessionSignal;
 pub use files::{SharedFileView, SharedFilesView};
 pub use folders::{FolderUpload, SharedFolderView};
 pub use invite::{

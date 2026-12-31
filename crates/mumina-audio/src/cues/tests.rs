@@ -91,30 +91,11 @@ fn cues_keep_their_numbers_names_and_places() {
     assert_eq!(listed, every, "each cue is listed exactly once");
 }
 
-/// Stands in for the app's own sounds, louder than the bundled ones.
-fn app_synth(_: SoundCue) -> Vec<f32> {
-    let mut pcm = tone(440.0, 0.5, 0.9);
-    pcm.push(0.0);
-    pcm
-}
-
-#[test]
-fn app_synthesised_cues_are_levelled_and_silent_without_a_synth() {
-    let cue = SoundCue::ChickenVictory;
-    assert!(SoundBank::new(None).sound(cue).pcm.is_empty());
-    let bank = SoundBank::new(None).with_synth(app_synth);
-    assert_eq!(bank.origin(cue), SoundOrigin::Bundled);
-    let sound = bank.sound(cue);
-    assert_pitch(&sound, 440.0);
-    let peak = sound.pcm.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-    assert!((peak - 0.45).abs() < 1e-3, "peak {peak}");
-}
-
 #[test]
 fn bundled_sounds_are_click_free_and_evenly_loud() {
     for cue in SoundCue::ALL {
         for take in 0..cue.variant_count() {
-            let pcm = bundled(cue, take, Some(app_synth));
+            let pcm = bundled(cue, take);
             assert_eq!(pcm.len() % 2, 0);
             let frames = pcm.len() / 2;
             assert!(
@@ -144,8 +125,8 @@ fn takes_differ_and_never_repeat_back_to_back() {
     let mut checked = 0;
     for cue in SoundCue::ALL.into_iter().filter(|c| c.variant_count() > 1) {
         checked += 1;
-        let first = bundled(cue, 0, None);
-        let second = bundled(cue, 1, None);
+        let first = bundled(cue, 0);
+        let second = bundled(cue, 1);
         let common = first.len().min(second.len());
         let diff: f32 = first
             .iter()

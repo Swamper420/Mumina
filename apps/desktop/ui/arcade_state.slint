@@ -1,0 +1,57 @@
+// The Arcade page: the server's games and what there is to join (`src/arcade/page.rs`).
+
+/// A room, or whatever a world game lists.
+export struct ArcadeRoom {
+    id: int,
+    title: string,
+    detail: string,
+    players: string,
+    can-join: bool,
+}
+
+export struct ArcadeGame {
+    id: string,
+    name: string,
+    summary: string,
+    // Version, author and what it may do.
+    detail: string,
+    icon: image,
+    has-icon: bool,
+    // Everybody plays in the same world: no rooms to open.
+    world: bool,
+    // Why it can't be played here, or empty.
+    obstacle: string,
+    // What waits for this player, or empty.
+    waiting: string,
+    playing: bool,
+    rooms: [ArcadeRoom],
+}
+
+export global ArcadeState {
+    in property <[ArcadeGame]> games;
+    // The server has answered.
+    in property <bool> known;
+    // The person can add games in Settings → Server.
+    in property <bool> manages;
+    // Where invites go, or empty.
+    in property <string> invite-channel;
+    // The room being named is for this game.
+    in-out property <string> naming;
+    in property <string> naming-game;
+    in-out property <string> room-name;
+
+    callback back();
+    callback play(string);
+    callback name-room(string);
+    callback open-room();
+    callback join(string, int);
+    callback invite(string, int);
+    callback manage();
+
+    /// Close the question that is open.
+    public function escape() -> bool {
+        if root.naming == "" { return false; }
+        root.naming = "";
+        true
+    }
+}

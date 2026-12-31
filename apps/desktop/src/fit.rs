@@ -1,6 +1,6 @@
 //! Every screen has to be usable at the smallest size its window allows. Renders the windows
-//! headless; `MUMINA_UI_SHOTS=<dir>` saves each screen as a PNG. The race window's screens are in
-//! `racing/shots.rs`, connecting and accounts in `fit/account.rs`.
+//! headless; `MUMINA_UI_SHOTS=<dir>` saves each screen as a PNG. Connecting and accounts are in
+//! `fit/account.rs`.
 use crate::*;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -10,14 +10,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 mod account;
+mod arcade;
 mod badges;
 mod chat;
 mod clipboard;
 mod editors;
 mod files;
 mod full_video;
-#[cfg(feature = "games")]
-mod games;
 mod moderation;
 mod music;
 mod readme;
@@ -196,10 +195,10 @@ fn the_main_window_fits() {
     let store = ui.global::<Store>();
     store.set_connected(true);
     store.set_arcade(true);
-    store.set_arcade_challenges(2);
-    store.set_arcade_games(1);
+    store.set_arcade_waiting(2);
+    store.set_arcade_open(1);
     let (menu, raise) = flag();
-    store.on_open_arcade_menu(move |_, _| raise());
+    store.on_open_arcade(raise);
     screen.shot("app", 760, 500);
     assert!(screen.reaches(&menu, (5, 250), (36, 62)));
 
@@ -413,18 +412,6 @@ fn phone_share_dialog_fits() {
         share.set_open(false);
         screen.settle();
     }
-}
-
-#[cfg(feature = "games")]
-pub(crate) fn save_game(name: &str, bytes: &[u8], w: u32, h: u32) {
-    image::save_buffer(
-        readme::site_asset(name),
-        bytes,
-        w,
-        h,
-        image::ColorType::Rgba8,
-    )
-    .unwrap();
 }
 
 #[test]

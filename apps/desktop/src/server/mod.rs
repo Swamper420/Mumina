@@ -17,6 +17,7 @@ use crate::ui_util::string_model;
 use crate::{ServerPage, ServerState, SettingsState};
 
 mod amount;
+mod arcade;
 mod bot;
 mod form;
 mod stats;
@@ -37,6 +38,8 @@ enum Action {
     Restart,
     DeleteUnlisted(Vec<String>),
     DeleteBackup(String),
+    /// Id and name.
+    RemoveGame(String, String),
     Install,
 }
 
@@ -179,12 +182,14 @@ pub fn install(app: &Rc<ServerPresenter>) {
                 act(&a, AdminRequest::DeleteUnlisted { media_ids });
             }
             Some(Action::DeleteBackup(name)) => act(&a, AdminRequest::DeleteBackup { name }),
+            Some(Action::RemoveGame(id, _)) => act(&a, AdminRequest::RemoveGame { id }),
             Some(Action::Install) => act(&a, AdminRequest::InstallUpdates),
             None => {}
         }
     });
     let a = Rc::clone(app);
     st.on_cancel_confirm(move || cancel_question(&a));
+    arcade::install(app);
     bot::install(app);
 }
 
@@ -216,6 +221,12 @@ fn ask(app: &ServerPresenter, action: Action) {
                 true,
             )
         }
+        Action::RemoveGame(_, name) => (
+            "Remove Game",
+            format!("{name} disappears from the arcade, and whoever plays it is out. What it saved stays, in case it comes back."),
+            "Remove",
+            true,
+        ),
         Action::Install => {
             let ui = app.model.borrow();
             let backup = ui
@@ -294,21 +305,27 @@ fn request(
 
 /// Do something, say how it went, and read the page again.
 fn act(app: &Rc<ServerPresenter>, what: AdminRequest) {
+    begin(app);
+    request(app, what, done);
+}
+
+fn begin(app: &ServerPresenter) {
     let st = state(app);
     st.set_busy(true);
     st.set_error(SharedString::new());
     st.set_message(SharedString::new());
-    request(app, what, |app, reply| {
-        let st = state(app);
-        st.set_busy(false);
-        st.set_backing_up(false);
-        match reply {
-            Ok(AdminReply::Done { message }) => st.set_message(message.into()),
-            Ok(_) => {}
-            Err(e) => failed(app, &e),
-        }
-        load(app);
-    });
+}
+
+fn done(app: &Rc<ServerPresenter>, reply: Result<AdminReply, ClientError>) {
+    let st = state(app);
+    st.set_busy(false);
+    st.set_backing_up(false);
+    match reply {
+        Ok(AdminReply::Done { message }) => st.set_message(message.into()),
+        Ok(_) => {}
+        Err(e) => failed(app, &e),
+    }
+    load(app);
 }
 
 fn restart_delay(app: &ServerPresenter) -> u32 {
@@ -348,6 +365,10 @@ fn load(app: &Rc<ServerPresenter>) {
             load_backups(app);
         }
         ServerPage::Bot => bot::load(app),
+        ServerPage::Arcade => {
+            load_settings(app);
+            arcade::load(app);
+        }
         ServerPage::Statistics => load_statistics(app),
         ServerPage::Changes => load_changes(app, None),
     }
@@ -444,7 +465,7 @@ fn put_settings(st: &ServerState<'_>, reply: &SettingsReply) {
     st.set_backup_periods(string_model(form::periods(s.backups.every_days)));
     st.set_draft(form::to_data(s));
     st.set_read_only(f.read_only.clone().unwrap_or_default().into());
-    st.set_games_built(f.games_built);
+    st.set_arcade_built(f.arcade_built);
     st.set_web_built(f.web_built);
     st.set_fixed(model(text::fixed(f)));
     st.set_memory_shares(text::memory_shares(&s.memory).into());

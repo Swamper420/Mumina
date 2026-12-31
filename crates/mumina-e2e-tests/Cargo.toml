@@ -1,6 +1,6 @@
 [package]
 name = "mumina-e2e-tests"
-description = "Loopback tests: the headless client (mumina-client-core, mumina-games-client) against a real mumina-server"
+description = "Loopback tests: the headless client (mumina-client-core) against a real mumina-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,15 +13,14 @@ workspace = true
 # Test targets only (tests/*/main.rs): a separate package keeps `mumina-server` (bundled
 # SQLite) out of the client crate's own unit test builds.
 [dev-dependencies]
+mumina-arcade-client.workspace = true
 mumina-audio.workspace = true
 mumina-client-core.workspace = true
 mumina-crypto.workspace = true
-mumina-draw.workspace = true
-mumina-games-client.workspace = true
 mumina-net.workspace = true
 mumina-protocol.workspace = true
-mumina-racing.workspace = true
 mumina-server = { path = "../mumina-server" }
 mumina-video.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
+wat = "1"

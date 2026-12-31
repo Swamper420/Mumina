@@ -46,7 +46,7 @@ pub fn message(i: usize) -> ChatRow {
         id: i.to_string().into(),
         author: format!("Message {i}").into(),
         header: true,
-        game_channel: -1,
+        invite: "".into(),
         ..Default::default()
     }
 }

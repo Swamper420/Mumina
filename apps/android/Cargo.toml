@@ -19,6 +19,5 @@ test = false
 doctest = false
 
 [target.'cfg(target_os = "android")'.dependencies]
-# No games on phones.
-mumina-desktop = { path = "../desktop", default-features = false }
+mumina-desktop = { path = "../desktop" }
 slint = { workspace = true, features = ["backend-android-activity-06"] }

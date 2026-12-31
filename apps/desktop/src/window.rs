@@ -106,8 +106,6 @@ fn install_native_events(app: &Rc<MainPresenter>) {
             WindowEvent::DroppedFile(path) => drop_files(&app, vec![path.clone()]),
             WindowEvent::Focused(focused) => {
                 app.store().set_focused(*focused);
-                #[cfg(feature = "games")]
-                app.model.arcade.model.main_focus(*focused);
                 if !focused {
                     release_ptt(&app);
                 }

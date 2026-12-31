@@ -4162,6 +4162,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mumina-arcade-client"
+version = "10.4.1"
+dependencies = [
+ "hex",
+ "mumina-arcade",
+ "mumina-arcade-gpu",
+ "mumina-arcade-host",
+ "mumina-audio",
+ "mumina-client-core",
+ "mumina-net",
+ "mumina-protocol",
+ "serde",
+ "serde_bytes",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "wat",
+]
+
+[[package]]
 name = "mumina-arcade-gpu"
 version = "10.4.1"
 dependencies = [
@@ -4212,6 +4233,16 @@ dependencies = [
  "tokio",
  "tracing",
  "wat",
+]
+
+[[package]]
+name = "mumina-arcade-slint"
+version = "10.4.1"
+dependencies = [
+ "bytemuck",
+ "i-slint-core",
+ "mumina-arcade-sdk",
+ "slint",
 ]
 
 [[package]]
@@ -4275,14 +4306,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "mumina-chicken"
-version = "10.4.1"
-dependencies = [
- "mumina-protocol",
- "serde",
 ]
 
 [[package]]
@@ -4362,15 +4385,11 @@ dependencies = [
  "ksni",
  "libc",
  "mimalloc",
- "mumina-chicken",
+ "mumina-arcade-client",
  "mumina-client-core",
  "mumina-desktop-ui",
- "mumina-draw",
- "mumina-games-client",
- "mumina-games-ui",
  "mumina-photo",
  "mumina-protocol",
- "mumina-racing",
  "mumina-update",
  "mumina-video",
  "rfd",
@@ -4400,81 +4419,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "mumina-draw"
-version = "10.4.1"
-dependencies = [
- "icu_normalizer",
- "icu_properties",
- "mumina-protocol",
- "rand 0.10.5",
- "serde",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "mumina-e2e-tests"
 version = "10.4.1"
 dependencies = [
+ "mumina-arcade-client",
  "mumina-audio",
  "mumina-client-core",
  "mumina-crypto",
- "mumina-draw",
- "mumina-games-client",
  "mumina-net",
  "mumina-protocol",
- "mumina-racing",
  "mumina-server",
  "mumina-video",
  "tokio",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "mumina-games-client"
-version = "10.4.1"
-dependencies = [
- "hex",
- "mumina-audio",
- "mumina-chicken",
- "mumina-client-core",
- "mumina-draw",
- "mumina-net",
- "mumina-protocol",
- "mumina-racing",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "mumina-games-server"
-version = "10.4.1"
-dependencies = [
- "mumina-chicken",
- "mumina-crypto",
- "mumina-draw",
- "mumina-net",
- "mumina-protocol",
- "mumina-racing",
- "rand 0.10.5",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "mumina-games-ui"
-version = "10.4.1"
-dependencies = [
- "image",
- "mumina-chicken",
- "slint",
- "slint-build",
+ "wat",
 ]
 
 [[package]]
@@ -4509,14 +4467,6 @@ dependencies = [
  "ciborium",
  "serde",
  "thiserror 2.0.27",
-]
-
-[[package]]
-name = "mumina-racing"
-version = "10.4.1"
-dependencies = [
- "mumina-protocol",
- "serde",
 ]
 
 [[package]]

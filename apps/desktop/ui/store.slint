@@ -4,7 +4,7 @@
 
 import { BadgeKind } from "widgets_badge.slint";
 
-export enum PageId { none, music, files }
+export enum PageId { none, music, files, arcade }
 
 export struct TreeRow {
     avatar: image,
@@ -133,7 +133,8 @@ export struct ChatRow {
     hit: bool,
     current-hit: bool,
     // Draw & Guess invite card (channel id >= 0)
-    game-channel: int,
+    // What an invite to a game leads to ("game:room"), while it is there.
+    invite: string,
 }
 
 export struct ShareTile {
@@ -284,17 +285,13 @@ export global Store {
     in property <int> search-index;
 
     // --- Arcade ---
-    /// The Arcade button is shown: a desktop build with the games.
+    /// The connected server has an arcade.
     in property <bool> arcade;
-    /// The games to list: all of them, or what the connected server offers.
-    in property <bool> arcade-racing: true;
-    in property <bool> arcade-draw: true;
-    in property <bool> arcade-chickens: true;
     in property <string> arcade-tip;
-    /// Players waiting for my chicken's answer.
-    in property <int> arcade-challenges;
-    /// Open Draw & Guess games I'm not in.
-    in property <int> arcade-games;
+    /// Games that wait for me.
+    in property <int> arcade-waiting;
+    /// Rooms I could join.
+    in property <int> arcade-open;
 
     // --- Screen share stage ---
     in property <[ShareTile]> shares;
@@ -453,12 +450,10 @@ export global Store {
     callback watch-media(string);
     callback search-changed();
     callback search-step(int);
-    // Join the Draw & Guess game of a channel (invite cards).
-    callback open-game(int);
-    // Show the Arcade menu at a window position.
-    callback open-arcade-menu(length, length);
-    // Open a game's window: 1 racing, 2 Draw & Guess, 3 chickens.
-    callback open-arcade(int);
+    // An invite in chat (`ChatRow.invite`).
+    callback open-game(string);
+    // The page with the server's games.
+    callback open-arcade();
     // Open the Files window (Shared Files library).
     callback open-files();
 }

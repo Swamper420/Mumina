@@ -1,11 +1,12 @@
-// The Arcade: one button that opens the games, each in its own window. Desktop builds with the
-// `games` feature only (`Store.arcade`).
+// The Arcade: a button in the side bar, and the page it opens with the server's games. Each game
+// is an add-on of the server (docs/ARCADE.md) and plays in `game_view.slint`.
 
 import { Theme } from "theme.slint";
-import { AeroButton, ContextMenuItem } from "widgets.slint";
-import { MenuState, Store } from "store.slint";
+import { AeroButton, EmptyState, GlassCard, Muted, PageHeader, PromptDialog, ScrollView } from "widgets.slint";
+import { PageId, Store } from "store.slint";
+import { ArcadeGame, ArcadeRoom, ArcadeState } from "arcade_state.slint";
 
-/// Shown while `Store.arcade` is set, with a count of whoever is waiting for you to play.
+/// Shown while `Store.arcade` is set, with a count of what waits for you to play.
 export component ArcadeButton inherits Rectangle {
     horizontal-stretch: 0;
     HorizontalLayout {
@@ -13,22 +14,22 @@ export component ArcadeButton inherits Rectangle {
             icon: @image-url("icons/game.svg");
             text: "Arcade";
             tip: Store.arcade-tip;
-            active: MenuState.kind == 4;
+            active: Store.page == PageId.arcade;
             clicked => {
-                Store.open-arcade-menu(root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+                Store.open-arcade();
             }
         }
     }
-    if Store.arcade-challenges + Store.arcade-games > 0: Rectangle {
+    if Store.arcade-waiting + Store.arcade-open > 0: Rectangle {
         x: parent.width - self.width + 4px;
         y: -5px;
         width: max(15px, count.preferred-width + 8px);
         height: 15px;
         border-radius: 7.5px;
-        // Red for a challenge, which runs out in a minute.
-        background: Store.arcade-challenges > 0 ? Theme.led-danger : Theme.accent-unread;
+        // Red when a game asks for you.
+        background: Store.arcade-waiting > 0 ? Theme.led-danger : Theme.accent-unread;
         count := Text {
-            text: Store.arcade-challenges + Store.arcade-games;
+            text: Store.arcade-waiting > 0 ? Store.arcade-waiting : Store.arcade-open;
             color: Theme.text-bright;
             font-size: Theme.font-size-micro;
             font-weight: 700;
@@ -38,32 +39,192 @@ export component ArcadeButton inherits Rectangle {
     }
 }
 
-/// The games in the context menu (`MenuState.kind == 4`).
-export component ArcadeMenu inherits VerticalLayout {
-    spacing: 1px;
-    function open(game: int) {
-        MenuState.kind = 0;
-        Store.open-arcade(game);
-    }
-    if Store.arcade-racing: ContextMenuItem {
-        icon: @image-url("icons/flag.svg");
-        text: "Race";
-        clicked => {
-            root.open(1);
+component RoomRow inherits Rectangle {
+    in property <ArcadeRoom> room;
+    in property <string> game;
+    in property <bool> playable;
+    min-height: Theme.touch ? 48px : 34px;
+    border-radius: Theme.radius-sm;
+    background: Theme.card-tint;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.room.title;
+                color: Theme.text;
+                font-size: Theme.font-size;
+                overflow: elide;
+            }
+            if root.room.detail != "": Muted { text: root.room.detail; }
+        }
+        Text {
+            text: root.room.players;
+            color: Theme.text-secondary;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+        if ArcadeState.invite-channel != "": VerticalLayout {
+            alignment: center;
+            AeroButton {
+                icon: @image-url("icons/chat.svg");
+                compact: !Theme.touch;
+                tip: "Invite everyone in #" + ArcadeState.invite-channel;
+                clicked => { ArcadeState.invite(root.game, root.room.id); }
+            }
+        }
+        if root.playable: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                text: root.room.can-join ? "Join" : "Full";
+                compact: !Theme.touch;
+                enabled: root.room.can-join;
+                clicked => { ArcadeState.join(root.game, root.room.id); }
+            }
         }
     }
-    if Store.arcade-draw: ContextMenuItem {
-        icon: @image-url("icons/brush.svg");
-        text: "Draw & Guess" + (Store.arcade-games > 0 ? " (" + Store.arcade-games + " open)" : "");
-        clicked => {
-            root.open(2);
+}
+
+component GameCard inherits GlassCard {
+    in property <ArcadeGame> game;
+    property <bool> playable: root.game.obstacle == "";
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: Theme.radius-lg;
+                    clip: true;
+                    background: root.game.has-icon ? transparent : Theme.card-tint-hover;
+                    Image {
+                        width: root.game.has-icon ? 52px : 26px;
+                        height: self.width;
+                        source: root.game.has-icon ? root.game.icon : @image-url("icons/game.svg");
+                        colorize: root.game.has-icon ? transparent : Theme.text-secondary;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.game.name;
+                    color: Theme.text;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                if root.game.summary != "": Text {
+                    text: root.game.summary;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size;
+                    wrap: word-wrap;
+                }
+                Muted { text: root.game.detail; }
+            }
+            if root.playable: VerticalLayout {
+                alignment: center;
+                AeroButton {
+                    icon: @image-url("icons/play.svg");
+                    text: root.game.playing ? "Show" : root.game.world ? "Play" : "New Room";
+                    primary: true;
+                    clicked => {
+                        if root.game.world || root.game.playing {
+                            ArcadeState.play(root.game.id);
+                        } else {
+                            ArcadeState.name-room(root.game.id);
+                        }
+                    }
+                }
+            }
+        }
+        if root.game.obstacle != "": Text {
+            text: root.game.obstacle;
+            color: Theme.text-warn;
+            font-size: Theme.font-size;
+            wrap: word-wrap;
+        }
+        if root.game.waiting != "": Text {
+            text: root.game.waiting;
+            color: Theme.text-accent;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        for room in root.game.rooms: RoomRow {
+            room: room;
+            game: root.game.id;
+            playable: root.playable;
         }
     }
-    if Store.arcade-chickens: ContextMenuItem {
-        icon: @image-url("icons/chicken.svg");
-        text: "Chickens" + (Store.arcade-challenges == 1 ? " (1 challenge)" : Store.arcade-challenges > 1 ? " (" + Store.arcade-challenges + " challenges)" : "");
-        clicked => {
-            root.open(3);
+}
+
+/// The page over the main window.
+export component ArcadePage inherits Rectangle {
+    keys := FocusScope {
+        init => { self.focus(); }
+        VerticalLayout {
+            PageHeader {
+                icon: @image-url("icons/game.svg");
+                title: "Arcade";
+                subtitle: Store.arcade-tip;
+                can-detach: false;
+                back => { ArcadeState.back(); }
+            }
+            if ArcadeState.games.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                EmptyState {
+                    height: 60px;
+                    text: !ArcadeState.known ? "Looking for games…"
+                        : ArcadeState.manages ? "This server has no games yet. Add some in the server's settings."
+                        : "This server has no games yet. Whoever runs it can add some.";
+                }
+                if ArcadeState.known && ArcadeState.manages: HorizontalLayout {
+                    alignment: center;
+                    AeroButton {
+                        icon: @image-url("icons/plus.svg");
+                        text: "Add Games...";
+                        primary: true;
+                        clicked => { ArcadeState.manage(); }
+                    }
+                }
+            }
+            if ArcadeState.games.length > 0: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: Theme.touch ? 8px : 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    for game in ArcadeState.games: HorizontalLayout {
+                        alignment: center;
+                        GameCard {
+                            // Lines of text get hard to read any longer.
+                            width: min(760px, root.width - (Theme.touch ? 16px : 32px));
+                            game: game;
+                        }
+                    }
+                }
+            }
         }
+    }
+    if ArcadeState.naming != "": PromptDialog {
+        title: "New Room: " + ArcadeState.naming-game;
+        icon: @image-url("icons/game.svg");
+        placeholder: "Name of the room";
+        submit-text: "Play";
+        value <=> ArcadeState.room-name;
+        submit => { ArcadeState.open-room(); }
+        cancel => { ArcadeState.naming = ""; keys.focus(); }
     }
 }

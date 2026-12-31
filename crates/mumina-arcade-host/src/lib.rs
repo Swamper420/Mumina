@@ -83,4 +83,11 @@ impl Module {
             .map(Self)
             .map_err(|e| SandboxError::Module(format!("{e:#}")))
     }
+
+    /// Whether it draws with the graphics card, if there is one.
+    #[must_use]
+    pub fn uses_gpu(&self) -> bool {
+        let mut imports = self.0.imports();
+        imports.any(|i| i.module() == mumina_arcade::abi::MODULE && i.name() == "gpu")
+    }
 }

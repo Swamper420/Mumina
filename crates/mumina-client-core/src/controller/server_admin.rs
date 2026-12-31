@@ -12,4 +12,11 @@ impl ClientController {
         let session = session.ok_or(ClientError::NotConnected)?;
         session.admin_request(request).await
     }
+
+    /// Add a game to the server's arcade, or update it.
+    pub async fn install_game(&self, file: Vec<u8>) -> Result<AdminReply, ClientError> {
+        let session = self.active_session().await;
+        let session = session.ok_or(ClientError::NotConnected)?;
+        session.install_game(file).await
+    }
 }

@@ -30,8 +30,6 @@ mod social;
 pub use social::{avatar_changed, pin_changed};
 mod rows;
 mod search;
-#[cfg(feature = "games")]
-pub use rows::invite_body;
 pub(crate) use rows::update_thumb;
 pub use rows::{attachment_kind, format_bytes, format_time, render, strip_invite};
 pub use search::jump_to_message;
@@ -117,13 +115,13 @@ pub struct ChatState {
     hits: Vec<i64>,
     hit_index: usize,
     bots: HashSet<String>,
-    /// Open Draw & Guess rooms. Always empty without the `games` feature.
-    games: HashSet<u32>,
+    /// The invites to games that still lead somewhere. Always empty without the `arcade` feature.
+    invites: HashSet<String>,
 }
 
 impl ChatState {
-    pub fn has_game(&self, room_id: u32) -> bool {
-        self.games.contains(&room_id)
+    pub fn is_open(&self, invite: &str) -> bool {
+        self.invites.contains(invite)
     }
 
     pub fn unread_for(&self, channel: u16) -> u32 {
@@ -354,12 +352,13 @@ fn update_header(app: &ChatPresenter, snap: &ClientSnapshot) {
     );
 }
 
-/// The open Draw & Guess rooms changed: their invite cards follow.
-#[cfg(feature = "games")]
-pub fn set_games(app: &Rc<ChatPresenter>, games: HashSet<u32>) {
-    app.conversation_mut().chat.games = games;
-    render(app);
-    app.rebuild_tree();
+/// The rooms of games changed: their invite cards follow.
+#[cfg(feature = "arcade")]
+pub fn set_invites(app: &Rc<ChatPresenter>, invites: HashSet<String>) {
+    if app.conversation().chat.invites != invites {
+        app.conversation_mut().chat.invites = invites;
+        render(app);
+    }
 }
 
 pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
@@ -412,8 +411,6 @@ pub fn select_channel(app: &Rc<ChatPresenter>, id: u16) {
     app.rebuild_tree();
     if let Some(snap) = app.snapshot() {
         update_header(app, &snap);
-        #[cfg(feature = "games")]
-        app.channel_changed(&snap);
     }
     request_row(app, -2);
     if needs_load {

@@ -497,6 +497,12 @@ impl Gpu {
         Ok(())
     }
 
+    /// Something is still being read back.
+    #[must_use]
+    pub fn is_reading(&self) -> bool {
+        !self.reads.is_empty()
+    }
+
     /// What the game wanted to read and is there by now, by ticket.
     ///
     /// # Errors

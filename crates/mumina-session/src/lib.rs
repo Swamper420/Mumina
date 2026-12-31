@@ -102,8 +102,6 @@ pub enum ClientError {
     InvalidInput(String),
     #[error("chat request failed: {0}")]
     ChatError(String),
-    #[error("{0}")]
-    DrawWordList(String),
     #[error("media transfer failed: {0}")]
     MediaError(String),
     /// A Shared Files request failed; the text is user-facing.
@@ -115,9 +113,6 @@ pub enum ClientError {
     /// The server refused something a SuperUser asked for; the text is user-facing.
     #[error("{0}")]
     Server(String),
-    /// A pet-chicken action failed (microphone, silent cluck, ...); the text is user-facing.
-    #[error("{0}")]
-    Coop(String),
     /// Recording, importing or packing sounds failed; the text is user-facing.
     #[error("{0}")]
     Sound(String),

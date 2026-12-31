@@ -12,7 +12,7 @@ fn row(i: usize) -> ChatRow {
         rich: crate::links::styled(&body),
         body: body.into(),
         header: true,
-        game_channel: -1,
+        invite: SharedString::new(),
         ..ChatRow::default()
     }
 }

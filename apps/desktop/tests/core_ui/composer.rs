@@ -55,7 +55,7 @@ fn composer_previews_mentions_and_emoji() {
         id: "1".into(),
         author: "Nina".into(),
         header: true,
-        game_channel: -1,
+        invite: "".into(),
         body: ":party_cat: :party_cat:".into(),
         emoji_only: true,
         ..Default::default()
@@ -65,7 +65,7 @@ fn composer_previews_mentions_and_emoji() {
         id: "2".into(),
         author: "Alex".into(),
         header: true,
-        game_channel: -1,
+        invite: "".into(),
         body: "Shall we meet at six?".into(),
         ..Default::default()
     };

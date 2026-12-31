@@ -1,26 +1,24 @@
-//! The games stay out of the main window: one Arcade button, and only in builds that have them.
-use std::cell::{Cell, RefCell};
+//! The games stay out of the way: one Arcade button, and only where the server has an arcade.
+use std::cell::Cell;
 use std::rc::Rc;
 
-use mumina_desktop_ui::{AppWindow, MenuState, Store};
-use slint::{ComponentHandle, PhysicalSize};
+use mumina_desktop_ui::{AppWindow, GamePhase, GameState, Store, Theme};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize, SharedString};
 
 use crate::harness::{headless, tap};
 
 #[test]
-fn games_open_from_the_arcade_menu_only() {
+fn the_arcade_has_one_button() {
     let window = headless();
     let ui = AppWindow::new().unwrap();
     let store = ui.global::<Store>();
     store.set_connected(true);
     store.set_ready(true);
     store.set_selected_channel(1);
-    let menu_at = Rc::new(Cell::new(None));
-    let at = menu_at.clone();
-    store.on_open_arcade_menu(move |x, y| at.set(Some((x, y))));
-    let opened = Rc::new(RefCell::new(Vec::new()));
-    let log = opened.clone();
-    store.on_open_arcade(move |game| log.borrow_mut().push(game));
+    let opened = Rc::new(Cell::new(0));
+    let count = Rc::clone(&opened);
+    store.on_open_arcade(move || count.set(count.get() + 1));
     ui.show().unwrap();
     window.set_size(PhysicalSize::new(760, 500));
 
@@ -31,20 +29,49 @@ fn games_open_from_the_arcade_menu_only() {
         }
     };
     row();
-    assert_eq!(menu_at.get(), None, "no Arcade without the games");
+    assert_eq!(opened.get(), 0, "no Arcade on a server without one");
     store.set_arcade(true);
     row();
-    let (x, y) = menu_at.get().expect("the Arcade button opens its menu");
+    assert!(opened.get() > 0);
+}
 
-    // The menu drops down from the button and lists each game once.
-    let menu = ui.global::<MenuState>();
-    menu.set_title("Arcade".into());
-    menu.set_x(x);
-    menu.set_y(y);
-    for down in (2u16..110).step_by(4) {
-        menu.set_kind(4);
-        tap(&window, x + 40., y + f32::from(down));
-    }
-    opened.borrow_mut().dedup();
-    assert_eq!(*opened.borrow(), [1, 2, 3]);
+#[test]
+fn a_game_on_a_phone_gets_keys_and_fingers() {
+    let window = headless();
+    let ui = AppWindow::new().unwrap();
+    ui.global::<Theme>().set_touch(true);
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(390, 800));
+    let game = ui.global::<GameState>();
+    let heard = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = Rc::clone(&heard);
+    game.on_key(move |text, down, _| log.borrow_mut().push(format!("{text} {down}")));
+    let log = Rc::clone(&heard);
+    game.on_pointer(move |_, kind, x, y, _| {
+        if kind < 2 {
+            log.borrow_mut().push(format!("{kind} at {x} {y}"));
+        }
+    });
+    let log = Rc::clone(&heard);
+    game.on_typed(move |field| log.borrow_mut().push(format!("typed {field}")));
+    game.set_phase(GamePhase::Running);
+    tap(&window, 100., 200.);
+    let press = |text: SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press("w".into());
+    press(Key::Escape.into());
+    assert_eq!(
+        *heard.borrow(),
+        ["0 at 100 200", "1 at 100 200", "w true", "w false", "\u{1b} true", "\u{1b} false"]
+    );
+    // The keyboard on the screen types into a hidden field that always holds one dash.
+    heard.borrow_mut().clear();
+    game.set_typing(true);
+    slint::platform::update_timers_and_animations();
+    press("h".into());
+    press("i".into());
+    press(Key::Backspace.into());
+    assert_eq!(*heard.borrow(), ["typed -h", "typed -i", "typed "]);
 }

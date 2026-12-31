@@ -9,7 +9,7 @@ import { ConnectKind, ConnectState } from "connect_state.slint";
 import { ConnectDialog } from "connect_dialog.slint";
 import { AccountState, AccountRow, DeviceRow, InviteRow } from "account_state.slint";
 import { SettingsState, SettingsDialog, SettingsData } from "settings.slint";
-import { ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart } from "server_state.slint";
+import { ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, InstalledGame, DayBar, DayChart } from "server_state.slint";
 import { SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase } from "sounds_state.slint";
 import { TitleBar, Sidebar } from "sidebar.slint";
 import { ChatPane } from "chat.slint";
@@ -20,12 +20,15 @@ import { PartyPanel, Lightbox, PlayerDialog } from "media.slint";
 import { PhotoEditor, PhotoEditState, PhotoTool } from "photo_editor.slint";
 import { VideoEditor, VideoEditState } from "video_editor.slint";
 import { ShareStage } from "share.slint";
+import { ArcadePage } from "arcade.slint";
+import { ArcadeState, ArcadeGame, ArcadeRoom } from "arcade_state.slint";
+import { GamePhase, GameState, GameView, GameWindow } from "game_view.slint";
 import { ShareDialog } from "share_dialog.slint";
 import { FullVideo, FullVideoPlayer, FullVideoSource, FullVideoVoice, FullView } from "full_video.slint";
 import { StatsPanel } from "stats.slint";
 import { FilesWindow, FilesView, FilesState, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt } from "files.slint";
 import { MusicWindow, MusicView, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar } from "music.slint";
-export { PhotoEditState, PhotoTool, VideoEditState, FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, DayBar, DayChart }
+export { ArcadeState, ArcadeGame, ArcadeRoom, GamePhase, GameState, GameWindow, PhotoEditState, PhotoTool, VideoEditState, FullVideo, FullVideoSource, FullView, Theme, PageId, Store, ConnectKind, ConnectState, AccountState, AccountRow, DeviceRow, InviteRow, ChannelDialogState, EditHistoryState, MenuState, ShareDialogState, MediaState, PartyState, UpdateState, SettingsState, FilesState, FilesWindow, FileTransfer, FileTile, FileTreeRow, FileCrumb, FileType, FileSubject, FileAction, FilesMenu, FilesPrompt, MusicWindow, MusicState, MusicRow, MusicCard, MusicTab, MusicMenu, MusicPrompt, MusicChannelRow, MusicReleaseRow, MusicBar, TreeRow, ChatRow, EmojiItem, EditHistoryRow, ExtraAttachment, ShareTile, ShareSource, ShareSourceState, ShareTest, StatRow, BookmarkRow, ModelRow, SettingsData, SoundsState, SoundRow, SoundGroupRow, SoundDialog, MakePhase, Tip, UiSound, MoveTarget, ModerationState, ServerState, ServerPage, ServerData, BotData, ProblemRow, FactRow, BackupRow, UnlistedRow, ChangeRow, InstalledGame, DayBar, DayChart }
 
 import { MobileDock, MobileTopBar } from "mobile.slint";
 
@@ -115,6 +118,9 @@ export component AppWindow inherits Window {
         if Store.page == PageId.files && !FilesState.escape() {
             FilesState.back();
         }
+        if Store.page == PageId.arcade && !ArcadeState.escape() {
+            ArcadeState.back();
+        }
         true
     }
 
@@ -122,7 +128,7 @@ export component AppWindow inherits Window {
     public pure function overlay-open() -> bool {
         MenuState.kind != 0 || PhotoEditState.open || VideoEditState.open || ModerationState.open || MediaState.lightbox-open || MediaState.player-open
             || Store.share-fullscreen || FullVideo.open || SettingsState.open || ShareDialogState.open || EditHistoryState.open
-            || Store.emoji-picker-open || ChannelDialogState.mode != 0 || ConnectState.open
+            || Store.emoji-picker-open || ChannelDialogState.mode != 0 || ConnectState.open || GameState.phase != GamePhase.none
     }
 
     // From the video that fills a phone back to its player.
@@ -232,6 +238,7 @@ export component AppWindow inherits Window {
     // like a phone call).
     public function handle-back() {
         if UpdateState.notes-open { UpdateState.notes-open = false; return; }
+        if GameState.phase != GamePhase.none { GameState.go-back(); return; }
         if MenuState.kind == 0 && root.leave-full-video() {
             return;
         }
@@ -243,6 +250,21 @@ export component AppWindow inherits Window {
         } else {
             Store.minimize();
         }
+    }
+
+    /// For windows without a picture of their own.
+    out property <image> mumina-icon: root.icon;
+
+    /// A phone's game is over: the window hears keys again.
+    public function take-keys() { keys.focus(); }
+
+    /// The text on the system clipboard, for a game that asks.
+    public function paste-from-clipboard() -> string {
+        paste-field.text = "";
+        paste-field.paste();
+        let text = paste-field.text;
+        paste-field.text = "";
+        text
     }
 
     // Copy text to the system clipboard through a hidden text field.
@@ -272,6 +294,8 @@ export component AppWindow inherits Window {
                 root.handle-back();
                 return accept;
             }
+            // A phone's game has all other keys.
+            if GameState.phase != GamePhase.none { return reject; }
             if e.text == Key.Escape && ((MenuState.kind == 0 && root.leave-full-video()) || root.page-escape()) {
                 return accept;
             }
@@ -525,6 +549,10 @@ export component AppWindow inherits Window {
             if Store.page == PageId.files: FilesView {
                 embedded: true;
             }
+            if Store.page == PageId.arcade: ArcadePage {
+                width: parent.width;
+                height: parent.height;
+            }
         }
 
         if Store.share-fullscreen: Rectangle {
@@ -620,6 +648,18 @@ export component AppWindow inherits Window {
             if VideoEditState.open: VideoEditor { }
         }
 
+        // Phones have one window: a game covers it, clear of the camera and the keyboard.
+        if GameState.phase != GamePhase.none: Rectangle {
+            background: Theme.surface-media;
+            TouchArea { }
+            GameView {
+                x: root.inset-left;
+                y: root.inset-top;
+                width: root.width - root.inset-left - root.inset-right;
+                height: root.height - root.inset-top - root.inset-bottom;
+            }
+        }
+
         // Frameless window resize handles (hidden while maximized).
         if !Store.maximized && !Store.share-fullscreen && !Theme.touch: ResizeEdges {
             start-resize(d) => {
@@ -634,6 +674,15 @@ export component AppWindow inherits Window {
             height: 0px;
             visible: false;
             read-only: true;
+        }
+
+        paste-field := TextInput {
+            x: 0;
+            y: 0;
+            width: 0px;
+            height: 0px;
+            visible: false;
+            single-line: false;
         }
 
         TooltipLayer {

@@ -5,21 +5,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::assets::Bundled;
 use super::clip::MAX_SOUND_FRAMES;
-use super::{CueSound, MAX_SOUND_BYTES, SoundClip, SoundCue, codec, notes};
+use super::{CueSound, MAX_SOUND_BYTES, SoundClip, SoundCue, codec};
 use crate::AudioError;
 
 /// Maximum custom user sound file size (4 MiB) so malformed overrides cannot bloat memory.
 const MAX_CUSTOM_SOUND_BYTES: u64 = 4 * 1024 * 1024;
 /// Files the user put into the folder by hand may be longer than recorded sounds.
 const MAX_CUSTOM_FRAMES: usize = 30 * 48_000;
-/// The loudest a [`CueSynth`] sound gets, in line with the other bundled sounds.
-const SYNTH_PEAK: f32 = 0.45;
-
-/// Renders the bundled sound of a cue the app synthesises itself (the chickens) as 48 kHz mono
-/// PCM, so this crate needs no game code.
-pub type CueSynth = fn(SoundCue) -> Vec<f32>;
 
 /// One sound of a sound pack, still encoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +36,6 @@ pub enum SoundOrigin {
 struct Sources {
     dir: Option<PathBuf>,
     pack: Vec<PackClip>,
-    synth: Option<CueSynth>,
 }
 
 /// One decoded take.
@@ -76,20 +68,11 @@ impl SoundBank {
             sources: RwLock::new(Sources {
                 dir,
                 pack: Vec::new(),
-                synth: None,
             }),
             slots: [const { RwLock::new(None) }; SoundCue::COUNT],
             rng: AtomicU64::new(seed()),
             last: [const { AtomicU64::new(u64::MAX) }; SoundCue::COUNT],
         }
-    }
-
-    /// Render the cues without a sound in this crate with `synth`. Until then they are silent
-    /// unless the user or a sound pack has a sound for them.
-    #[must_use]
-    pub fn with_synth(self, synth: CueSynth) -> Self {
-        write(&self.sources).synth = Some(synth);
-        self
     }
 
     /// Use the clips of this sound pack under the user's own files (none: no pack).
@@ -255,27 +238,17 @@ fn load(sources: &Sources, cue: SoundCue, take: usize) -> Take {
     }
     Take {
         origin: SoundOrigin::Bundled,
-        pcm: bundled(cue, take, sources.synth).into(),
+        pcm: bundled(cue, take).into(),
         encoded: None,
     }
 }
 
-pub(super) fn bundled(cue: SoundCue, take: usize, synth: Option<CueSynth>) -> Vec<f32> {
-    match cue.bundled() {
-        Bundled::Clips(takes) => {
-            debug_assert!(takes[take].len() <= MAX_SOUND_BYTES);
-            codec::decode_ogg_opus_stereo(takes[take], MAX_CUSTOM_FRAMES)
-                .expect("bundled Ogg Opus sounds decode")
-                .pcm
-        }
-        Bundled::Notes(hz) => notes::render(hz),
-        Bundled::Synth => {
-            let mono = synth.map_or_else(Vec::new, |render| render(cue));
-            let peak = mono.iter().fold(1e-6_f32, |m, s| m.max(s.abs()));
-            let gain = (SYNTH_PEAK / peak).min(1.0);
-            mono.iter().flat_map(|s| [s * gain; 2]).collect()
-        }
-    }
+pub(super) fn bundled(cue: SoundCue, take: usize) -> Vec<f32> {
+    let take = cue.bundled()[take];
+    debug_assert!(take.len() <= MAX_SOUND_BYTES);
+    codec::decode_ogg_opus_stereo(take, MAX_CUSTOM_FRAMES)
+        .expect("bundled Ogg Opus sounds decode")
+        .pcm
 }
 
 /// The audio of a sound file, and its bytes if they can go into a sound pack unchanged.

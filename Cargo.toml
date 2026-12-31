@@ -6,21 +6,18 @@ members = [
     "crates/mumina-arcade-host",
     "crates/mumina-arcade-gpu",
     "crates/mumina-arcade-server",
+    "crates/mumina-arcade-client",
     "crates/mumina-arcade-sdk",
+    "crates/mumina-arcade-slint",
     "crates/mumina-arcade-tool",
-    "crates/mumina-racing",
-    "crates/mumina-chicken",
-    "crates/mumina-draw",
     "crates/mumina-photo",
     "crates/mumina-crypto",
     "crates/mumina-audio",
     "crates/mumina-video",
     "crates/mumina-net",
-    "crates/mumina-games-server",
     "crates/mumina-server",
     "crates/mumina-session",
     "crates/mumina-client-core",
-    "crates/mumina-games-client",
     "crates/mumina-e2e-tests",
     "crates/mumina-bot",
     "crates/mumina-update",
@@ -28,7 +25,6 @@ members = [
     "crates/mumina-web-core",
     "apps/desktop",
     "apps/desktop/ui",
-    "apps/desktop/games-ui",
     "apps/android",
 ]
 
@@ -48,21 +44,17 @@ all = { level = "warn", priority = -1 }
 # Internal crates
 mumina-protocol = { path = "crates/mumina-protocol" }
 mumina-arcade = { path = "crates/mumina-arcade" }
+mumina-arcade-client = { path = "crates/mumina-arcade-client" }
 mumina-arcade-gpu = { path = "crates/mumina-arcade-gpu" }
 mumina-arcade-host = { path = "crates/mumina-arcade-host" }
 mumina-arcade-server = { path = "crates/mumina-arcade-server" }
-mumina-racing = { path = "crates/mumina-racing" }
-mumina-chicken = { path = "crates/mumina-chicken" }
-mumina-draw = { path = "crates/mumina-draw" }
 mumina-photo = { path = "crates/mumina-photo" }
 mumina-crypto = { path = "crates/mumina-crypto" }
 mumina-audio = { path = "crates/mumina-audio" }
 mumina-video = { path = "crates/mumina-video" }
 mumina-net = { path = "crates/mumina-net" }
-mumina-games-server = { path = "crates/mumina-games-server" }
 mumina-session = { path = "crates/mumina-session" }
 mumina-client-core = { path = "crates/mumina-client-core" }
-mumina-games-client = { path = "crates/mumina-games-client" }
 mumina-delta = { path = "crates/mumina-delta" }
 mumina-update = { path = "crates/mumina-update" }
 
@@ -171,10 +163,6 @@ debug-assertions = false
 debug = false
 incremental = false
 
-[profile.dev.package.mumina-games-ui]
-debug = false
-incremental = false
-
 [profile.release]
 lto = "thin"
 strip = "symbols"
@@ -198,7 +186,4 @@ codegen-units = 1
 # All Slint rendering/layout crates (`slint`, `i-slint-*`) stay at opt-level 3; keeping
 # the giant generated binding glue at opt-level 1 cuts release compile time sharply.
 [profile.release.package.mumina-desktop-ui]
-opt-level = 1
-
-[profile.release.package.mumina-games-ui]
 opt-level = 1

@@ -1,16 +1,6 @@
 //! Bundled sounds for each cue.
 use super::SoundCue;
 
-/// A cue's own sound, before any user file or sound pack.
-pub(super) enum Bundled {
-    /// Embedded Ogg Opus takes.
-    Clips(&'static [&'static [u8]]),
-    /// Beeps of the race game, in Hz.
-    Notes(&'static [f32]),
-    /// Synthesised by the app, see [`super::CueSynth`].
-    Synth,
-}
-
 macro_rules! embed_one {
     ($stem:literal) => {
         &[include_bytes!(concat!(
@@ -43,9 +33,6 @@ impl SoundCue {
             Self::Unmute => "unmute",
             Self::Deafen => "deafen",
             Self::Undeafen => "undeafen",
-            Self::DrawStart => "draw_start",
-            Self::DrawTimeLow => "draw_time_low",
-            Self::DrawEnd => "draw_end",
             Self::ChatSend => "chat_send",
             Self::UiClick => "ui_click",
             Self::UiPrimary => "ui_primary",
@@ -69,10 +56,6 @@ impl SoundCue {
             Self::ChatImageSend => "chat_image_send",
             Self::ScreenShareStart => "screen_share_start",
             Self::WatchPartyStart => "watch_party_start",
-            Self::DrawGameStarted => "draw_game_started",
-            Self::DrawTimeCritical => "draw_time_critical",
-            Self::DrawCorrect => "draw_correct",
-            Self::DrawClose => "draw_close",
             Self::MessageReceived => "message_received",
             Self::Mentioned => "mentioned",
             Self::ReactionReceived => "reaction_received",
@@ -81,58 +64,17 @@ impl SoundCue {
             Self::WatchPartyEnd => "watch_party_end",
             Self::PeerLeftServer => "peer_left_server",
             Self::MusicStarted => "music_started",
-            Self::RaceRoomOpened => "race_room_opened",
-            Self::RaceCountdown => "race_countdown",
-            Self::RaceStart => "race_start",
-            Self::RaceCheckpoint => "race_checkpoint",
-            Self::RaceLap => "race_lap",
-            Self::RaceFinish => "race_finish",
-            Self::RaceWarning => "race_warning",
-            Self::RacePitWrong => "race_pit_wrong",
-            Self::RacePitDone => "race_pit_done",
-            Self::ChickenChallenge => "chicken_challenge",
-            Self::ChickenBattleStart => "chicken_battle_start",
-            Self::ChickenVictory => "chicken_victory",
-            Self::ChickenDefeat => "chicken_defeat",
-            Self::ChickenLevelUp => "chicken_level_up",
-            Self::ChickenHatch => "chicken_hatch",
-            Self::ChickenHat => "chicken_hat",
-            Self::ChickenDied => "chicken_died",
         }
     }
 
     /// Number of bundled acoustic takes available for this cue (1 or 2).
     #[must_use]
     pub const fn variant_count(self) -> usize {
-        match self.bundled() {
-            Bundled::Clips(takes) => takes.len(),
-            Bundled::Notes(_) | Bundled::Synth => 1,
-        }
+        self.bundled().len()
     }
 
-    pub(super) const fn bundled(self) -> Bundled {
-        match self {
-            Self::RaceCountdown => Bundled::Notes(&[523.]),
-            Self::RaceStart => Bundled::Notes(&[1046., 1568.]),
-            Self::RaceCheckpoint => Bundled::Notes(&[880., 1175.]),
-            Self::RaceLap => Bundled::Notes(&[659., 830., 988.]),
-            Self::RaceFinish => Bundled::Notes(&[523., 659., 784., 1046., 1318., 1568.]),
-            Self::RaceWarning => Bundled::Notes(&[392., 294., 392.]),
-            Self::RacePitWrong => Bundled::Notes(&[147., 131.]),
-            Self::RacePitDone => Bundled::Notes(&[740., 988.]),
-            Self::ChickenChallenge
-            | Self::ChickenBattleStart
-            | Self::ChickenVictory
-            | Self::ChickenDefeat
-            | Self::ChickenLevelUp
-            | Self::ChickenHatch
-            | Self::ChickenHat
-            | Self::ChickenDied => Bundled::Synth,
-            _ => Bundled::Clips(self.dial_up_variants()),
-        }
-    }
-
-    const fn dial_up_variants(self) -> &'static [&'static [u8]] {
+    /// Its own takes as Ogg Opus, before any user file or sound pack.
+    pub(super) const fn bundled(self) -> &'static [&'static [u8]] {
         match self {
             Self::JoinChannel => embed_one!("dial_up/join_channel"),
             Self::LeaveChannel => embed_one!("dial_up/leave_channel"),
@@ -142,9 +84,6 @@ impl SoundCue {
             Self::Unmute => embed_one!("dial_up/unmute"),
             Self::Deafen => embed_one!("dial_up/deafen"),
             Self::Undeafen => embed_one!("dial_up/undeafen"),
-            Self::DrawStart => embed_one!("dial_up/draw_start"),
-            Self::DrawTimeLow => embed_two!("dial_up/draw_time_low"),
-            Self::DrawEnd => embed_one!("dial_up/draw_end"),
             Self::ChatSend => embed_one!("dial_up/chat_send"),
             Self::UiClick => embed_one!("dial_up/ui_click"),
             Self::UiPrimary => embed_one!("dial_up/ui_primary"),
@@ -168,10 +107,6 @@ impl SoundCue {
             Self::ChatImageSend => embed_one!("dial_up/chat_image_send"),
             Self::ScreenShareStart => embed_one!("dial_up/screen_share_start"),
             Self::WatchPartyStart => embed_one!("dial_up/watch_party_start"),
-            Self::DrawGameStarted => embed_one!("dial_up/draw_game_started"),
-            Self::DrawTimeCritical => embed_two!("dial_up/draw_time_critical"),
-            Self::DrawCorrect => embed_one!("dial_up/draw_correct"),
-            Self::DrawClose => embed_one!("dial_up/draw_close"),
             Self::MessageReceived => embed_one!("dial_up/message_received"),
             Self::Mentioned => embed_one!("dial_up/mentioned"),
             Self::ReactionReceived => embed_one!("dial_up/reaction_received"),
@@ -180,24 +115,6 @@ impl SoundCue {
             Self::WatchPartyEnd => embed_one!("dial_up/watch_party_end"),
             Self::PeerLeftServer => embed_one!("dial_up/peer_left_server"),
             Self::MusicStarted => embed_one!("dial_up/music_started"),
-            Self::RaceRoomOpened => embed_one!("dial_up/race_room_opened"),
-            // Synthesised, see `bundled`.
-            Self::RaceCountdown
-            | Self::RaceStart
-            | Self::RaceCheckpoint
-            | Self::RaceLap
-            | Self::RaceFinish
-            | Self::RaceWarning
-            | Self::RacePitWrong
-            | Self::RacePitDone
-            | Self::ChickenChallenge
-            | Self::ChickenBattleStart
-            | Self::ChickenVictory
-            | Self::ChickenDefeat
-            | Self::ChickenLevelUp
-            | Self::ChickenHatch
-            | Self::ChickenHat
-            | Self::ChickenDied => &[],
         }
     }
 }

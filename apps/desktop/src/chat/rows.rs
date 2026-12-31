@@ -259,12 +259,10 @@ fn apply_rows(app: &ChatPresenter, rows: Vec<ChatRow>) {
 
 fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
     let deleted = m.deleted_at_unix_ms.is_some();
-    let (body, game_channel) = match strip_invite(&m.body) {
-        Some((text, room_id)) if chat.has_game(room_id) => {
-            (text, i32::try_from(room_id).unwrap_or(-1))
-        }
-        Some((text, _)) => (format!("{text} {NO_GAME}"), -1),
-        None => (m.body.clone(), -1),
+    let (body, invite) = match strip_invite(&m.body) {
+        Some((text, invite)) if chat.is_open(&invite) => (text, invite),
+        Some((text, _)) => (format!("{text} {NO_GAME}"), String::new()),
+        None => (m.body.clone(), String::new()),
     };
     let mentioned = !m.is_own && m.mentioned;
     let (body_emojis, emoji_only) = if deleted {
@@ -314,7 +312,7 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
         deleted,
         bot: chat.bots.contains(&m.sender_pubkey_fingerprint),
         header: header || m.pinned || mentioned,
-        game_channel,
+        invite: invite.into(),
         ..ChatRow::default()
     };
     if let Some(att) = m.attachments.first().filter(|_| !deleted) {
@@ -397,30 +395,30 @@ pub fn format_time(unix_ms: i64) -> String {
 }
 
 /// Follows an invite that can't be joined.
-const NO_GAME: &str = if cfg!(feature = "games") {
+const NO_GAME: &str = if cfg!(feature = "arcade") {
     "(room closed)"
 } else {
     "(this version of Mumina has no games)"
 };
 
-/// Chat body of an invite to a Draw & Guess room.
-#[cfg(any(feature = "games", test))]
-pub fn invite_body(room_id: u32) -> String {
-    format!("\u{1F3A8} Join my Draw & Guess game! [draw-game:{room_id:x}]")
-}
-
-/// If `body` ends in a `[draw-game:<hex>]` invite tag, the text before it and the room.
-pub fn strip_invite(body: &str) -> Option<(String, u32)> {
-    let trimmed = body.trim_end();
-    let inner = trimmed.strip_suffix(']')?;
-    let start = inner.rfind("[draw-game:")?;
-    let id = &inner[start + "[draw-game:".len()..];
-    let valid = (1..=8).contains(&id.len())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
-    let room_id = valid.then(|| u32::from_str_radix(id, 16).ok()).flatten()?;
-    Some((inner[..start].trim_end().to_string(), room_id))
+/// If `body` ends in an invite to a game (`[arcade:<game>:<number>]`), the text before it and
+/// `<game>:<number>`. The rooms of `[draw-game:<hex>]` are from before there was an arcade, and
+/// all closed.
+pub fn strip_invite(body: &str) -> Option<(String, String)> {
+    let inner = body.trim_end().strip_suffix(']')?;
+    let start = inner.rfind('[')?;
+    let (kind, rest) = inner[start + 1..].split_once(':')?;
+    let digits = |text: &str, radix| (1..=10).contains(&text.len()) && text.chars().all(|c| c.is_digit(radix));
+    let valid = match kind {
+        "arcade" => {
+            let (game, number) = rest.split_once(':')?;
+            let id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+            !game.is_empty() && game.chars().all(id) && digits(number, 10)
+        }
+        "draw-game" => digits(rest, 16),
+        _ => false,
+    };
+    valid.then(|| (inner[..start].trim_end().to_owned(), rest.to_owned()))
 }
 
 #[cfg(test)]
@@ -505,15 +503,22 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn invite_round_trip() {
-        let body = invite_body(0xbeef);
-        assert_eq!(
-            strip_invite(&body),
-            Some(("\u{1F3A8} Join my Draw & Guess game!".to_string(), 0xbeef))
-        );
-        assert!(strip_invite("hello [draw-game:XYZ]").is_none());
-        assert!(strip_invite("hello [draw-game:123456789]").is_none());
-        assert!(strip_invite("[draw-game:1] trailing").is_none());
+    fn invites_are_told_from_other_brackets() {
+        let strip = |body| strip_invite(body).map(|(text, invite)| format!("{text}|{invite}"));
+        let found = strip("Join \"a\" in Pong! [arcade:pong-2:17] ");
+        assert_eq!(found.as_deref(), Some("Join \"a\" in Pong!|pong-2:17"));
+        let old = strip("Join my Draw & Guess game! [draw-game:beef]");
+        assert_eq!(old.as_deref(), Some("Join my Draw & Guess game!|beef"));
+        for other in [
+            "hello [arcade:Pong:1]",
+            "hello [arcade:pong:x]",
+            "hello [arcade:pong]",
+            "[arcade:pong:1] trailing",
+            "hello [draw-game:XYZ]",
+            "a list [1]",
+        ] {
+            assert_eq!(strip(other), None, "{other}");
+        }
     }
 
     #[test]

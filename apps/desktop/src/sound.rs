@@ -2,7 +2,6 @@
 //!
 //! Each Slint window owns its own instance of the `UiSound` global; `wire` connects it to the
 //! controller's lock-free `play_cue_now` so presses sound immediately without blocking the UI.
-//! The game windows have a `UiSound` type of their own (`arcade::dress`).
 
 use mumina_client_core::{ClientController, SoundCue};
 

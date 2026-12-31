@@ -216,8 +216,8 @@ pub enum ClientEvent {
     },
     /// The game's window became active or inactive. Release all keys when it is inactive.
     Focus(bool),
-    /// The answer to [`ClientCall::Record`]: mono sound at 48 kHz, or nothing when the player said
-    /// no or there is no microphone.
+    /// The answer to [`ClientCall::Record`]: mono sound at 48 kHz in signed 16-bit little-endian
+    /// samples, or nothing when the player said no or there is no microphone.
     Recorded(Option<ByteBuf>),
     /// The answer to `gpu::Command::Read` with this ticket.
     GpuRead { ticket: u32, data: ByteBuf },

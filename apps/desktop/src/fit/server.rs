@@ -1,7 +1,7 @@
 //! Settings → Server with everything on, on the smallest desktop window and on a phone.
 use super::*;
 
-const PAGES: [(ServerPage, &str); 9] = [
+const PAGES: [(ServerPage, &str); 10] = [
     (ServerPage::Overview, "overview"),
     (ServerPage::Settings, "settings"),
     (ServerPage::Memory, "memory"),
@@ -9,6 +9,7 @@ const PAGES: [(ServerPage, &str); 9] = [
     (ServerPage::Backups, "backups"),
     (ServerPage::Updates, "updates"),
     (ServerPage::Bot, "bot"),
+    (ServerPage::Arcade, "arcade"),
     (ServerPage::Statistics, "statistics"),
     (ServerPage::Changes, "changes"),
 ];

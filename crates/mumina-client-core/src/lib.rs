@@ -55,11 +55,11 @@ pub use clipboard::{
 pub use clipboard::{clipboard_prefers_attachment, write_clipboard_text};
 pub use controller::{
     BotPanelView, BotPanelsView, ChatUploadBatch, ClientController, ClientSnapshot,
-    ConnectCredential, ConnectRequest, ConnectResult, ControllerEvent, Cues, EncoderProbe,
+    ConnectCredential, ConnectRequest, ConnectResult, ControllerEvent, EncoderProbe,
     FolderUpload, InviteSecret, InviteUri, MicTake, ModelAutoInstallState, ModelInstallSource,
     PeerView, SOUND_MAX, SavedSounds, SessionSignal, ShareAudioOptions, ShareAudioRequest,
     SharedFileView, SharedFilesView, SharedFolderView, SoundRecording, SoundView, SoundsView,
-    VideoCodecStatus, VoiceTelemetry, install_cue_synth, join_address, panel_request_timeout,
+    VideoCodecStatus, VoiceTelemetry, join_address, panel_request_timeout,
     parse_invite_uri, split_address,
 };
 pub use diagnostics::{DiagnosticBundle, DiagnosticBundleInfo};
