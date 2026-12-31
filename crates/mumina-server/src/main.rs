@@ -61,6 +61,34 @@ enum Command {
     /// Back up the database, the keys and the configuration, or restore them.
     #[command(subcommand)]
     Backup(BackupCommand),
+    /// List, add and remove the games of the arcade. The server may be running.
+    #[cfg(feature = "arcade")]
+    #[command(subcommand)]
+    Arcade(ArcadeCommand),
+}
+
+#[cfg(feature = "arcade")]
+#[derive(Debug, Subcommand)]
+enum ArcadeCommand {
+    /// List the games in the arcade folder.
+    List {
+        #[command(flatten)]
+        config: ConfigArg,
+    },
+    /// Add a game, or update it. The same as putting its file into the arcade folder.
+    Add {
+        #[command(flatten)]
+        config: ConfigArg,
+        /// An `.mgame` file.
+        file: PathBuf,
+    },
+    /// Remove a game. What it saved is kept.
+    Remove {
+        #[command(flatten)]
+        config: ConfigArg,
+        /// The id that `arcade list` shows.
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -271,8 +299,47 @@ async fn stop_signal() {
 }
 
 /// Every command except `run`. Blocking.
+#[cfg(feature = "arcade")]
+fn manage_arcade(command: ArcadeCommand) -> Result<(), ServerError> {
+    use mumina_server::arcade::{ARCADE_DIR, folder};
+    let dir = |config: &ConfigArg| {
+        ServerConfig::load(&config.config).map(|config| config.data_dir.join(ARCADE_DIR))
+    };
+    match command {
+        ArcadeCommand::List { config } => {
+            let dir = dir(&config)?;
+            let games = folder::list(&dir);
+            if games.is_empty() {
+                println!("No games in {}.", dir.display());
+            }
+            for (path, on, game) in games {
+                let off = if on { "" } else { " (off)" };
+                match game {
+                    Ok(game) => println!("{}  {} {}{off}", game.id, game.name, game.version),
+                    Err(e) => println!("{}: {e}", path.display()),
+                }
+            }
+        }
+        ArcadeCommand::Add { config, file } => {
+            let bytes = std::fs::read(&file)?;
+            let game = folder::install(&dir(&config)?, &bytes).map_err(ServerError::Store)?;
+            println!("Added {} {} ({}).", game.name, game.version, game.id);
+        }
+        ArcadeCommand::Remove { config, id } => {
+            if folder::remove(&dir(&config)?, &id)? {
+                println!("Removed {id}. What it saved is kept.");
+            } else {
+                println!("There is no game {id}.");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn manage(command: Command) -> Result<(), ServerError> {
     match command {
+        #[cfg(feature = "arcade")]
+        Command::Arcade(command) => manage_arcade(command),
         Command::Run { .. } => Ok(()),
         Command::Storage(args) => storage::report(&ServerConfig::load(&args.config)?),
         Command::Init { data_dir, san } => init(&data_dir, san),

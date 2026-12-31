@@ -64,9 +64,11 @@ pub struct ServerConfig {
     /// Host name or address people reach this server at, for the links the command line prints.
     #[serde(default)]
     pub public_host: Option<String>,
-    /// Which games the server offers.
     #[serde(default)]
-    pub games: GamesConfig,
+    pub arcade: ArcadeConfig,
+    /// What Mumina 10 and older called it. Its master switch still counts.
+    #[serde(default, rename = "games", skip_serializing)]
+    pub(crate) old_games: ArcadeConfig,
     /// Self-hosted Web / iOS PWA gateway (`feature = "web"`).
     #[serde(default)]
     pub web: WebConfig,
@@ -136,29 +138,17 @@ impl Default for WebConfig {
     }
 }
 
-/// The `[games]` section: everything is offered unless switched off. A server built without the
-/// `games` feature offers none of them.
+/// The `[arcade]` section. The games themselves are files in the `arcade` folder of the data
+/// directory. A server built without the `arcade` feature offers none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GamesConfig {
-    /// Master switch for all games.
+pub struct ArcadeConfig {
     pub enabled: bool,
-    /// Race lobbies and the shared circuit library.
-    pub racing: bool,
-    /// Draw & Guess and its word lists.
-    pub draw: bool,
-    /// Pet chickens. While they are off, no chicken can die of neglect.
-    pub chickens: bool,
 }
 
-impl Default for GamesConfig {
+impl Default for ArcadeConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            racing: true,
-            draw: true,
-            chickens: true,
-        }
+        Self { enabled: true }
     }
 }
 
@@ -193,7 +183,8 @@ impl ServerConfig {
             allow_bots: true,
             allow_member_invites: false,
             public_host: None,
-            games: GamesConfig::default(),
+            arcade: ArcadeConfig::default(),
+            old_games: ArcadeConfig::default(),
             web: WebConfig::default(),
             memory: MemorySettings::default(),
             backups: BackupSettings::default(),
@@ -229,6 +220,12 @@ impl ServerConfig {
         } else {
             Some(format!("https://{host_fmt}:{port}"))
         }
+    }
+
+    /// Whether players can open the arcade.
+    #[must_use]
+    pub const fn arcade_enabled(&self) -> bool {
+        self.arcade.enabled && self.old_games.enabled
     }
 
     pub fn load(path: &Path) -> Result<Self, ServerError> {
@@ -351,10 +348,6 @@ mod tests {
         toml::from_str(&format!("{base}\n{rest}")).expect("parse")
     }
 
-    fn parse(games: &str) -> GamesConfig {
-        parse_config(games).games
-    }
-
     #[test]
     fn v8_configs_still_load() {
         let cfg = parse_config("server_password_hash = \"hash\"\nadmin_pubkeys = [\"AB:CD\"]");
@@ -398,33 +391,12 @@ mod tests {
     }
 
     #[test]
-    fn games_are_on_unless_switched_off() {
-        let all = GamesConfig::default();
-        assert!(all.enabled && all.racing && all.draw && all.chickens);
-        assert_eq!(parse(""), all, "configs from before the section");
-        assert_eq!(parse("[games]"), all);
-        assert_eq!(
-            parse("[games]\nchickens = false"),
-            GamesConfig {
-                chickens: false,
-                ..all
-            }
-        );
-        assert_eq!(
-            parse("[games]\nenabled = false"),
-            GamesConfig {
-                enabled: false,
-                ..all
-            }
-        );
-    }
-
-    #[test]
-    fn saved_configs_keep_the_games_section() {
-        let mut cfg = ServerConfig::default_with_data_dir("/tmp/mumina".into());
-        cfg.games.racing = false;
-        let text = toml::to_string_pretty(&cfg).expect("serialize");
-        let back: ServerConfig = toml::from_str(&text).expect("parse");
-        assert_eq!(back.games, cfg.games);
+    fn the_arcade_is_on_unless_switched_off() {
+        let is_on = |text| parse_config(text).arcade_enabled();
+        assert!(is_on("") && is_on("[arcade]"));
+        assert!(!is_on("[arcade]\nenabled = false"));
+        // Files from before the arcade.
+        assert!(is_on("[games]\nenabled = true\nracing = false"));
+        assert!(!is_on("[games]\nenabled = false"));
     }
 }

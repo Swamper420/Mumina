@@ -467,9 +467,7 @@ fn screen_share_control_messages_round_trip() {
         },
         ControlMessage::CapabilitiesUpdated(ServerCapabilities {
             max_upload_bytes: Some(5 << 30),
-            racing: true,
-            draw: false,
-            chickens: true,
+            arcade: true,
             member_invites: true,
             web_url: Some("https://chat.example.org:7443".to_string()),
             open_channels: false,

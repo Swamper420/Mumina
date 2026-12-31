@@ -23,7 +23,7 @@ use crate::accounts::{Accounts, Change};
 use crate::bot_panels::{BotPanelHub, PanelPeer, handle_bot_panel_stream};
 use crate::config::{ServerConfig, ServerError};
 use crate::files::handle_files_stream;
-use crate::games::{Games, StreamPeer, open_games, serve_game_stream};
+use crate::arcade::{Arcade, StreamPeer, open_arcade};
 use crate::owner::settings::LiveConfig;
 use crate::owner::{Owner, Stopped, handle_admin_stream};
 use crate::state::ServerState;
@@ -45,7 +45,7 @@ pub struct MuminaServer {
     store: ServerStore,
     parties: Arc<WatchPartyHub>,
     panels: BotPanelHub,
-    games: Arc<Games>,
+    arcade: Arcade,
     accounts: Arc<Accounts>,
     owner: Arc<Owner>,
 }
@@ -60,7 +60,7 @@ pub(crate) struct Shared {
     pub(crate) store: ServerStore,
     pub(crate) parties: Arc<WatchPartyHub>,
     pub(crate) panels: BotPanelHub,
-    pub(crate) games: Arc<Games>,
+    pub(crate) arcade: Arcade,
     pub(crate) accounts: Arc<Accounts>,
     pub(crate) owner: Arc<Owner>,
     pub(crate) probes: Arc<ProbeSlots>,
@@ -99,7 +99,7 @@ impl MuminaServer {
             (config.max_upload_bytes, config.max_media_storage_bytes),
             &config.memory,
         )?;
-        let games = Arc::new(open_games(&store, config.games)?);
+        let arcade = open_arcade(&store, &config)?;
         let initial_channels = store.load_channels_sync()?;
         let (accounts, has_admin, has_superuser) = store.account_overview_sync()?;
         if accounts == 0 {
@@ -128,7 +128,7 @@ impl MuminaServer {
             store.clone(),
             Arc::clone(&state),
             Arc::clone(&parties),
-            Arc::clone(&games),
+            arcade.clone(),
         ));
         let owner = Arc::new(Owner::new(
             Arc::clone(&config),
@@ -136,6 +136,7 @@ impl MuminaServer {
             store.clone(),
             Arc::clone(&accounts),
             Arc::clone(&parties),
+            arcade.clone(),
             cert_fingerprint_display.clone(),
         ));
 
@@ -149,7 +150,7 @@ impl MuminaServer {
             parties,
             party_changes,
             panels: BotPanelHub::default(),
-            games,
+            arcade,
             accounts,
             owner,
         })
@@ -197,14 +198,14 @@ impl MuminaServer {
             store: self.store,
             parties: Arc::clone(&self.parties),
             panels: self.panels,
-            games: Arc::clone(&self.games),
+            arcade: self.arcade.clone(),
             accounts: Arc::clone(&self.accounts),
             owner: Arc::clone(&self.owner),
             probes: Arc::default(),
         };
         let party_delivery = tokio::spawn(crate::watch_party::deliver(self.party_changes));
         let party_ticker = tokio::spawn(self.parties.tick(Arc::clone(&self.state)));
-        let game_tickers = self.games.spawn_tickers();
+        let arcade = tokio::spawn(self.arcade.clone().run());
         let account_ticker = tokio::spawn(self.accounts.follow_external_changes());
         let chores = tokio::spawn(Arc::clone(&self.owner).do_chores());
         let mut restart_rx = self.owner.restart_wanted();
@@ -271,9 +272,10 @@ impl MuminaServer {
         party_ticker.abort();
         party_delivery.abort();
         account_ticker.abort();
-        for ticker in game_tickers {
-            ticker.abort();
-        }
+        arcade.abort();
+        // Before the connections close, so that players hear why it is over.
+        let arcade = self.arcade.clone();
+        let _ = tokio::task::spawn_blocking(move || arcade.stop()).await;
         self.endpoint.close(0u32.into(), b"server shutdown");
         // A client that vanished must not hold up a restart.
         let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.endpoint.wait_idle()).await;
@@ -464,16 +466,13 @@ pub(crate) async fn authenticate_and_register(
         return Err(ServerError::Store(err));
     }
     // Only after the last early return: `disconnected` below must always follow.
-    shared
-        .games
-        .connected(
-            session_id,
-            account_id,
-            reg.peer.display_name.clone(),
-            reg.peer.channel_id,
-            reg.peer.is_bot,
-        )
-        .await;
+    shared.arcade.connected(
+        session_id,
+        account_id,
+        reg.peer.display_name.clone(),
+        reg.peer.channel_id,
+        reg.peer.is_bot,
+    );
     // An account change may have reached the roster since. The others must not get older news.
     let peer = {
         let state = shared.state.read().await;
@@ -520,7 +519,7 @@ pub(crate) async fn finish_session(
     shared: &Shared,
 ) {
     end_session(session_id, shared).await;
-    shared.games.disconnected(session_id, account_id).await;
+    shared.arcade.disconnected(session_id);
     conn.close(b"session ended");
     info!(session_id, "Peer disconnected");
     shared.accounts.disconnected(account_id, device).await;
@@ -634,7 +633,7 @@ pub(crate) async fn serve_stream(
         state,
         store,
         panels,
-        games,
+        arcade,
         owner,
         probes,
         ..
@@ -668,24 +667,17 @@ pub(crate) async fn serve_stream(
             send.set_priority(STREAM_PRIORITY_BULK);
             handle_files_stream(send, recv, session_id, account_id, state, store).await;
         }
-        StreamKind::DrawGame
-        | StreamKind::DrawWordLists
-        | StreamKind::Racing
-        | StreamKind::TrackLibrary
-        | StreamKind::Coop => {
-            // Arcade streams are desktop QUIC only (web/iOS PWA has zero games).
-            let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) else {
-                debug!(session_id, ?kind, "ignoring game stream on non-QUIC peer");
-                return;
-            };
-            let peer = StreamPeer {
-                session_id,
-                account_id,
-                display_name: peer.display_name,
-                is_admin: peer.is_admin,
-                is_bot: peer.is_bot,
-            };
-            serve_game_stream(&games, kind, send, recv, peer).await;
+        StreamKind::Arcade => {
+            // The web client has no games.
+            if let (Some(send), Some(recv)) = (send.into_quic(), recv.into_quic()) {
+                let peer = StreamPeer {
+                    session_id,
+                    account_id,
+                    display_name: peer.display_name,
+                    is_admin: peer.is_admin,
+                };
+                arcade.serve(send, recv, peer).await;
+            }
         }
         StreamKind::VideoProbe => {
             // Only native clients present, so only they test their upload.

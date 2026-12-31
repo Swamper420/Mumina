@@ -2,7 +2,7 @@
 
 mod accounts;
 mod chat;
-mod games;
+mod arcade;
 mod moderation;
 #[cfg(unix)]
 mod program;

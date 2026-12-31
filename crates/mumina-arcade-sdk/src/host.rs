@@ -50,7 +50,7 @@ mod imp {
 
 #[cfg(not(target_family = "wasm"))]
 mod imp {
-    pub use crate::testing::{audio, call, present};
+    pub(crate) use crate::testing::{audio, call, present};
 
     #[cfg(feature = "gpu")]
     pub fn gpu(_commands: &[u8]) {}

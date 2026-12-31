@@ -55,7 +55,7 @@ struct StoredAttachmentMeta {
 }
 
 struct ServerStoreInner {
-    /// Shared with the games' store (see `ServerStore::game_store`).
+    /// Shared with the arcade's store (see `ServerStore::arcade_store`).
     conn: Arc<Mutex<Connection>>,
     media_dir: PathBuf,
     storage_key: Arc<StorageKey>,
@@ -243,15 +243,16 @@ impl ServerStore {
         self.inner.caches.stats(database_bytes)
     }
 
-    /// The games' tables in the same database, created or upgraded if needed. Blocking.
+    /// What games saved, in the same database. Blocking.
     ///
     /// # Errors
     /// Database failure.
-    #[cfg(feature = "games")]
-    pub fn game_store(&self) -> Result<mumina_games_server::GameStore, ServerError> {
+    #[cfg(feature = "arcade")]
+    pub(crate) fn arcade_store(&self) -> Result<mumina_arcade_server::ArcadeStore, ServerError> {
         let conn = Arc::clone(&self.inner.conn);
         let key = Arc::clone(&self.inner.storage_key);
-        Ok(mumina_games_server::GameStore::open(conn, key)?)
+        mumina_arcade_server::ArcadeStore::open(conn, key)
+            .map_err(|e| ServerError::Store(format!("the arcade: {e}")))
     }
 }
 

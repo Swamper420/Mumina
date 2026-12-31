@@ -13,7 +13,6 @@ workspace = true
 getrandom = "0.4"
 mumina-arcade.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 # Compiles games to machine code on the spot and keeps them in their own memory.
 wasmtime = { version = "52", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "std"] }
 

@@ -5,6 +5,7 @@ members = [
     "crates/mumina-arcade",
     "crates/mumina-arcade-host",
     "crates/mumina-arcade-gpu",
+    "crates/mumina-arcade-server",
     "crates/mumina-arcade-sdk",
     "crates/mumina-arcade-tool",
     "crates/mumina-racing",
@@ -49,6 +50,7 @@ mumina-protocol = { path = "crates/mumina-protocol" }
 mumina-arcade = { path = "crates/mumina-arcade" }
 mumina-arcade-gpu = { path = "crates/mumina-arcade-gpu" }
 mumina-arcade-host = { path = "crates/mumina-arcade-host" }
+mumina-arcade-server = { path = "crates/mumina-arcade-server" }
 mumina-racing = { path = "crates/mumina-racing" }
 mumina-chicken = { path = "crates/mumina-chicken" }
 mumina-draw = { path = "crates/mumina-draw" }

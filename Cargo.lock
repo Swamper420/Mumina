@@ -4179,7 +4179,6 @@ dependencies = [
  "getrandom 0.4.4",
  "mumina-arcade",
  "thiserror 2.0.27",
- "tracing",
  "wasmtime",
  "wat",
 ]
@@ -4193,6 +4192,26 @@ dependencies = [
  "serde",
  "serde_bytes",
  "wgpu 31.0.1",
+]
+
+[[package]]
+name = "mumina-arcade-server"
+version = "10.4.1"
+dependencies = [
+ "bytes",
+ "hex",
+ "mumina-arcade",
+ "mumina-arcade-host",
+ "mumina-crypto",
+ "mumina-net",
+ "mumina-protocol",
+ "rusqlite",
+ "serde",
+ "serde_bytes",
+ "thiserror 2.0.27",
+ "tokio",
+ "tracing",
+ "wat",
 ]
 
 [[package]]
@@ -4514,19 +4533,18 @@ dependencies = [
  "hyper",
  "hyper-util",
  "mimalloc",
- "mumina-chicken",
+ "mumina-arcade",
+ "mumina-arcade-server",
  "mumina-crypto",
- "mumina-draw",
- "mumina-games-server",
  "mumina-net",
  "mumina-protocol",
- "mumina-racing",
  "rand 0.10.5",
  "rcgen",
  "rusqlite",
  "rustix 1.1.7",
  "rustls",
  "serde",
+ "serde_bytes",
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.27",
@@ -4538,6 +4556,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "wat",
  "wtransport",
 ]
 

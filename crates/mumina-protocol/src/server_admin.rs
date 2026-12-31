@@ -51,6 +51,20 @@ pub enum AdminRequest {
     CheckForUpdates,
     /// Install the newest release now, whoever is in voice.
     InstallUpdates,
+    /// What is in the arcade.
+    Arcade,
+    /// Add a game, or update it. Its file follows on the stream: this many bytes, as they are.
+    InstallGame {
+        bytes: u64,
+    },
+    SwitchGame {
+        id: String,
+        on: bool,
+    },
+    /// Delete a game's file. What it saved stays, in case it comes back.
+    RemoveGame {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +75,7 @@ pub enum AdminReply {
     Backups(Vec<BackupInfo>),
     Unlisted(UnlistedFiles),
     Changes(Vec<ChangeEntry>),
+    Arcade(Vec<ArcadeGame>),
     Done { message: String },
     Failed { message: String },
 }
@@ -79,11 +94,10 @@ pub struct ServerSettings {
     pub allow_bots: bool,
     pub allow_member_invites: bool,
     pub public_host: Option<String>,
-    /// The games and the web client change with the next restart.
-    pub games: bool,
-    pub racing: bool,
-    pub draw: bool,
-    pub chickens: bool,
+    /// Players can open the arcade. The name on the wire is from before there was one.
+    #[serde(rename = "games")]
+    pub arcade: bool,
+    /// Changes with the next restart, like the web address.
     pub web_enabled: bool,
     pub web_public_url: Option<String>,
     pub memory: MemorySettings,
@@ -179,6 +193,25 @@ pub enum UpdateMode {
     Manual,
 }
 
+/// A file in the server's arcade folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArcadeGame {
+    pub file: String,
+    /// The rest is empty when the file could not be read.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    /// Offered to players.
+    pub on: bool,
+    /// People who play right now.
+    pub players: u32,
+    pub saved_bytes: u64,
+    /// Why it can't be played.
+    pub problem: Option<String>,
+}
+
 /// Settings that are only changed on the server itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -189,7 +222,7 @@ pub struct FixedSettings {
     pub web_listen_addr: String,
     /// The server was built with the web client.
     pub web_built: bool,
-    pub games_built: bool,
+    pub arcade_built: bool,
     pub own_certificate: bool,
     pub fingerprint: String,
     /// Why settings cannot be saved, if they cannot.
