@@ -3878,7 +3878,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -3886,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "bytes",
  "cc",
@@ -3907,7 +3907,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -3935,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-chicken"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "ashpd",
  "bytes",
@@ -3975,7 +3975,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-delta"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "flate2",
  "hex",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "ab_glyph",
  "bytes",
@@ -4049,7 +4049,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -4057,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-draw"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -4069,7 +4069,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "mumina-audio",
  "mumina-client-core",
@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-client"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "hex",
  "mumina-audio",
@@ -4106,7 +4106,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-server"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "mumina-chicken",
  "mumina-crypto",
@@ -4125,7 +4125,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-games-ui"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "image",
  "mumina-chicken",
@@ -4135,7 +4135,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4150,7 +4150,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-photo"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -4159,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "bytes",
  "ciborium",
@@ -4169,7 +4169,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-racing"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "mumina-protocol",
  "serde",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4218,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4236,7 +4236,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4258,7 +4258,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "bytes",
  "cc",
@@ -4278,7 +4278,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "10.4.1"
+version = "10.5.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
