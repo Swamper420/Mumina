@@ -1,5 +1,7 @@
 //! Opens a picture upright.
 
+use std::io::{Read, SeekFrom};
+
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 
@@ -15,8 +17,7 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// A picture another decoder opened, for formats [`open`] does not know.
-    #[must_use]
+    #[cfg(test)]
     pub fn from_pixels(pixels: RgbaImage) -> Self {
         Self {
             pixels,
@@ -46,6 +47,23 @@ pub fn decode_upright<R: std::io::BufRead + std::io::Seek>(
     mut reader: ImageReader<R>,
     mut limits: image::Limits,
 ) -> image::ImageResult<(DynamicImage, Option<Vec<u8>>)> {
+    // `image` can only write AVIF, and knows just the most usual start of such a file.
+    if matches!(reader.format(), None | Some(ImageFormat::Avif)) {
+        let format = reader.format();
+        let mut file = reader.into_inner();
+        let start = file.stream_position()?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(64).read_to_end(&mut bytes)?;
+        if crate::avif::is_avif(&bytes) {
+            file.read_to_end(&mut bytes)?;
+            return crate::avif::open(&bytes, limits);
+        }
+        file.seek(SeekFrom::Start(start))?;
+        reader = ImageReader::new(file);
+        if let Some(format) = format {
+            reader.set_format(format);
+        }
+    }
     reader.limits(limits.clone());
     let mut decoder = reader.into_decoder()?;
     limits.reserve(decoder.total_bytes())?;
@@ -56,7 +74,7 @@ pub fn decode_upright<R: std::io::BufRead + std::io::Seek>(
     Ok((image, icc))
 }
 
-/// Decode PNG, JPEG, WebP or BMP, the right way up.
+/// Decode PNG, JPEG, WebP, AVIF or BMP, the right way up.
 pub fn open(bytes: &[u8], limits: image::Limits) -> Result<Picture, PhotoError> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -75,7 +93,8 @@ pub fn open(bytes: &[u8], limits: image::Limits) -> Result<Picture, PhotoError> 
 pub fn can_edit(mime: &str, start: &[u8]) -> bool {
     let has = |what: &[u8]| start.windows(what.len()).any(|w| w == what);
     match mime.to_ascii_lowercase().as_str() {
-        "image/jpeg" | "image/jpg" | "image/bmp" | "image/avif" => true,
+        "image/jpeg" | "image/jpg" | "image/bmp" => true,
+        "image/avif" => !crate::avif::is_animated(start),
         "image/png" => !has(b"acTL"),
         "image/webp" => {
             !(start.get(12..16) == Some(b"VP8X") && start.get(20).is_some_and(|f| f & 2 != 0))

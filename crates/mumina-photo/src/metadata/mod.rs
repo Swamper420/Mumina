@@ -5,7 +5,7 @@
 //! Colour profiles and the "turn me" note stay, because the picture would look different
 //! without them.
 
-mod bmff;
+pub(crate) mod bmff;
 mod exif;
 mod jpeg;
 mod png;

@@ -51,7 +51,7 @@ Mumina is a private, self-hosted VoIP and persistent messaging application built
 │   ├── mumina-racing/             # Pure driving simulation, circuit geometry and course/car pixel renderer (`render/`)
 │   ├── mumina-draw/               # Pure Draw & Guess: game engine, word matcher, canvas rasterizer, selection and input smoothing
 │   ├── mumina-chicken/            # Pure pet-chicken rules: types, moves, stats, battle engine, hats, pixel-art sprites, procedural sounds (`sfx/`), roaming simulation
-│   ├── mumina-photo/              # Pure photo editing: steps, painter, gestures, and removal of hidden data from photos and videos (NO tokio/GUI)
+│   ├── mumina-photo/              # Pure photo editing: steps, painter, gestures, AVIF decoding, and removal of hidden data from photos and videos (NO tokio/GUI)
 │   ├── mumina-crypto/             # Ed25519 identity, TOFU fingerprint utils, XChaCha20-Poly1305 AEAD
 │   ├── mumina-audio/              # RT-safe audio engine: cpal, ringbuf, resampler, Denoiser trait (DPDFNet), VAD, Opus, jitter buffer, mixer
 │   ├── mumina-video/              # Screen capture (Wayland portal/PipeWire, X11, DXGI/GDI, Synthetic), runtime-loaded FFmpeg H.264 HW encode/decode shim, FFmpeg media-file demux/decode for chat attachments, video converter (`convert/`); still-image JPEG encoder (NO net/tokio/GUI)
@@ -94,7 +94,7 @@ mumina-net → mumina-protocol, mumina-crypto
 mumina-session → mumina-net, mumina-protocol, mumina-crypto
 mumina-server → mumina-net, mumina-protocol, mumina-crypto
 mumina-audio, mumina-video → mumina-protocol
-mumina-photo     (leaf: image, ab_glyph — NO tokio, NO Slint)
+mumina-photo     (leaf: image, ab_glyph, rav1d — NO tokio, NO Slint)
 mumina-client-core → mumina-session, mumina-audio (devices), mumina-video, mumina-photo, net, crypto, protocol
 mumina-bot → mumina-session, mumina-audio (no default features), mumina-video, net, crypto, protocol
 apps/desktop → mumina-client-core, mumina-protocol, mumina-update, mumina-desktop-ui, Slint

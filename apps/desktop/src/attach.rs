@@ -352,12 +352,12 @@ pub fn send_with_attachment(app: &Rc<MainPresenter>, mut message: delivery::Outg
 fn pump_thumbs(app: &Rc<MainPresenter>) {
     const DECODED_BUDGET: u64 = 24 * 1024 * 1024;
     loop {
-        let (id, kind, epoch, server) = {
+        let (id, kind, original, epoch, server) = {
             let mut st = app.model.chat.conversation_mut();
             let Some(id) = st.chat.thumbs.next() else {
                 return;
             };
-            let Some(kind) = st.chat.thumb_kind(&id) else {
+            let Some((kind, original)) = st.chat.thumb_kind(&id) else {
                 st.chat.thumbs.cancel(&id);
                 continue;
             };
@@ -366,7 +366,7 @@ fn pump_thumbs(app: &Rc<MainPresenter>) {
                 .as_deref()
                 .map(crate::thumb_cache::server_key)
                 .unwrap_or_default();
-            (id, kind, st.chat.epoch, server)
+            (id, kind, original, st.chat.epoch, server)
         };
         let ctrl = app.ctrl();
         let media_id = id.clone();
@@ -378,8 +378,15 @@ fn pump_thumbs(app: &Rc<MainPresenter>) {
                 } else {
                     (320, 240)
                 };
+                if original
+                    && let Ok(picture) = pixels::download_inline(&ctrl, &media_id, w, h).await
+                {
+                    return Ok(picture);
+                }
                 match crate::thumb_cache::preview(&ctrl, &server, &media_id, w, h).await {
-                    Err(_) if kind == 1 => pixels::download_inline(&ctrl, &media_id, w, h).await,
+                    Err(_) if kind == 1 && !original => {
+                        pixels::download_inline(&ctrl, &media_id, w, h).await
+                    }
                     other => other,
                 }
             },

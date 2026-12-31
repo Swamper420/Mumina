@@ -6,6 +6,7 @@
 //! - [`editor`] turns pointer movements into changes, for any UI on top.
 //! - [`source`] opens a picture upright, and [`output`] writes the result.
 
+pub mod avif;
 pub mod document;
 pub mod editor;
 pub mod metadata;

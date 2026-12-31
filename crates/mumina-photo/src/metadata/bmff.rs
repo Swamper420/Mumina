@@ -21,11 +21,11 @@ const XMP_UUID: [u8; 16] = [
 ];
 
 #[derive(Clone, Copy)]
-struct BoxAt {
-    kind: [u8; 4],
-    kind_at: u64,
-    body: u64,
-    end: u64,
+pub(crate) struct BoxAt {
+    pub kind: [u8; 4],
+    pub kind_at: u64,
+    pub body: u64,
+    pub end: u64,
 }
 
 /// What to overwrite so that nothing hidden is left: Exif, XMP and the video of a picture. For a
@@ -132,7 +132,7 @@ fn film<R: Read + Seek>(
     Ok(())
 }
 
-fn child<R: Read + Seek>(
+pub(crate) fn child<R: Read + Seek>(
     file: &mut R,
     parent: &BoxAt,
     kind: &[u8; 4],
@@ -257,41 +257,10 @@ fn picture_items<R: Read + Seek>(
     if hidden.is_empty() {
         return Ok(());
     }
-    let Some(locations) = child(file, &inner, b"iloc")? else {
-        return Ok(());
-    };
-    let data = read(file, locations.body, locations.end)?;
-    let inline = child(file, &inner, b"idat")?.map(|b| b.body);
-    let mut at = Cursor { data: &data, at: 0 };
-    let version = at.num(1)?;
-    at.num(3)?;
-    let sizes = at.num(2)?;
-    let width = |shift: u32| (sizes >> shift & 0xf) as usize;
-    let (offset_len, length_len, base_len) = (width(12), width(8), width(4));
-    let index_len = if version > 0 { width(0) } else { 0 };
-    let count = at.num(if version < 2 { 2 } else { 4 })?;
-    for _ in 0..count {
-        let id = at.num(if version < 2 { 2 } else { 4 })?;
-        let method = if version > 0 { at.num(2)? & 0xf } else { 0 };
-        at.num(2)?; // which file: always this one
-        let base = at.num(base_len)?;
-        let extents = at.num(2)?;
-        for _ in 0..extents {
-            at.num(index_len)?;
-            let offset = at.num(offset_len)?;
-            let len = at.num(length_len)?;
-            let start = match method {
-                0 => 0,
-                1 => inline.ok_or_else(broken)?,
-                _ => continue,
-            };
-            if hidden.iter().any(|&h| u64::from(h) == id) && len > 0 {
-                let from = start
-                    .checked_add(base)
-                    .and_then(|n| n.checked_add(offset))
-                    .ok_or_else(broken)?;
-                patches.push(Patch::Zero(from, len));
-            }
+    for (id, extents) in item_extents(file, &inner)? {
+        if hidden.contains(&id) {
+            let used = extents.into_iter().filter(|&(_, len)| len > 0);
+            patches.extend(used.map(|(from, len)| Patch::Zero(from, len)));
         }
     }
     let file_end = file.seek(SeekFrom::End(0))?;
@@ -305,13 +274,63 @@ fn picture_items<R: Read + Seek>(
     Ok(())
 }
 
-struct Cursor<'a> {
-    data: &'a [u8],
-    at: usize,
+/// An item of a picture, then offset and length of each of its parts.
+pub(crate) type Extents = (u32, Vec<(u64, u64)>);
+
+/// Where the items of a picture lie in the file.
+pub(crate) fn item_extents<R: Read + Seek>(
+    file: &mut R,
+    inner: &BoxAt,
+) -> io::Result<Vec<Extents>> {
+    let Some(locations) = child(file, inner, b"iloc")? else {
+        return Ok(Vec::new());
+    };
+    let data = read(file, locations.body, locations.end)?;
+    let inline = child(file, inner, b"idat")?.map(|b| b.body);
+    let mut at = Cursor { data: &data, at: 0 };
+    let version = at.num(1)?;
+    at.num(3)?;
+    let sizes = at.num(2)?;
+    let width = |shift: u32| (sizes >> shift & 0xf) as usize;
+    let (offset_len, length_len, base_len) = (width(12), width(8), width(4));
+    let index_len = if version > 0 { width(0) } else { 0 };
+    let id_len = if version < 2 { 2 } else { 4 };
+    let count = at.num(id_len)?;
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let id = at.num(id_len)? as u32;
+        let method = if version > 0 { at.num(2)? & 0xf } else { 0 };
+        at.num(2)?; // which file: always this one
+        let base = at.num(base_len)?;
+        let extents = at.num(2)?;
+        let mut parts = Vec::new();
+        for _ in 0..extents {
+            at.num(index_len)?;
+            let offset = at.num(offset_len)?;
+            let len = at.num(length_len)?;
+            let start = match method {
+                0 => 0,
+                1 => inline.ok_or_else(broken)?,
+                _ => continue,
+            };
+            let from = start
+                .checked_add(base)
+                .and_then(|n| n.checked_add(offset))
+                .ok_or_else(broken)?;
+            parts.push((from, len));
+        }
+        items.push((id, parts));
+    }
+    Ok(items)
+}
+
+pub(crate) struct Cursor<'a> {
+    pub data: &'a [u8],
+    pub at: usize,
 }
 
 impl Cursor<'_> {
-    fn num(&mut self, len: usize) -> io::Result<u64> {
+    pub fn num(&mut self, len: usize) -> io::Result<u64> {
         let bytes = self
             .data
             .get(self.at..self.at + len)
@@ -322,7 +341,11 @@ impl Cursor<'_> {
     }
 }
 
-fn children<R: Read + Seek>(file: &mut R, mut at: u64, end: u64) -> io::Result<Vec<BoxAt>> {
+pub(crate) fn children<R: Read + Seek>(
+    file: &mut R,
+    mut at: u64,
+    end: u64,
+) -> io::Result<Vec<BoxAt>> {
     let mut out = Vec::new();
     while at.saturating_add(8) <= end {
         let head = read(file, at, at + 8)?;
@@ -355,7 +378,7 @@ fn children<R: Read + Seek>(file: &mut R, mut at: u64, end: u64) -> io::Result<V
     Ok(out)
 }
 
-fn read<R: Read + Seek>(file: &mut R, from: u64, to: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read<R: Read + Seek>(file: &mut R, from: u64, to: u64) -> io::Result<Vec<u8>> {
     let len = to
         .checked_sub(from)
         .filter(|n| *n <= MAX_TABLE)
@@ -383,6 +406,6 @@ fn be16(data: &[u8], at: usize) -> io::Result<u16> {
     Ok(u16::from_be_bytes([b[0], b[1]]))
 }
 
-fn broken() -> io::Error {
+pub(crate) fn broken() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "damaged file")
 }
