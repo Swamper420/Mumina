@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1798704310.2723687,
-    "seen": 1798705134.5337398,
-    "ast_hash": "a58ddd0718368c60ce2778602e146c74",
+    "mtime": 1798724734.5259252,
+    "seen": 1798724757.1246672,
+    "ast_hash": "f5b6a551af7237442114b70fcf3a7af4",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,11 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1798704310.2712562,
-    "seen": 1798704323.87253,
-    "ast_hash": "daffd3f446d14f50af475e70568dec53",
-    "semantic_hash": "daffd3f446d14f50af475e70568dec53",
-    "ast_empty": true
+    "mtime": 1798724734.5243368,
+    "seen": 1798724757.1238658,
+    "ast_hash": "9fe3923887217ad2035f2a9b2a417df2",
+    "semantic_hash": ""
   },
   "crates/mumina-audio/Cargo.toml": {
     "mtime": 1798559785.3748646,
@@ -217,9 +216,9 @@
     "semantic_hash": "3d307cad89f7b875fba4dc5336763608"
   },
   "docs/DEPLOYMENT.md": {
-    "mtime": 1798704310.2695465,
-    "seen": 1798705134.5337481,
-    "ast_hash": "07ba2b21017dc9d3852a41b50fbee0d4",
+    "mtime": 1798724641.2306836,
+    "seen": 1798724757.1246765,
+    "ast_hash": "0d66c23cead051a6817fce7c21d6de33",
     "semantic_hash": ""
   },
   "docs/release-notes/v0.1.0-alpha.1.md": {
@@ -1993,9 +1992,9 @@
     "semantic_hash": "a1c3d6121574352cb52453669d4dbba4"
   },
   "README.md": {
-    "mtime": 1798704144.2052553,
-    "seen": 1798705134.5337412,
-    "ast_hash": "10ecc9ec24b77c6df5cafdc2991db9b4",
+    "mtime": 1798723909.180208,
+    "seen": 1798724757.1246688,
+    "ast_hash": "491bd9d4b16960490d2728b9a5d8e9f7",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.13.0.md": {
@@ -3661,10 +3660,10 @@
     "semantic_hash": "1b1a50408b2e26210b6a7beae8e260b9"
   },
   "apps/desktop/src/fit/chat.rs": {
-    "mtime": 1798704144.2066875,
-    "seen": 1798704323.8752103,
-    "ast_hash": "22cb3e0523e86f1f046f1ab9fe10ff52",
-    "semantic_hash": "22cb3e0523e86f1f046f1ab9fe10ff52"
+    "mtime": 1798706879.7818055,
+    "seen": 1798724757.123953,
+    "ast_hash": "d3ccc7cc52af0371640d6a6bdb7f9aff",
+    "semantic_hash": ""
   },
   "apps/web/js/channels.js": {
     "mtime": 1798546352.82441,
@@ -5168,17 +5167,16 @@
     "semantic_hash": "1978f8a66bb50e2f3a45fd59221286fa"
   },
   "site/script.js": {
-    "mtime": 1798671965.2509089,
-    "seen": 1798704323.9025989,
-    "ast_hash": "511a8f6cf9163a0c74bd406d21e59988",
-    "semantic_hash": "511a8f6cf9163a0c74bd406d21e59988"
+    "mtime": 1798723909.1801176,
+    "seen": 1798724757.124665,
+    "ast_hash": "a3938204bf3f49ff5ef980f0a59169c0",
+    "semantic_hash": ""
   },
   "site/style.css": {
-    "mtime": 1798697710.4990118,
-    "seen": 1798704323.902615,
-    "ast_hash": "42da7f238abc1e5e85e52b2c05b81eca",
-    "semantic_hash": "42da7f238abc1e5e85e52b2c05b81eca",
-    "ast_empty": true
+    "mtime": 1798724590.4872293,
+    "seen": 1798724757.1246662,
+    "ast_hash": "178eb1ec832bb9daa12d485a47f7bb9e",
+    "semantic_hash": ""
   },
   "docs/release-notes/v10.1.0.md": {
     "mtime": 1798593983.0966718,
@@ -5187,9 +5185,9 @@
     "semantic_hash": ""
   },
   "site/index.html": {
-    "mtime": 1798704144.2164824,
-    "seen": 1798705134.5338504,
-    "ast_hash": "8e134cdb5aa7516fb1e6433157be3393",
+    "mtime": 1798724573.982188,
+    "seen": 1798724757.1247945,
+    "ast_hash": "308f5e938b4c267fc3cfa4f93d03a102",
     "semantic_hash": ""
   },
   "site/assets/carbon.svg": {
@@ -5198,34 +5196,10 @@
     "ast_hash": "f7cfb44ff72c334ca02f25f157dc9bbf",
     "semantic_hash": ""
   },
-  "site/assets/desktop.png": {
-    "mtime": 1798704980.4563415,
-    "seen": 1798705134.534016,
-    "ast_hash": "40acbf4e477de0f885e90e92fe15fa1c",
-    "semantic_hash": ""
-  },
-  "site/assets/files.png": {
-    "mtime": 1798594667.4178627,
-    "seen": 1798595968.977208,
-    "ast_hash": "ea9a374fcf0b077cbaaea3950743df83",
-    "semantic_hash": ""
-  },
   "site/assets/logo.svg": {
     "mtime": 1798697717.4355006,
     "seen": 1798698203.0588048,
     "ast_hash": "59994282aa4ae9cb6d2ccc1218205bb1",
-    "semantic_hash": ""
-  },
-  "site/assets/mobile.png": {
-    "mtime": 1798704979.8266299,
-    "seen": 1798705134.5340326,
-    "ast_hash": "77bcb16f07047556bbe3a8a15fc57835",
-    "semantic_hash": ""
-  },
-  "site/assets/music.png": {
-    "mtime": 1798594667.4188626,
-    "seen": 1798595968.97722,
-    "ast_hash": "8e32a8b8d5d37fc81703fa209e6c0509",
     "semantic_hash": ""
   },
   "apps/desktop/src/fit/readme/heart.svg": {
@@ -5238,18 +5212,6 @@
     "mtime": 1798595442.0514843,
     "seen": 1798595968.9771264,
     "ast_hash": "9282b8232cd05c37b5d4c0aafb52662e",
-    "semantic_hash": ""
-  },
-  "site/assets/chickens.png": {
-    "mtime": 1798698418.0706742,
-    "seen": 1798698594.600289,
-    "ast_hash": "5ebe6a410c21c4066ed86d3fdddffd78",
-    "semantic_hash": ""
-  },
-  "site/assets/draw.png": {
-    "mtime": 1798698224.6478379,
-    "seen": 1798698594.6002905,
-    "ast_hash": "4d3a1a5e9343c7c0aee86b852e6c9d03",
     "semantic_hash": ""
   },
   "site/assets/icons/arrow-left.svg": {
@@ -5334,18 +5296,6 @@
     "mtime": 1798698035.492557,
     "seen": 1798698203.058802,
     "ast_hash": "2d8ab8a7eea00b4a2ea46e2385ff5774",
-    "semantic_hash": ""
-  },
-  "site/assets/nordschleife.png": {
-    "mtime": 1798698245.8293302,
-    "seen": 1798698594.6003087,
-    "ast_hash": "d23a93993c21d0a6e0621108d5aa9f37",
-    "semantic_hash": ""
-  },
-  "site/assets/sharing.png": {
-    "mtime": 1798698302.7676055,
-    "seen": 1798698594.6003108,
-    "ast_hash": "4082c7a94bf5f62f2fe24ec42d6821b3",
     "semantic_hash": ""
   },
   "crates/mumina-bot/src/music/preview_cache.rs": {
@@ -6326,24 +6276,6 @@
     "ast_hash": "21998004403daa0b7d9c7715a8834def",
     "semantic_hash": ""
   },
-  "site/assets/photo-editor.png": {
-    "mtime": 1798698241.152116,
-    "seen": 1798698594.6003091,
-    "ast_hash": "c2890aabc7eff33bf735352e6a123e7d",
-    "semantic_hash": ""
-  },
-  "site/assets/server.png": {
-    "mtime": 1798698245.2634795,
-    "seen": 1798698594.60031,
-    "ast_hash": "3d52f57be828bf8d14859e1211c77c70",
-    "semantic_hash": ""
-  },
-  "site/assets/video-editor.png": {
-    "mtime": 1798698242.8851454,
-    "seen": 1798698594.6003115,
-    "ast_hash": "049fec2c343dcb6c5dacae75cb30f391",
-    "semantic_hash": ""
-  },
   "apps/desktop/src/editors.rs": {
     "mtime": 1798697079.7133813,
     "seen": 1798704323.8745067,
@@ -6675,10 +6607,10 @@
     "semantic_hash": "e5e9f6072a35dd5bf1c8154f9ad47b1f"
   },
   "crates/mumina-arcade-host/src/lib.rs": {
-    "mtime": 1798704144.209625,
-    "seen": 1798704323.8805661,
-    "ast_hash": "546098af93dd56716d2a943566463ffb",
-    "semantic_hash": "546098af93dd56716d2a943566463ffb"
+    "mtime": 1798710170.1814086,
+    "seen": 1798724757.1241071,
+    "ast_hash": "e56ab076a01fb1934c1f763bfd5894e6",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-host/src/limits.rs": {
     "mtime": 1798704144.2096655,
@@ -7017,15 +6949,153 @@
     "semantic_hash": ""
   },
   "docs/adr/0027-arcade-plugins.md": {
-    "mtime": 1798704310.2703915,
-    "seen": 1798705134.5337708,
-    "ast_hash": "e806338c601c0ee79e9ee4dc3a56c8a2",
+    "mtime": 1798710170.1812599,
+    "seen": 1798724757.1247067,
+    "ast_hash": "38da2fc1f5a1a4e03fc36f924eebf00c",
     "semantic_hash": ""
   },
   "docs/release-notes/v10.6.0.md": {
     "mtime": 1798704310.2733529,
     "seen": 1798705134.533796,
     "ast_hash": "80cbb772a244700858bc759095303d85",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v10.6.1.md": {
+    "mtime": 1798724734.526159,
+    "seen": 1798724757.1247358,
+    "ast_hash": "9dd6289382bad7dd14ae2a1784872aef",
+    "semantic_hash": ""
+  },
+  "site/assets/chickens.webp": {
+    "mtime": 1798723842.617668,
+    "seen": 1798724757.1249635,
+    "ast_hash": "458b7a20ec627ccd820bc916f94097c7",
+    "semantic_hash": ""
+  },
+  "site/assets/desktop.webp": {
+    "mtime": 1798723842.9306755,
+    "seen": 1798724757.1249642,
+    "ast_hash": "3b5bc2fa66120e0c66d028d03594f3f3",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-day.webp": {
+    "mtime": 1798723841.5306423,
+    "seen": 1798724757.1249652,
+    "ast_hash": "ee0b4a6e40f2db6ec06fedd7b215314b",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-kill.webp": {
+    "mtime": 1798723842.5576665,
+    "seen": 1798724757.124966,
+    "ast_hash": "05d37515be366278586bf684c15cdcc9",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-missile.webp": {
+    "mtime": 1798723842.3716621,
+    "seen": 1798724757.1249666,
+    "ast_hash": "c8b18c804457d1f0b3121bb4aa3d1601",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-night.webp": {
+    "mtime": 1798723841.983653,
+    "seen": 1798724757.124967,
+    "ast_hash": "ea1d9aec00bed43c70b4322b4e9177e2",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-storm.webp": {
+    "mtime": 1798723842.1826577,
+    "seen": 1798724757.124968,
+    "ast_hash": "1c4d3cb0fbdb5e364a7e5bf6e86e2437",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-sunset.webp": {
+    "mtime": 1798723841.765648,
+    "seen": 1798724757.1249688,
+    "ast_hash": "be5373fd70ab8b00798b9445885a09b7",
+    "semantic_hash": ""
+  },
+  "site/assets/draw.webp": {
+    "mtime": 1798723843.0076773,
+    "seen": 1798724757.1249695,
+    "ast_hash": "17aa09ec03b5a3aadb42a4c93b7d1bef",
+    "semantic_hash": ""
+  },
+  "site/assets/files.webp": {
+    "mtime": 1798723843.3976865,
+    "seen": 1798724757.1249702,
+    "ast_hash": "47319c7aa9cdc229ab2160d76af1437b",
+    "semantic_hash": ""
+  },
+  "site/assets/icons/pause.svg": {
+    "mtime": 1798723909.1661541,
+    "seen": 1798724757.1249812,
+    "ast_hash": "436d29018207f7e065a08b45f772b3db",
+    "semantic_hash": ""
+  },
+  "site/assets/icons/play.svg": {
+    "mtime": 1798723909.1660764,
+    "seen": 1798724757.124983,
+    "ast_hash": "9e066f869a876b159bd0810bbd8d0dbb",
+    "semantic_hash": ""
+  },
+  "site/assets/mobile.webp": {
+    "mtime": 1798723843.587691,
+    "seen": 1798724757.1249886,
+    "ast_hash": "0451fbedfc1b05f84d9fd8c0530e59e2",
+    "semantic_hash": ""
+  },
+  "site/assets/music.webp": {
+    "mtime": 1798723843.9566998,
+    "seen": 1798724757.1249895,
+    "ast_hash": "e907cd5e05a190b5aef3c6b96ca77ad5",
+    "semantic_hash": ""
+  },
+  "site/assets/nordschleife.webp": {
+    "mtime": 1798723844.091703,
+    "seen": 1798724757.1249902,
+    "ast_hash": "eeeb69ebbd5935370aac1e83afaf02f8",
+    "semantic_hash": ""
+  },
+  "site/assets/photo-editor.webp": {
+    "mtime": 1798723844.2697072,
+    "seen": 1798724757.1249907,
+    "ast_hash": "918ba5de738b97515305cf050b40ec23",
+    "semantic_hash": ""
+  },
+  "site/assets/server.webp": {
+    "mtime": 1798723844.4117105,
+    "seen": 1798724757.1249914,
+    "ast_hash": "3c50915a1fb168dab10644f781af0713",
+    "semantic_hash": ""
+  },
+  "site/assets/sharing.webp": {
+    "mtime": 1798723844.686717,
+    "seen": 1798724757.1249924,
+    "ast_hash": "062c31b7604b8503a6318078800183c2",
+    "semantic_hash": ""
+  },
+  "site/assets/social.jpg": {
+    "mtime": 1798723844.9557235,
+    "seen": 1798724757.1249928,
+    "ast_hash": "4890fcc0c01a61bb00e3c4d938205731",
+    "semantic_hash": ""
+  },
+  "site/assets/video-editor.webp": {
+    "mtime": 1798723844.9007223,
+    "seen": 1798724757.1249936,
+    "ast_hash": "10a5e62810fcf63201c90294f112dcf7",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-av1.mp4": {
+    "mtime": 1798723841.166872,
+    "seen": 1798724757.1249943,
+    "ast_hash": "759b03ff641f976020c35f8592f957ed",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight.mp4": {
+    "mtime": 1798723828.638338,
+    "seen": 1798724757.124995,
+    "ast_hash": "7ec44289cb89514fdf548fe1c6534f04",
     "semantic_hash": ""
   }
 }
