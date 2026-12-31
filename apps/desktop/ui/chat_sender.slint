@@ -1,0 +1,142 @@
+// Who wrote a message: in a column beside it, or in a bar above it where the chat is narrow. The
+// topmost sender on screen follows along while their messages scroll by, until the next one pushes
+// them out.
+
+import { Theme } from "theme.slint";
+import { Badge, BadgeKind, GlassRim, TipArea } from "widgets.slint";
+import { ChatRow, Store } from "store.slint";
+
+/// Bot, pinned and mention emblems of a message.
+export component MessageBadges inherits HorizontalLayout {
+    in property <ChatRow> data;
+    in property <int> index;
+    in property <bool> small;
+    alignment: start;
+    spacing: 4px;
+    if root.data.bot: Badge {
+        kind: BadgeKind.bot;
+        small: root.small;
+    }
+    if root.data.pinned: Badge {
+        kind: BadgeKind.pinned;
+        small: root.small;
+        tip: Store.showing-pins ? "Show this message in chat" : "Pinned in this channel";
+        clickable: Store.showing-pins;
+        clicked => { Store.jump-message(root.index, false); }
+    }
+    if root.data.mentioned: Badge {
+        kind: BadgeKind.mention;
+        small: root.small;
+        tip: "This message mentions you";
+    }
+}
+
+export component SenderSide inherits Rectangle {
+    in property <ChatRow> data;
+    in property <int> index;
+    // Above the message instead of beside it.
+    in property <bool> stacked;
+    in property <length> available-width;
+    // Over the messages that scroll by under the bar.
+    in property <bool> covering;
+    in property <length> margin;
+    property <length> avatar-size: root.stacked ? 44px : 48px;
+    property <color> tone: root.data.own ? Theme.accent-self : Theme.text-accent;
+    property <string> who: root.data.nickname + (root.data.username != "" ? " (@" + root.data.username + ")" : "");
+    // Where the name starts.
+    out property <length> text-x: root.avatar-size + 10px;
+    width: root.stacked ? root.available-width : 160px;
+    // The same for everyone: rows rely on it to make room for the next sender.
+    height: root.avatar-size;
+
+    if root.covering: Rectangle {
+        x: -Theme.chat-padding;
+        y: -root.margin;
+        width: parent.width + 2 * Theme.chat-padding;
+        height: parent.height + 2 * root.margin;
+        background: Theme.surface;
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border-control;
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.avatar-size;
+        height: self.width;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: root.data.own ? Theme.accent-self : Theme.rim;
+        background: Theme.attachment;
+        if root.data.avatar.width > 0: Image {
+            source: root.data.avatar;
+            width: parent.width - 4px;
+            height: self.width;
+        }
+        if root.data.avatar.width == 0: Text {
+            text: root.data.initial;
+            color: root.tone;
+            font-size: 22px;
+            font-weight: 700;
+        }
+        GlassRim { radius: Theme.radius-md; }
+    }
+    VerticalLayout {
+        x: root.text-x;
+        y: 0px;
+        width: parent.width - self.x;
+        alignment: start;
+        spacing: 2px;
+        Text {
+            text: root.data.author;
+            color: root.tone;
+            font-size: Theme.chat-font-size;
+            font-weight: 700;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.data.time;
+                color: Theme.text-secondary;
+                font-size: Theme.chat-font-size-small;
+                vertical-alignment: center;
+                if !Theme.touch: TipArea {
+                    tip: root.data.sent;
+                }
+            }
+            MessageBadges {
+                horizontal-stretch: 1;
+                small: !root.stacked;
+                data: root.data;
+                index: root.index;
+            }
+        }
+    }
+    if !Theme.touch: TipArea {
+        y: 0px;
+        // Leaves the time and the badges to their own tips.
+        height: 22px;
+        tip: root.data.own ? root.who : "Mention " + root.who;
+        mouse-cursor: root.data.own ? default : pointer;
+        clicked => { root.mention(); }
+    }
+    if !Theme.touch: TipArea {
+        x: 0px;
+        y: 22px;
+        width: root.avatar-size;
+        height: root.avatar-size - 22px;
+        tip: root.data.own ? root.who : "Mention " + root.who;
+        mouse-cursor: root.data.own ? default : pointer;
+        clicked => { root.mention(); }
+    }
+
+    function mention() {
+        if !root.data.own {
+            Store.tag-message(root.index);
+            Store.mention(root.data.username != "" ? root.data.username : root.data.nickname);
+        }
+    }
+}

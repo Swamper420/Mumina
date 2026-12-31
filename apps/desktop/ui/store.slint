@@ -99,8 +99,12 @@ export struct ChatRow {
     body-emojis: [EmojiItem],
     emoji-only: bool,
     unread-divider: bool,
+    // Set on the first message of a day: "Today", "Tuesday, 29 December".
+    day: string,
     extra-attachments: [ExtraAttachment],
     avatar: image,
+    // Stands in for a missing avatar.
+    initial: string,
     nickname: string,
     // Empty until the sender was seen online.
     username: string,
@@ -110,6 +114,8 @@ export struct ChatRow {
     id: string,
     author: string,
     time: string,
+    // `time` with its date and seconds.
+    sent: string,
     body: string,
     // `body` with clickable links (see `src/links.rs`).
     rich: styled-text,

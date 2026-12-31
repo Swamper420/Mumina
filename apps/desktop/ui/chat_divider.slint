@@ -1,0 +1,30 @@
+// A line across the chat with a word in the middle: a new day, or where the unread messages start.
+
+import { Theme } from "theme.slint";
+
+component Line inherits Rectangle {
+    in property <color> tone;
+    horizontal-stretch: 1;
+    Rectangle {
+        height: 1px;
+        background: root.tone;
+    }
+}
+
+export component ChatDivider inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> tone: Theme.text-secondary;
+    in property <color> line: Theme.border-control.with-alpha(0.6);
+    padding-top: 4px;
+    padding-bottom: 6px;
+    spacing: 10px;
+    Line { tone: root.line; }
+    Text {
+        text: root.text;
+        color: root.tone;
+        font-size: Theme.chat-font-size-small;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Line { tone: root.line; }
+}

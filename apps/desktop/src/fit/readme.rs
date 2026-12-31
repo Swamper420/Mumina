@@ -76,6 +76,7 @@ fn message(author: &str, time: &str, body: &str) -> ChatRow {
     ChatRow {
         id: time.into(),
         author: author.into(),
+        initial: author[..1].into(),
         nickname: author.into(),
         avatar: face(author),
         time: time.into(),
@@ -139,6 +140,7 @@ fn stage(ui: &AppWindow) {
     s.set_messages(model([
         ChatRow {
             pinned: true,
+            day: "Yesterday".into(),
             ..message("Sam", "20:11", "Same cabin again next summer?")
         },
         ChatRow {

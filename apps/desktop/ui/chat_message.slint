@@ -1,10 +1,12 @@
-// One chat message row, including its sender header, body, attachments and actions.
+// One chat message row, including its sender, body, attachments and actions.
 
 import { AttachmentCard } from "chat_attachments.slint";
 
+import { ChatDivider } from "chat_divider.slint";
+import { SenderSide } from "chat_sender.slint";
 import { EmojiStrip } from "emoji.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, Badge, BadgeKind, CopyButton, GlassRim, Muted, TipArea } from "widgets.slint";
+import { AeroButton, CopyButton, GlassRim, Muted, TipArea } from "widgets.slint";
 import { ChatRow, Store } from "store.slint";
 
 export component MessageRow inherits Rectangle {
@@ -20,7 +22,50 @@ export component MessageRow inherits Rectangle {
     }
     property <string> first-row-id: root.index == 0 ? root.data.id : "";
     callback first-row-visible(string);
+
+    // Narrow chats, like on phones, have the sender above the message: there is more height to
+    // spare than width.
+    property <bool> stacked: root.width < 540px;
+    property <length> side-gap: 12px;
+    property <length> side-margin: 6px;
+    // Phones have no room for long words on buttons.
+    property <bool> tight: root.body-width < 300px;
+    property <length> full-width: root.width - 2 * Theme.chat-padding;
+    property <length> body-width: root.stacked ? root.full-width : root.full-width - side.width - root.side-gap;
+    // Distance from the top edge of the list to the row.
+    in property <length> top;
+    // The row at the top edge.
+    property <bool> at-top: root.top <= 0.5px && root.top + root.height > 0.5px;
+    // A bar that follows covers this much of the messages below it.
+    property <length> covered: root.stacked ? side.height + 2 * root.side-margin : 0px;
+    // The list asks the row it jumped to whether it ended up under the bar.
+    in property <int> reveal-tick;
+    in property <int> reveal-row;
+    callback uncover(length);
+    changed reveal-tick => {
+        if root.index == root.reveal-row && !root.data.header && root.top < root.covered {
+            root.uncover(root.covered - root.top);
+        }
+    }
+    // The next sender below the top edge, shared by all rows: only one is ever this close to it.
+    in-out property <int> next-sender;
+    in-out property <length> next-sender-y;
+    property <length> sender-near: root.data.header && root.top > 0.5px && root.top <= side.height + 2 * root.side-margin ? root.top : -1px;
+    changed sender-near => {
+        if root.sender-near > 0px {
+            root.next-sender = root.index;
+            root.next-sender-y = root.sender-near;
+        } else if root.next-sender == root.index {
+            root.next-sender = -1;
+            root.next-sender-y = -1px;
+        }
+    }
+    // Kept as a distance between rows, which scrolling doesn't change: the sender never lags behind.
+    property <length> next-offset: 1000000px;
+    property <length> next-distance: root.next-sender > root.index ? root.next-sender-y - root.top : 1000000px;
+    changed next-distance => { root.next-offset = root.next-distance; }
     init => {
+        root.next-offset = root.next-distance;
         if root.first-row-id != "" { root.first-row-visible(root.first-row-id); }
         root.want-chat-thumb();
     }
@@ -29,12 +74,23 @@ export component MessageRow inherits Rectangle {
     }
     changed preview-id => { root.want-chat-thumb(); }
     background: root.data.current-hit ? Theme.search-current : root.data.hit ? Theme.search-hit : Store.editing-index == root.index ? #2a4a6a50 : ta.has-hover || root.touch-selected ? Theme.row-hover : root.data.mentioned ? Theme.row-hover-accent : transparent;
+    // The sender who follows is drawn by the row at the top edge, over the rows after it.
+    out property <bool> on-top: root.stacked && root.at-top;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     // The content and the hover actions are children of this TouchArea: a parent TouchArea
     // stays hovered while the pointer is over a child, so moving onto the Copy/Edit/Delete
     // buttons (or the selectable text) no longer hides them before they can be clicked.
     property <bool> touch-selected: Theme.touch && Store.touch-row == root.data.id;
+    // Between messages: all the way across for a new sender, beside the sender for their next
+    // one. A new day and the unread messages have a line of their own.
+    if root.index > 0 && root.data.day == "" && !root.data.unread-divider: Rectangle {
+        x: root.data.header ? 0px : root.stacked ? Theme.chat-padding : side.x + side.width + root.side-gap;
+        y: 0px;
+        width: parent.width - self.x;
+        height: 1px;
+        background: Theme.border-control.with-alpha(root.data.header ? 0.75 : 0.35);
+    }
     ta := TouchArea {
         clicked => {
             if Theme.touch {
@@ -44,411 +100,380 @@ export component MessageRow inherits Rectangle {
         content := VerticalLayout {
             padding-left: Theme.chat-padding;
             padding-right: Theme.chat-padding;
-            padding-top: root.data.header ? 12px : 4px;
-            padding-bottom: 4px;
+            padding-top: root.data.header ? 10px : 5px;
+            padding-bottom: 5px;
             spacing: 5px;
-            if root.data.unread-divider: HorizontalLayout {
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 8px;
-                Rectangle {
+            if root.data.day != "": ChatDivider {
+                text: root.data.day;
+            }
+            if root.data.unread-divider: ChatDivider {
+                text: "NEW MESSAGES";
+                tone: Theme.accent-unread.brighter(40%);
+                line: Theme.accent-unread;
+            }
+            lane := HorizontalLayout {
+                // Room for the sender, who is drawn over the rows to be able to follow.
+                padding-top: root.stacked && root.data.header ? side.height + 6px : 0px;
+                if !root.stacked: Rectangle {
+                    width: side.width + root.side-gap;
+                    min-height: root.data.header ? side.height : 0px;
+                }
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    height: 1px;
-                    y: (parent.height - self.height) / 2;
-                    background: Theme.accent-unread;
-                }
-                Text {
-                    text: "NEW MESSAGES";
-                    color: Theme.accent-unread;
-                    font-size: Theme.chat-font-size-small;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 1px;
-                    y: (parent.height - self.height) / 2;
-                    background: Theme.accent-unread;
-                }
-            }
-            if root.data.header: HorizontalLayout {
-                spacing: 8px;
-                if root.data.avatar.width > 0: Rectangle {
-                    width: Theme.touch ? 34px : 28px;
-                    height: self.width;
-                    border-radius: Theme.radius-md;
-                    border-width: 1px;
-                    border-color: root.data.own ? Theme.accent-self : Theme.rim;
-                    background: Theme.attachment;
-                    Image {
-                        source: root.data.avatar;
-                        width: parent.width - 4px;
-                        height: self.width;
-                    }
-                    GlassRim { radius: Theme.radius-md; }
-                }
-                Text {
-                    text: root.data.author;
-                    color: root.data.own ? Theme.accent-self : Theme.text-accent;
-                    font-weight: 700;
-                    font-size: Theme.chat-font-size;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    if root.data.username != "" && !Theme.touch: TipArea {
-                        tip: "@" + root.data.username;
-                    }
-                }
-                if root.data.bot: Badge {
-                    kind: BadgeKind.bot;
-                }
-                if root.data.pinned: Badge {
-                    kind: BadgeKind.pinned;
-                    tip: Store.showing-pins ? "Show this message in chat" : "Pinned in this channel";
-                    clickable: Store.showing-pins;
-                    clicked => { Store.jump-message(root.index, false); }
-                }
-                if root.data.mentioned: Badge {
-                    kind: BadgeKind.mention;
-                    tip: "This message mentions you";
-                }
-                Text {
-                    text: root.data.time;
-                    color: ta.has-hover ? Theme.caption : Theme.text-secondary;
-                    font-size: Theme.chat-font-size-small;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-            }
-            if !root.data.deleted && root.data.reply != "": Text {
-                text: root.data.reply;
-                font-size: Theme.chat-font-size-small;
-                color: Theme.text-accent;
-                overflow: elide;
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { Store.jump-message(root.index, true); }
-                }
-            }
-            if root.data.deleted: Text {
-                text: "Message deleted";
-                color: Theme.text-secondary;
-                font-italic: true;
-                font-size: Theme.chat-font-size;
-            }
-            if !root.data.deleted && root.data.body != "" && !root.data.emoji-only: StyledText {
-                text: root.data.rich;
-                // On touchscreens, drag-selection would hijack ListView scrolling; touch users copy via the row actions.
-                selectable: !Theme.touch;
-                default-color: Theme.text;
-                default-font-size: Theme.chat-font-size;
-                link-color: Theme.text-accent;
-                selection-background-color: Theme.text-selection-bg;
-                selection-foreground-color: Theme.text-selection-fg;
-                link-clicked(url) => {
-                    Store.open-link(url);
-                }
-            }
-            if !root.data.deleted && root.data.body-emojis.length > 0: HorizontalLayout {
-                alignment: start;
-                spacing: root.data.emoji-only ? 6px : 4px;
-                padding-top: 2px;
-                padding-bottom: 2px;
-                for em in root.data.body-emojis: Rectangle {
-                    // Server emojis are 64x64: an emoji-only message shows them at full size (phones
-                    // shrink 5+ so a row still fits), mixed with text they stay inline (28-32px).
-                    width: root.data.emoji-only
-                        ? (Theme.touch && root.data.body-emojis.length > 4 ? 48px : 64px)
-                        : (Theme.touch ? 32px : 28px);
-                    height: self.width;
-                    Image {
-                        source: em.picture;
-                        width: parent.width;
-                        height: parent.height;
-                        image-fit: contain;
-                    }
-                    TipArea {
-                        tip: em.key;
-                    }
-                }
-            }
-            if !root.data.deleted && root.data.edited: HorizontalLayout {
-                alignment: start;
-                Rectangle {
-                    width: edited-lbl.preferred-width + 4px;
-                    height: edited-lbl.preferred-height + 2px;
-                    edited-lbl := Text {
-                        text: "(edited)";
-                        color: edited-ta.has-hover ? Theme.text-accent : Theme.text-secondary;
-                        font-size: Theme.chat-font-size-small;
-                        vertical-alignment: center;
-                    }
-                    edited-ta := TipArea {
-                        tip: "View edit history";
-                        mouse-cursor: pointer;
-                        clicked => {
-                            Store.open-edit-history(root.index);
+                    alignment: start;
+                    spacing: 5px;
+                    if !root.data.deleted && root.data.reply != "": Rectangle {
+                        height: reply-text.preferred-height + 8px;
+                        border-radius: Theme.radius-xs;
+                        background: reply-ta.has-hover ? Theme.row-hover-accent : Theme.card-tint;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            width: 3px;
+                            background: Theme.border-accent;
                         }
-                    }
-                }
-            }
-            if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
-                alignment: start;
-                Rectangle {
-                    min-height: Theme.touch ? 54px : 44px;
-                    min-width: 160px;
-                    preferred-width: 400px;
-                    border-width: 1px;
-                    border-radius: Theme.radius-sm;
-                    border-color: Theme.accent-live.with-alpha(0.5);
-                    background: Theme.accent-live.with-alpha(0.09);
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            Image {
-                                source: @image-url("icons/game.svg");
-                                width: 18px;
-                                height: 18px;
-                            }
-                        }
-                        Text {
-                            text: "Draw & Guess — join the game!";
-                            color: Theme.text;
-                            font-size: Theme.chat-font-size;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
+                        reply-text := Text {
+                            x: 11px;
+                            width: parent.width - 19px;
+                            text: root.data.reply;
+                            font-size: Theme.chat-font-size-small;
+                            color: Theme.text-accent;
                             overflow: elide;
                         }
-                        VerticalLayout {
-                            alignment: center;
-                            AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/game.svg");
-                                text: "Open";
+                        reply-ta := TipArea {
+                            tip: "Go to this message";
+                            mouse-cursor: pointer;
+                            clicked => { Store.jump-message(root.index, true); }
+                        }
+                    }
+                    if root.data.deleted: Text {
+                        text: "Message deleted";
+                        color: Theme.text-secondary;
+                        font-italic: true;
+                        font-size: Theme.chat-font-size;
+                    }
+                    if !root.data.deleted && root.data.body != "" && !root.data.emoji-only: StyledText {
+                        text: root.data.rich;
+                        // On touchscreens, drag-selection would hijack ListView scrolling; touch users copy via the row actions.
+                        selectable: !Theme.touch;
+                        default-color: Theme.text;
+                        default-font-size: Theme.chat-font-size;
+                        link-color: Theme.text-accent;
+                        selection-background-color: Theme.text-selection-bg;
+                        selection-foreground-color: Theme.text-selection-fg;
+                        link-clicked(url) => {
+                            Store.open-link(url);
+                        }
+                    }
+                    if !root.data.deleted && root.data.body-emojis.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: root.data.emoji-only ? 6px : 4px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        for em in root.data.body-emojis: Rectangle {
+                            // Server emojis are 64x64: an emoji-only message shows them at full size (phones
+                            // shrink 5+ so a row still fits), mixed with text they stay inline (28-32px).
+                            width: root.data.emoji-only
+                                ? (Theme.touch && root.data.body-emojis.length > 4 ? 48px : 64px)
+                                : (Theme.touch ? 32px : 28px);
+                            height: self.width;
+                            Image {
+                                source: em.picture;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: contain;
+                            }
+                            TipArea {
+                                tip: em.key;
+                            }
+                        }
+                    }
+                    if !root.data.deleted && root.data.edited: HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: edited-lbl.preferred-width + 4px;
+                            height: edited-lbl.preferred-height + 2px;
+                            edited-lbl := Text {
+                                text: "(edited)";
+                                color: edited-ta.has-hover ? Theme.text-accent : Theme.text-secondary;
+                                font-size: Theme.chat-font-size-small;
+                                vertical-alignment: center;
+                            }
+                            edited-ta := TipArea {
+                                tip: "View edit history";
+                                mouse-cursor: pointer;
                                 clicked => {
-                                    Store.open-game(root.data.game-channel);
+                                    Store.open-edit-history(root.index);
                                 }
                             }
                         }
                     }
-                }
-            }
-            if !root.data.deleted && root.data.thumb-state == 2 && (root.video-ready || !root.data.collapsed): HorizontalLayout {
-                alignment: start;
-                Rectangle {
-                    property <float> scale: clamp((root.width - 2 * Theme.chat-padding) / max(1px, root.data.thumb-width * 1px), 0, 1);
-                    width: root.video-ready ? min(root.width - 2 * Theme.chat-padding, max(300px, root.data.thumb-width * 1px)) : root.data.thumb-width * 1px * self.scale;
-                    height: max(root.video-ready ? 140px : 0px, root.data.thumb-height * 1px * self.scale);
-                    background: root.video-ready ? Theme.surface-media : transparent;
-                    border-width: 1px;
-                    border-color: img-ta.has-hover ? Theme.border-accent : Theme.rim;
-                    Image {
-                        source: root.data.thumb;
-                        width: max(0px, parent.width - 4px);
-                        height: max(0px, parent.height - 4px);
-                        image-fit: contain;
-                    }
-                    GlassRim { }
-                    img-ta := TipArea {
-                        tip: root.data.att-name + (root.data.att-kind == 2 ? " · click to play" : " · click to open");
-                        mouse-cursor: pointer;
-                        clicked => {
-                            Store.open-attachment(root.index);
-                        }
-                        // Keep the entire preview playable, with separate actions on the image.
-                        if root.video-ready: Rectangle {
-                            y: 0px;
-                            height: 56px;
-                            background: @linear-gradient(180deg, Theme.backdrop-deep, Theme.overlay-header-bottom);
-                            VerticalLayout {
-                                padding-top: 5px;
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                alignment: start;
+                    if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            min-height: Theme.touch ? 54px : 44px;
+                            min-width: 160px;
+                            preferred-width: 400px;
+                            border-width: 1px;
+                            border-radius: Theme.radius-sm;
+                            border-color: Theme.accent-live.with-alpha(0.5);
+                            background: Theme.accent-live.with-alpha(0.09);
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: @image-url("icons/game.svg");
+                                        width: 18px;
+                                        height: 18px;
+                                    }
+                                }
                                 Text {
-                                    text: root.data.att-name;
-                                    font-size: Theme.chat-font-size;
+                                    text: "Draw & Guess — join the game!";
                                     color: Theme.text;
+                                    font-size: Theme.chat-font-size;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
                                     overflow: elide;
                                 }
-                                Text {
-                                    text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                                    font-size: Theme.chat-font-size-small;
-                                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                        if root.video-ready: HorizontalLayout {
-                            y: parent.height - self.height;
-                            height: Theme.chat-button-height + 16px;
-                            padding: 8px;
-                            spacing: 8px;
-                            AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/play.svg");
-                                text: "Play";
-                                primary: true;
-                                clicked => { Store.open-attachment(root.index); }
-                            }
-                            if Store.can-watch-together: AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/party.svg");
-                                text: "Watch together";
-                                clicked => { Store.watch-together(root.index); }
-                            }
-                            Rectangle { horizontal-stretch: 1; }
-                            AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/download.svg");
-                                tip: "Save to Downloads";
-                                accessible-role: button;
-                                accessible-label: "Save video";
-                                clicked => { Store.save-attachment(root.index); }
-                            }
-                        }
-                        // Child of img-ta so it stays hovered while the pointer is on these buttons.
-                        if (img-ta.has-hover || root.touch-selected) && root.data.att-kind == 1: HorizontalLayout {
-                            x: parent.width - self.preferred-width - 4px;
-                            y: 4px;
-                            width: self.preferred-width;
-                            height: Theme.chat-button-height;
-                            spacing: 4px;
-                            AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/chevron-up.svg");
-                                tip: "Collapse preview";
-                                clicked => {
-                                    Store.toggle-collapse(root.index);
-                                }
-                            }
-                            AeroButton {
-                                roomy: true;
-                                icon: @image-url("icons/download.svg");
-                                tip: "Save to Downloads";
-                                clicked => {
-                                    Store.save-attachment(root.index);
+                                VerticalLayout {
+                                    alignment: center;
+                                    AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/game.svg");
+                                        text: "Open";
+                                        clicked => {
+                                            Store.open-game(root.data.game-channel);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
-            if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Rectangle {
-                width: min(parent.width - 2 * Theme.chat-padding, 280px);
-                height: 120px;
-                border-radius: 3px;
-                border-width: 1px;
-                border-color: Theme.rim;
-                background: Theme.attachment;
-                GlassRim { }
-                Muted {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    height: parent.height;
-                    text: "Loading " + root.data.att-name + "...";
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            if !root.data.deleted && !root.video-ready && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
-                alignment: start;
-                AttachmentCard {
-                    horizontal-stretch: Theme.touch ? 1 : 0;
-                    data: root.data;
-                    index: root.index;
-                }
-            }
-            if !root.data.deleted && root.data.extra-attachments.length > 0: VerticalLayout {
-                spacing: 6px;
-                for extra in root.data.extra-attachments: HorizontalLayout {
-                    alignment: start;
-                    Rectangle {
-                        height: Theme.touch ? 60px : 54px;
-                        min-width: 160px;
-                        preferred-width: 460px;
-                        border-width: 1px;
+                    if !root.data.deleted && root.data.thumb-state == 2 && (root.video-ready || !root.data.collapsed): HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            property <float> scale: clamp((root.body-width) / max(1px, root.data.thumb-width * 1px), 0, 1);
+                            width: root.video-ready ? min(root.body-width, max(300px, root.data.thumb-width * 1px)) : root.data.thumb-width * 1px * self.scale;
+                            height: max(root.video-ready ? 140px : 0px, root.data.thumb-height * 1px * self.scale);
+                            background: root.video-ready ? Theme.surface-media : transparent;
+                            border-width: 1px;
+                            border-color: img-ta.has-hover ? Theme.border-accent : Theme.rim;
+                            Image {
+                                source: root.data.thumb;
+                                width: max(0px, parent.width - 4px);
+                                height: max(0px, parent.height - 4px);
+                                image-fit: contain;
+                            }
+                            GlassRim { }
+                            img-ta := TipArea {
+                                tip: root.data.att-name + (root.data.att-kind == 2 ? " · click to play" : " · click to open");
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Store.open-attachment(root.index);
+                                }
+                                // Keep the entire preview playable, with separate actions on the image.
+                                if root.video-ready: Rectangle {
+                                    y: 0px;
+                                    height: 56px;
+                                    background: @linear-gradient(180deg, Theme.backdrop-deep, Theme.overlay-header-bottom);
+                                    VerticalLayout {
+                                        padding-top: 5px;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        alignment: start;
+                                        Text {
+                                            text: root.data.att-name;
+                                            font-size: Theme.chat-font-size;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
+                                            font-size: Theme.chat-font-size-small;
+                                            color: root.data.att-warning != "" ? Theme.text-warn : Theme.text;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                                if root.video-ready: HorizontalLayout {
+                                    y: parent.height - self.height;
+                                    height: Theme.chat-button-height + 16px;
+                                    padding: 8px;
+                                    spacing: 8px;
+                                    AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/play.svg");
+                                        text: "Play";
+                                        primary: true;
+                                        clicked => { Store.open-attachment(root.index); }
+                                    }
+                                    if Store.can-watch-together: AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/party.svg");
+                                        text: root.tight ? "Party" : "Watch together";
+                                        clicked => { Store.watch-together(root.index); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/download.svg");
+                                        tip: "Save to Downloads";
+                                        accessible-role: button;
+                                        accessible-label: "Save video";
+                                        clicked => { Store.save-attachment(root.index); }
+                                    }
+                                }
+                                // Child of img-ta so it stays hovered while the pointer is on these buttons.
+                                if (img-ta.has-hover || root.touch-selected) && root.data.att-kind == 1: HorizontalLayout {
+                                    x: parent.width - self.preferred-width - 4px;
+                                    y: 4px;
+                                    width: self.preferred-width;
+                                    height: Theme.chat-button-height;
+                                    spacing: 4px;
+                                    AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/chevron-up.svg");
+                                        tip: "Collapse preview";
+                                        clicked => {
+                                            Store.toggle-collapse(root.index);
+                                        }
+                                    }
+                                    AeroButton {
+                                        roomy: true;
+                                        icon: @image-url("icons/download.svg");
+                                        tip: "Save to Downloads";
+                                        clicked => {
+                                            Store.save-attachment(root.index);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Rectangle {
+                        width: min(root.body-width, 280px);
+                        height: 120px;
                         border-radius: 3px;
+                        border-width: 1px;
                         border-color: Theme.rim;
                         background: Theme.attachment;
                         GlassRim { }
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            VerticalLayout {
-                                alignment: center;
-                                Image {
-                                    source: extra.kind == 1 ? @image-url("icons/image.svg") : extra.kind == 2 ? @image-url("icons/video-file.svg") : extra.kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                                    width: 18px;
-                                    height: 18px;
-                                }
-                            }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                Text {
-                                    text: extra.name;
-                                    color: Theme.text;
-                                    font-size: Theme.chat-font-size;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: extra.size + (extra.warning != "" ? " · " + extra.warning : "");
-                                    color: extra.warning != "" ? Theme.text-warn : Theme.text-secondary;
-                                    font-size: Theme.chat-font-size-small;
-                                    overflow: elide;
-                                }
-                            }
-                            if extra.kind == 1 || extra.kind == 2 || extra.kind == 3: VerticalLayout {
-                                alignment: center;
-                                AeroButton {
-                                    roomy: true;
-                                    icon: extra.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
-                                    text: extra.kind == 1 ? "Open" : "Play";
-                                    clicked => { Store.open-media(extra.media-id, extra.kind); }
-                                }
-                            }
-                            if (extra.kind == 2 || extra.kind == 3) && Store.can-watch-together: VerticalLayout {
-                                alignment: center;
-                                AeroButton {
-                                    roomy: true;
-                                    icon: @image-url("icons/party.svg");
-                                    text: "Party";
-                                    tip: "Watch together in your voice channel";
-                                    clicked => { Store.watch-media(extra.media-id); }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                AeroButton {
-                                    roomy: true;
-                                    icon: @image-url("icons/download.svg");
-                                    tip: "Save to Downloads";
-                                    clicked => { Store.save-media(extra.media-id); }
+                        Muted {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text: "Loading " + root.data.att-name + "...";
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if !root.data.deleted && !root.video-ready && root.data.att-kind != 0 && (root.data.att-kind != 1 || root.data.collapsed || root.data.thumb-state == 3 || root.data.thumb-state == 0): HorizontalLayout {
+                        alignment: start;
+                        AttachmentCard {
+                            horizontal-stretch: Theme.touch ? 1 : 0;
+                            data: root.data;
+                            index: root.index;
+                        }
+                    }
+                    if !root.data.deleted && root.data.extra-attachments.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        for extra in root.data.extra-attachments: HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                height: Theme.touch ? 60px : 54px;
+                                min-width: 160px;
+                                preferred-width: 460px;
+                                border-width: 1px;
+                                border-radius: 3px;
+                                border-color: Theme.rim;
+                                background: Theme.attachment;
+                                GlassRim { }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: extra.kind == 1 ? @image-url("icons/image.svg") : extra.kind == 2 ? @image-url("icons/video-file.svg") : extra.kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                                            width: 18px;
+                                            height: 18px;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Text {
+                                            text: extra.name;
+                                            color: Theme.text;
+                                            font-size: Theme.chat-font-size;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: extra.size + (extra.warning != "" ? " · " + extra.warning : "");
+                                            color: extra.warning != "" ? Theme.text-warn : Theme.text-secondary;
+                                            font-size: Theme.chat-font-size-small;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if extra.kind == 1 || extra.kind == 2 || extra.kind == 3: VerticalLayout {
+                                        alignment: center;
+                                        AeroButton {
+                                            roomy: true;
+                                            icon: extra.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
+                                            text: root.tight ? "" : extra.kind == 1 ? "Open" : "Play";
+                                            clicked => { Store.open-media(extra.media-id, extra.kind); }
+                                        }
+                                    }
+                                    if (extra.kind == 2 || extra.kind == 3) && Store.can-watch-together: VerticalLayout {
+                                        alignment: center;
+                                        AeroButton {
+                                            roomy: true;
+                                            icon: @image-url("icons/party.svg");
+                                            text: root.tight ? "" : "Party";
+                                            tip: "Watch together in your voice channel";
+                                            clicked => { Store.watch-media(extra.media-id); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AeroButton {
+                                            roomy: true;
+                                            icon: @image-url("icons/download.svg");
+                                            tip: "Save to Downloads";
+                                            clicked => { Store.save-media(extra.media-id); }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    if !root.data.deleted && root.data.reactions.length > 0: EmojiStrip {
+                        items: root.data.reactions;
+                        // Not above the open picker, where it would push the buttons away from the finger.
+                        show-who: root.touch-selected && Store.reaction-target != root.data.id;
+                        message-id: root.data.id;
+                    }
+                    if !root.data.deleted && Store.reaction-target == root.data.id: EmojiStrip {
+                        items: Store.emoji-choices;
+                        message-id: root.data.id;
+                        picker: true;
+                    }
                 }
             }
-            if !root.data.deleted && root.data.reactions.length > 0: EmojiStrip {
-                items: root.data.reactions;
-                // Not above the open picker, where it would push the buttons away from the finger.
-                show-who: root.touch-selected && Store.reaction-target != root.data.id;
-                message-id: root.data.id;
+            if root.stacked && root.touch-selected && !root.data.header: Text {
+                text: root.data.sent;
+                color: Theme.text-secondary;
+                font-size: Theme.chat-font-size-small;
+                overflow: elide;
             }
-            if !root.data.deleted && Store.reaction-target == root.data.id: EmojiStrip {
-                items: Store.emoji-choices;
-                message-id: root.data.id;
-                picker: true;
-            }
-            // Touch: inline action bar below the tapped message so it never overlaps author/timestamp.
+            // Touch: inline action bar below the tapped message, as wide as the row to fit every button.
             if Theme.touch && root.touch-selected && !root.data.deleted: HorizontalLayout {
                 padding-top: 4px;
                 padding-bottom: 2px;
@@ -509,6 +534,27 @@ export component MessageRow inherits Rectangle {
                     }
                 }
             }
+        }
+        side := SenderSide {
+            x: Theme.chat-padding;
+            y: root.at-top ? max(root.data.header ? lane.y : -1000000px, min(root.side-margin, root.next-offset + root.top - self.height - root.side-margin) - root.top) : lane.y;
+            // Beside a tapped message, its buttons need the place.
+            visible: root.data.header || (root.at-top && (root.stacked || !root.touch-selected));
+            data: root.data;
+            index: root.index;
+            stacked: root.stacked;
+            available-width: root.full-width;
+            covering: root.stacked && root.at-top && (!root.data.header || self.y > lane.y + 0.5px);
+            margin: root.side-margin;
+        }
+        // Follow-up messages tell their own time, except where the sender may be passing by.
+        if !root.stacked && !root.data.header && !root.at-top && (ta.has-hover || root.touch-selected) && root.top > side.height + root.side-margin: Text {
+            x: side.x + side.text-x;
+            y: lane.y + 1px;
+            width: side.width - side.text-x;
+            text: root.data.time;
+            color: Theme.text-secondary;
+            font-size: Theme.chat-font-size-small;
         }
         if !Theme.touch && ta.has-hover && !root.data.deleted: HorizontalLayout {
             x: parent.width - self.preferred-width - 8px;

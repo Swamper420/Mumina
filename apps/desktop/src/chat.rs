@@ -33,7 +33,7 @@ mod search;
 #[cfg(feature = "games")]
 pub use rows::invite_body;
 pub(crate) use rows::update_thumb;
-pub use rows::{attachment_kind, format_bytes, format_time, render, strip_invite};
+pub use rows::{attachment_kind, format_bytes, format_time, refresh_days, render, strip_invite};
 pub use search::jump_to_message;
 
 #[derive(Default)]
@@ -111,6 +111,8 @@ pub struct ChatState {
     pub collapsed: HashSet<String>,
     /// Rendered row index -> message id.
     pub row_ids: Vec<i64>,
+    /// The day the rows' "Today" and "Yesterday" were written.
+    rendered_on: Option<jiff::civil::Date>,
     pub editing: Option<i64>,
     /// Message highlighted briefly after jumping from the Files browser.
     pub highlighted: Option<i64>,

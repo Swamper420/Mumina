@@ -78,6 +78,17 @@ export component ChatPane inherits Rectangle {
             root.prepend-id = "";
             root.stick = false;
             list.ensure-row-visible(root.row-req, ScrollBehavior.instant);
+            reveal.running = true;
+        }
+    }
+    // Once the list has jumped, the row may still be under the sender bar of a narrow chat.
+    property <int> reveal-tick;
+    reveal := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.reveal-tick += 1;
         }
     }
 
@@ -453,6 +464,8 @@ export component ChatPane inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
+                property <int> next-sender: -1;
+                property <length> next-sender-y;
                 width: parent.width;
                 height: parent.height;
                 scrolled => {
@@ -473,6 +486,13 @@ export component ChatPane inherits Rectangle {
                 for row[i] in Store.messages: MessageRow {
                     data: row;
                     index: i;
+                    top: self.y + list.content-y;
+                    z: self.on-top ? 1 : 0;
+                    reveal-tick: root.reveal-tick;
+                    reveal-row: root.row-req;
+                    uncover(distance) => { list.scroll-by(distance); }
+                    next-sender <=> list.next-sender;
+                    next-sender-y <=> list.next-sender-y;
                     first-row-visible(id) => { root.rendered-first-id = id; }
                 }
             }
@@ -693,6 +713,11 @@ export component ChatPane inherits Rectangle {
                             }
                             if e.text == Key.Tab && Store.emoji-autocomplete.length > 0 && !Store.emoji-picker-open {
                                 Store.insert-emoji(Store.emoji-autocomplete[0].key);
+                                return accept;
+                            }
+                            // The message box has the keyboard nearly always: let it scroll the chat too.
+                            if e.text == Key.PageUp || e.text == Key.PageDown {
+                                list.scroll-by((e.text == Key.PageUp ? 0.85 : -0.85) * list.visible-height);
                                 return accept;
                             }
                             if e.text == Key.Return && !e.modifiers.shift {

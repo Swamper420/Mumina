@@ -338,7 +338,7 @@ export component AttachmentCard inherits Rectangle {
             if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
                 roomy: true;
                 icon: @image-url("icons/party.svg");
-                text: "Watch together";
+                text: root.width < 330px ? "Party" : "Watch together";
                 clicked => {
                     Store.watch-together(root.index);
                 }

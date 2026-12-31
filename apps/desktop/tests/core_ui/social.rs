@@ -52,17 +52,17 @@ fn chat_social_actions() {
     ui.show().unwrap();
     let tap = |x, y| tap(&window, x, y);
     window.set_size(PhysicalSize::new(960, 560));
-    tap(330., 124.);
+    tap(500., 93.);
     assert_eq!(action.get(), "jump");
     ui.global::<Theme>().set_touch(true);
     window.set_size(PhysicalSize::new(390, 800));
     for (x, expected) in [(46., "reply"), (114., "pin")] {
         store.set_touch_row("1".into());
-        tap(x, 165.);
+        tap(x, 184.);
         assert_eq!(action.get(), expected);
     }
     store.set_touch_row("1".into());
-    tap(171., 165.);
+    tap(171., 184.);
     assert_eq!(store.get_composer(), "@nina.k ");
     window.dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
     assert_eq!(store.get_composer(), "@nina.k x");
@@ -118,9 +118,9 @@ fn server_emoji_picker() {
         let ss = ui.global::<SettingsState>();
         ss.set_open(false);
         if touch {
-            tap(40., 222.);
+            tap(40., 244.);
         } else {
-            tap(298., 225.);
+            tap(470., 198.);
         }
         assert_eq!(action.replace(""), "react");
         // Touch has no tooltips, so a tapped message spells out who reacted.

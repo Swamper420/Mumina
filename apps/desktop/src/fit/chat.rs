@@ -245,7 +245,241 @@ fn a_message_can_be_copied_from_its_hover_buttons() {
         .dispatch_event(WindowEvent::PointerMoved { position });
     screen.shot("chat-hover", w, h);
     assert!((580..750).step_by(8).any(|x| {
-        let row = (280, 320);
+        let row = (220, 340);
         screen.reaches(&copied, (x, x + 1), row)
     }));
+}
+
+fn scroll(screen: &Screen, (w, h): (u32, u32), delta_y: f32) {
+    screen.0.dispatch_event(WindowEvent::PointerScrolled {
+        position: LogicalPosition::new(w as f32 - 100., h as f32 / 2.),
+        delta_x: 0.,
+        delta_y,
+    });
+    screen.settle();
+}
+
+/// Two people take turns, with many short messages each: whoever wrote what is at the top edge
+/// has to be next to it, however far their first message is gone.
+fn sender_follows(touch: bool, width: u32) {
+    let (screen, ui, (_, h)) = open(touch);
+    let paint = |r, g, b| {
+        let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(48, 48);
+        pixels
+            .make_mut_slice()
+            .fill(slint::Rgba8Pixel::new(r, g, b, 255));
+        slint::Image::from_rgba8(pixels)
+    };
+    let faces = [paint(255, 0, 0), paint(0, 255, 0)];
+    let (each, count) = (9, 90);
+    ui.global::<Store>().set_messages(model((0..count).map(|i| {
+        ChatRow {
+            author: "Maximiliana (you)".into(),
+            avatar: faces[i / each % 2].clone(),
+            header: i % each == 0,
+            day: if i == 45 { "Yesterday" } else { "" }.into(),
+            pinned: i == 36,
+            reply: if i % 7 == 3 {
+                "\u{21a9} Sam \u{b7} What was it?"
+            } else {
+                ""
+            }
+            .into(),
+            ..row(i)
+        }
+    })));
+    let name = format!("chat-sender-{width}{}", if touch { "-touch" } else { "" });
+    screen.shot(&name, width, h);
+    // The height of each face in the column of the avatars, from the top edge of the list.
+    let top = if touch { 45 } else { 71 };
+    let left = if touch { 16 } else { 270 };
+    for step in 0..40 {
+        scroll(&screen, (width, h), 33.);
+        let frame = screen.shot(&format!("{name}-{step:02}"), width, h);
+        let tall = |channel: usize| {
+            let is_face = |y: u32| {
+                (left..left + 60).any(|x| {
+                    let p = &frame[((y * width + x) * 4) as usize..][..3];
+                    (0..3).all(|c| if c == channel { p[c] > 200 } else { p[c] < 60 })
+                })
+            };
+            (top..top + 130).filter(|&y| is_face(y)).count()
+        };
+        // Somebody is always there, at least with half a face while the next one pushes them out,
+        // which may have the line of a new day above it.
+        assert!(tall(0) + tall(1) > 18, "{name}: nobody at step {step}");
+    }
+}
+
+#[test]
+fn the_sender_follows_their_messages() {
+    sender_follows(false, 760);
+}
+
+#[test]
+fn the_sender_follows_their_messages_in_a_wide_window() {
+    sender_follows(false, 1100);
+}
+
+#[test]
+fn the_sender_follows_their_messages_on_a_phone() {
+    sender_follows(true, 390);
+}
+
+#[test]
+fn page_up_scrolls_the_chat_from_the_message_box() {
+    let (screen, ui, (w, h)) = open(false);
+    let store = ui.global::<Store>();
+    screen.shot("chat-page-end", w, h);
+    assert!(store.get_tail_visible());
+    store.set_composer_focus(store.get_composer_focus() + 1);
+    screen.settle();
+    let press = |key: slint::platform::Key| {
+        let text = SharedString::from(key);
+        screen
+            .0
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        screen.0.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(slint::platform::Key::PageUp);
+    screen.shot("chat-page-up", w, h);
+    assert!(!store.get_tail_visible());
+    press(slint::platform::Key::PageDown);
+    screen.shot("chat-page-down", w, h);
+    assert!(store.get_tail_visible());
+}
+
+#[test]
+fn clicking_the_sender_mentions_them() {
+    let (screen, ui, (w, h)) = open(false);
+    let store = ui.global::<Store>();
+    let (mentioned, raise) = flag();
+    store.on_tag_message(move |_| raise());
+    screen.shot("chat-sender-click", w, h);
+    assert!(screen.reaches(&mentioned, (290, 300), (150, 400)));
+    let text = store.get_composer();
+    assert!(text.contains("@Maximiliana"), "{text}");
+}
+
+/// Jumping there creates the rows anew, unlike scrolling.
+#[test]
+fn a_jump_leaves_no_sender_on_top_of_the_next() {
+    let (screen, ui, (_, h)) = open(false);
+    let red = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &[255, 0, 0, 255].repeat(48 * 48),
+        48,
+        48,
+    );
+    let store = ui.global::<Store>();
+    for (tall, w) in (0..12).flat_map(|tall| [(tall, 760), (tall, 1100)]) {
+        store.set_messages(model((0..8).map(|i| ChatRow {
+            avatar: slint::Image::from_rgba8(red.clone()),
+            reply: if i > 7 - tall % 6 { "\u{21a9} Sam" } else { "" }.into(),
+            pinned: i % 2 == 0,
+            unread_divider: tall > 5 && i == 7,
+            ..row(i)
+        })));
+        store.set_scroll_to_row(-1);
+        store.set_scroll_to_row(-2);
+        let frame = screen.shot(&format!("chat-jump-{tall:02}"), w, h);
+        // Every face is as tall as it should be, or cut off by the top edge.
+        let mut run = 0;
+        let mut faces = Vec::new();
+        for y in 71..h - 60 {
+            let p = &frame[((y * w + 300) * 4) as usize..][..3];
+            if p[0] > 200 && p[1] < 60 {
+                run += 1;
+            } else if run > 0 {
+                faces.push(std::mem::take(&mut run));
+            }
+        }
+        assert!(faces.len() > 2, "{tall}: {faces:?}");
+        assert!(
+            faces[1..].iter().all(|f| (36..=48).contains(f)) && faces[0] <= 48,
+            "{tall}: {faces:?}"
+        );
+    }
+}
+
+#[test]
+fn the_buttons_of_a_message_fit_a_small_phone() {
+    let (screen, ui, _) = open(true);
+    let (w, h) = (360, 720);
+    let store = ui.global::<Store>();
+    store.set_can_watch_together(true);
+    store.set_is_admin(true);
+    let video = |i, thumb_state| ChatRow {
+        att_kind: 2,
+        ..picture(i, thumb_state, false)
+    };
+    let extra = ExtraAttachment {
+        kind: 2,
+        name: "Another long name of a video.mp4".into(),
+        size: "3.4 MiB".into(),
+        media_id: "b".into(),
+        ..Default::default()
+    };
+    store.set_messages(model([
+        video(0, 2),
+        ChatRow {
+            extra_attachments: model([extra]),
+            header: false,
+            ..video(1, 3)
+        },
+        row(2),
+    ]));
+    store.set_touch_row("2".into());
+    let (deleted, raise) = flag();
+    store.on_ask_delete_message(move |_| raise());
+    let (saved, raise) = flag();
+    store.on_save_attachment(move |_| raise());
+    let (extra_saved, raise) = flag();
+    store.on_save_media(move |_| raise());
+    screen.shot("chat-small-phone", w, h);
+    let column = (300, 358);
+    assert!(screen.reaches(&extra_saved, column, (250, 560)));
+    assert!(screen.reaches(&saved, column, (60, 260)));
+    // Tapping around has picked other messages meanwhile. The buttons left of it would, too.
+    store.set_touch_row("2".into());
+    screen.shot("chat-small-phone-row", w, h);
+    assert!(screen.reaches(&deleted, (295, 320), (530, 570)));
+}
+
+/// The sender above a narrow chat hides what is under it, so a jump has to end below.
+fn jump_to_hits(touch: bool) {
+    let (screen, ui, (w, h)) = open(touch);
+    let store = ui.global::<Store>();
+    for hit in [15, 32, 7, 14] {
+        store.set_messages(model((0..40).map(|i| ChatRow {
+            header: i % 10 == 0,
+            current_hit: i == hit,
+            ..row(i)
+        })));
+        store.set_scroll_to_row(-1);
+        screen.settle();
+        store.set_scroll_to_row(i32::try_from(hit).unwrap());
+        screen.shot("chat-jump-hit", w, h);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let name = format!("chat-jump-hit-{hit}{}", if touch { "-touch" } else { "" });
+        let frame = screen.shot(&name, w, h);
+        // The highlight is the only yellow there is.
+        let x = w - 60;
+        let tall = (0..h)
+            .filter(|y| {
+                let p = &frame[((y * w + x) * 4) as usize..][..3];
+                p[0] > 60 && p[1] > 45 && p[2] < 40
+            })
+            .count();
+        assert!(tall >= 25, "{name}: only {tall} px of it can be seen");
+    }
+}
+
+#[test]
+fn a_jump_ends_below_the_sender() {
+    jump_to_hits(false);
+}
+
+#[test]
+fn a_jump_ends_below_the_sender_on_a_phone() {
+    jump_to_hits(true);
 }

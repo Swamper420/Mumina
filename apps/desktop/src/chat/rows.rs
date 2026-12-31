@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use mumina_client_core::{ChatMessageView, MediaCompatibility, check_media_compatibility};
 use slint::Model;
 
@@ -48,6 +48,7 @@ fn build_rows(chat: &mut ChatState, filter: bool) -> Vec<ChatRow> {
     let mut thumb_rows = std::collections::HashMap::<String, Vec<usize>>::new();
     let divider_after = chat.unread_divider_after;
     let mut divider_placed = false;
+    let today = today();
     for m in messages {
         if filter && !hits.contains(&m.id) {
             continue;
@@ -57,8 +58,10 @@ fn build_rows(chat: &mut ChatState, filter: bool) -> Vec<ChatRow> {
         if unread_divider {
             divider_placed = true;
         }
-        let header = starts_group(prev, m);
+        let day = new_day(prev, m);
+        let header = day.is_some() || starts_group(prev, m);
         let mut row = message_row(chat, m, header || unread_divider);
+        row.day = day_label(day, today);
         row.unread_divider = unread_divider;
         row.hit = hits.contains(&m.id);
         row.current_hit = current == Some(m.id) || chat.highlighted == Some(m.id);
@@ -74,7 +77,46 @@ fn build_rows(chat: &mut ChatState, filter: bool) -> Vec<ChatRow> {
     }
     chat.row_ids = ids;
     chat.thumb_rows = thumb_rows;
+    chat.rendered_on = Some(today);
     rows
+}
+
+/// "Today" is another day after midnight.
+pub fn refresh_days(app: &Rc<ChatPresenter>) {
+    let rendered_on = app.conversation().chat.rendered_on;
+    if rendered_on.is_some_and(|day| day != today()) {
+        render(app);
+    }
+}
+
+fn today() -> Date {
+    ZonedDateTime::now().date()
+}
+
+fn day_of(msg: &ChatMessageView) -> Option<Date> {
+    let sent = Timestamp::from_millisecond(msg.created_at_unix_ms).ok()?;
+    Some(sent.to_zoned_datetime(TimeZone::system()).date())
+}
+
+/// The day of `msg`, if it is the first message of that day.
+fn new_day(prev: Option<&ChatMessageView>, msg: &ChatMessageView) -> Option<Date> {
+    let day = day_of(msg)?;
+    (prev.and_then(day_of) != Some(day)).then_some(day)
+}
+
+fn day_label(day: Option<Date>, today: Date) -> slint::SharedString {
+    let Some(day) = day else {
+        return slint::SharedString::default();
+    };
+    if day == today {
+        "Today".into()
+    } else if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
+        "Yesterday".into()
+    } else if day.year() == today.year() {
+        day.strftime("%A, %-d %B").to_string().into()
+    } else {
+        day.strftime("%A, %-d %B %Y").to_string().into()
+    }
 }
 
 fn starts_group(prev: Option<&ChatMessageView>, msg: &ChatMessageView) -> bool {
@@ -109,7 +151,13 @@ fn append_row(chat: &mut ChatState, msg: &ChatMessageView, shown: usize) -> Opti
         return None;
     }
     let prev = idx.checked_sub(1).map(|i| &log.messages[i]);
-    let mut row = message_row(chat, msg, starts_group(prev, msg));
+    let today = today();
+    if chat.rendered_on.is_some_and(|day| day != today) {
+        return None;
+    }
+    let day = new_day(prev, msg);
+    let mut row = message_row(chat, msg, day.is_some() || starts_group(prev, msg));
+    row.day = day_label(day, today);
     if matches!(row.att_kind, 1 | 2) {
         chat.thumb_rows
             .entry(row.att_media_id.to_string())
@@ -148,7 +196,8 @@ pub(super) fn refresh(app: &Rc<ChatPresenter>, ids: &[i64]) {
                 continue;
             };
             let prev = index.checked_sub(1).map(|i| &log.messages[i]);
-            let mut row = message_row(chat, msg, old.unread_divider || starts_group(prev, msg));
+            let starts = old.unread_divider || !old.day.is_empty() || starts_group(prev, msg);
+            let mut row = message_row(chat, msg, starts);
             if row.att_media_id != old.att_media_id {
                 drop(st);
                 render(app);
@@ -156,6 +205,7 @@ pub(super) fn refresh(app: &Rc<ChatPresenter>, ids: &[i64]) {
             }
             row.current_hit = old.current_hit;
             row.unread_divider = old.unread_divider;
+            row.day = old.day;
             changes.push((index, row));
         }
         changes
@@ -282,6 +332,7 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
             .get(&m.sender_pubkey_fingerprint)
             .cloned()
             .unwrap_or_default(),
+        initial: initial(&m.sender_nickname),
         nickname: m.sender_nickname.clone().into(),
         username: chat
             .usernames
@@ -306,7 +357,8 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
             m.sender_nickname.clone()
         }
         .into(),
-        time: format_time(m.created_at_unix_ms).into(),
+        time: local_time(m.created_at_unix_ms, "%H:%M").into(),
+        sent: local_time(m.created_at_unix_ms, "%A, %-d %B %Y, %H:%M:%S").into(),
         rich: crate::links::styled(&body),
         body: body.into(),
         own: m.is_own,
@@ -355,6 +407,17 @@ fn message_row(chat: &ChatState, m: &ChatMessageView, header: bool) -> ChatRow {
     row
 }
 
+/// What stands in for the avatar of someone without one.
+fn initial(nickname: &str) -> slint::SharedString {
+    nickname
+        .trim_start()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default()
+        .into()
+}
+
 /// Largest image previewed inline.
 pub const MAX_INLINE_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -383,6 +446,17 @@ pub fn attachment_kind(mime: &str, byte_len: u64) -> i32 {
 }
 
 pub use crate::ui_util::format_bytes;
+
+fn local_time(unix_ms: i64, format: &str) -> String {
+    Timestamp::from_millisecond(unix_ms).map_or_else(
+        |_| String::new(),
+        |sent| {
+            sent.to_zoned_datetime(TimeZone::system())
+                .strftime(format)
+                .to_string()
+        },
+    )
+}
 
 pub fn format_time(unix_ms: i64) -> String {
     let Ok(ts) = Timestamp::from_millisecond(unix_ms) else {
@@ -482,6 +556,48 @@ pub(super) mod tests {
         let msg = message(5, 2, 2 * GROUP_MS + 2);
         chat.logs.entry(1).or_default().messages.push(msg.clone());
         assert!(append_row(&mut chat, &msg, 3).is_none());
+    }
+
+    #[test]
+    fn days_are_told_apart() {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        let mut chat = ChatState {
+            selected: Some(1),
+            ..Default::default()
+        };
+        let noon = ZonedDateTime::now()
+            .with()
+            .hour(12)
+            .build()
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        for (id, at_ms) in [
+            (1, noon - 400 * DAY_MS),
+            (2, noon - DAY_MS),
+            (3, noon),
+            (4, noon + 1),
+        ] {
+            let log = chat.logs.entry(1).or_default();
+            log.messages.push(message(id, 1, at_ms));
+        }
+        let rows = build_rows(&mut chat, false);
+        let days: Vec<_> = rows.iter().map(|r| r.day.as_str()).collect();
+        assert!(days[0].contains(", "), "{days:?}");
+        assert_eq!(days[1..], ["Yesterday", "Today", ""]);
+        assert!(rows[1].header && rows[2].header && !rows[3].header);
+
+        // After midnight every label has to be looked at again.
+        chat.rendered_on = Some(today().yesterday().unwrap());
+        let msg = message(5, 1, noon + 2);
+        chat.logs.entry(1).or_default().messages.push(msg.clone());
+        assert!(append_row(&mut chat, &msg, 4).is_none());
+    }
+
+    #[test]
+    fn people_without_an_avatar_get_their_initial() {
+        assert_eq!(initial(" åsa"), "Å");
+        assert_eq!(initial(""), "");
     }
 
     #[test]

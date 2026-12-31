@@ -108,7 +108,9 @@ fn install_native_events(app: &Rc<MainPresenter>) {
                 app.store().set_focused(*focused);
                 #[cfg(feature = "games")]
                 app.model.arcade.model.main_focus(*focused);
-                if !focused {
+                if *focused {
+                    crate::chat::refresh_days(&app.model.chat);
+                } else {
                     release_ptt(&app);
                 }
             }

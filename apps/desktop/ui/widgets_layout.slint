@@ -97,6 +97,14 @@ export component ScrollArea inherits Rectangle {
         root.prev-y = 0px;
     }
 
+    /// As if the user had scrolled: up with a positive distance.
+    public function scroll-by(distance: length) {
+        fl.content-y = clamp(fl.content-y + distance, -root.max-scroll-watch, 0px);
+        root.last-scroll-delta = distance;
+        root.prev-y = fl.content-y;
+        root.scrolled();
+    }
+
     in property <bool> virtualized: false;
     callback ctrl-wheel(length);
 

@@ -142,7 +142,9 @@ fn on_focus_changed(focused: bool) {
         return;
     };
     app.store().set_focused(focused);
-    if !focused {
+    if focused {
+        crate::chat::refresh_days(&app.model.chat);
+    } else {
         crate::window::release_ptt(&app);
     }
 }
