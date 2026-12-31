@@ -161,6 +161,19 @@ View logs:
 sudo journalctl -u mumina-server -f
 ```
 
+**Installed before 10.6?** Updates don't touch your copy of the unit, and the older one forbids what
+the arcade needs: games fail with "failed to make memory executable: Permission denied". Allow it
+once, which restarts the server:
+
+```bash
+sudo mkdir -p /etc/systemd/system/mumina-server.service.d
+printf '[Service]\nMemoryDenyWriteExecute=no\n' | sudo tee /etc/systemd/system/mumina-server.service.d/arcade.conf
+sudo systemctl daemon-reload
+sudo systemctl restart mumina-server
+```
+
+A server without games is better off with `MemoryDenyWriteExecute=yes`.
+
 ### 4.1 Automatic updates (on by default)
 
 `mumina-update` installs new releases of the server and the bots on its own. Enable it as part of

@@ -32,6 +32,11 @@ pub enum SandboxError {
     Engine(String),
     #[error("the game doesn't fit this Mumina: {0}")]
     Module(String),
+    #[error(
+        "the system doesn't allow Mumina to run games. On a server with systemd, set \
+         MemoryDenyWriteExecute=no for mumina-server.service"
+    )]
+    Forbidden,
     #[error("the game took too long to answer")]
     TooSlow,
     #[error("the game needs too much memory")]
@@ -98,6 +103,16 @@ fn load_kept(engine: &Engine, wasm: &[u8], kept: &Path) -> Option<wasmtime::Modu
     }
 }
 
+/// Hardened systems refuse to run code that a program made itself, whichever game it is.
+fn module_error(e: &wasmtime::Error) -> SandboxError {
+    let e = format!("{e:#}");
+    if e.contains("make memory executable") {
+        SandboxError::Forbidden
+    } else {
+        SandboxError::Module(e)
+    }
+}
+
 /// A compiled half of a game. Clones are cheap.
 #[derive(Clone)]
 pub struct Module(wasmtime::Module);
@@ -110,7 +125,7 @@ impl Module {
     pub fn compile(wasm: &[u8]) -> Result<Self, SandboxError> {
         wasmtime::Module::from_binary(engine()?, wasm)
             .map(Self)
-            .map_err(|e| SandboxError::Module(format!("{e:#}")))
+            .map_err(|e| module_error(&e))
     }
 
     /// Like [`compile`](Self::compile), but quick from the second time on: the machine code stays

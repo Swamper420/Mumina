@@ -23,7 +23,9 @@ CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
+# The games of the arcade are compiled to machine code when they start, which needs this. Set it to
+# "yes" on a server without games.
+MemoryDenyWriteExecute=no
 SystemCallFilter=@system-service
 LimitNOFILE=4096
 

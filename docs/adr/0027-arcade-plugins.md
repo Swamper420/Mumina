@@ -24,6 +24,7 @@ Race, Draw & Guess and Pet Chickens were compiled into the server and the deskto
 
 ## Consequences
 
+- The server compiles games to machine code, so its systemd unit can no longer have `MemoryDenyWriteExecute=yes`. The rest of its hardening stays.
 - The apps contain `wasmtime`, which adds several megabytes. Compiled games are cached, so only the first start of a version takes a few seconds.
 - Pictures from the graphics card are copied into ordinary memory before Slint shows them. That costs a little time in every frame and works with every driver and window.
 - There are no threads in a game, so long work has to be spread over frames.
