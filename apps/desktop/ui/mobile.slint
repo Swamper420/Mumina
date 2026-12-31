@@ -25,7 +25,7 @@ export component MobileTopBar inherits Rectangle {
         Text {
             text: !root.chat ? Store.status-text : Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "Chat";
             color: Theme.text;
-            font-size: Theme.font-size-title;
+            font-size: Theme.chat-font-size;
             font-weight: 700;
             vertical-alignment: center;
             horizontal-stretch: 1;

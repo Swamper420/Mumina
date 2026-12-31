@@ -58,8 +58,8 @@ fn mobile_navigation_and_video_actions() {
     store.set_mobile_pane(1);
     ui.global::<Theme>().set_touch(false);
     window.set_size(PhysicalSize::new(920, 600));
-    tap(312., 245.);
-    tap(402., 245.);
+    tap(318., 265.);
+    tap(425., 265.);
     assert_eq!(*events.borrow(), ["play", "party"]);
     events.borrow_mut().clear();
 
@@ -70,8 +70,8 @@ fn mobile_navigation_and_video_actions() {
     let dock = |slot: f32| tap(97.5 * slot + 48., 772.);
     dock(1.);
     assert_eq!(store.get_mobile_pane(), 1);
-    tap(60., 224.);
-    tap(155., 224.);
+    tap(60., 234.);
+    tap(175., 234.);
     tap(70., 719.);
     dock(2.);
     assert_eq!(store.get_page(), PageId::Files);

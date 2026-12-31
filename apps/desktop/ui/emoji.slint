@@ -74,13 +74,14 @@ export component EmojiStrip inherits VerticalLayout {
     property <int> page;
     property <length> step: root.picker ? (Theme.touch ? 52px : 44px) : (Theme.touch ? 76px : 66px);
     property <bool> paged: root.items.length * root.step > strip.width;
-    property <int> capacity: max(1, floor((strip.width - (root.paged ? 72px : 0px)) / root.step));
+    property <int> capacity: max(1, floor((strip.width - (root.paged ? 88px : 0px)) / root.step));
     property <int> start: min(root.page, max(0, floor((root.items.length - 1) / root.capacity))) * root.capacity;
     spacing: 4px;
     changed message-id => { root.page = 0; }
     if root.picker && Store.custom-emoji.length > 0: HorizontalLayout {
         spacing: 6px;
         AeroLineEdit {
+                roomy: true;
             placeholder: "Search emoji…";
             text <=> Store.reaction-search;
             edited => {
@@ -131,30 +132,30 @@ export component EmojiStrip inherits VerticalLayout {
                 if item.picture.width == 0: Text {
                     text: item.key;
                     color: Theme.text;
-                    font-size: Theme.touch ? 14px : 12px;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                 }
                 if item.count > 0: Text {
                     text: item.count;
                     color: item.mine ? Theme.text-accent : Theme.text;
-                    font-size: Theme.font-size;
+                    font-size: Theme.chat-font-size;
                     vertical-alignment: center;
                 }
             }
         }
         if root.paged: HorizontalLayout {
-            x: parent.width - 68px;
-            width: 68px;
+            x: parent.width - 84px;
+            width: 84px;
             spacing: 4px;
             AeroButton {
                 text: "‹";
-                compact: true;
+                roomy: true;
                 enabled: root.start > 0;
                 clicked => { root.page = root.start / root.capacity - 1; }
             }
             AeroButton {
                 text: "›";
-                compact: true;
+                roomy: true;
                 enabled: root.start + root.capacity < root.items.length;
                 clicked => { root.page = root.start / root.capacity + 1; }
             }
@@ -176,7 +177,7 @@ export component ChatEmojiPicker inherits Rectangle {
     property <int> page;
     property <length> step: Theme.touch ? 44px : 38px;
     property <bool> paged: Store.emoji-search-results.length * root.step > strip.width;
-    property <int> capacity: max(1, floor((strip.width - (root.paged ? 72px : 0px)) / root.step));
+    property <int> capacity: max(1, floor((strip.width - (root.paged ? 88px : 0px)) / root.step));
     property <int> start: min(root.page, max(0, floor((Store.emoji-search-results.length - 1) / root.capacity))) * root.capacity;
     VerticalLayout {
         padding: 6px;
@@ -184,6 +185,7 @@ export component ChatEmojiPicker inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
             search := AeroLineEdit {
+                roomy: true;
                 placeholder: "Search server emoji…";
                 text <=> Store.emoji-search;
                 init => { self.focus-input(); }
@@ -206,7 +208,7 @@ export component ChatEmojiPicker inherits Rectangle {
                 }
             }
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/sliders.svg");
                 text: "Manage…";
                 tip: "Add or remove server emojis in Settings";
@@ -216,7 +218,7 @@ export component ChatEmojiPicker inherits Rectangle {
                 }
             }
             AeroButton {
-                compact: true;
+                roomy: true;
                 text: "Close";
                 clicked => { Store.emoji-picker-open = false; }
             }
@@ -249,18 +251,18 @@ export component ChatEmojiPicker inherits Rectangle {
                 }
             }
             if root.paged: HorizontalLayout {
-                x: parent.width - 68px;
-                width: 68px;
+                x: parent.width - 84px;
+                width: 84px;
                 spacing: 4px;
                 AeroButton {
                     text: "‹";
-                    compact: true;
+                    roomy: true;
                     enabled: root.start > 0;
                     clicked => { root.page = root.start / root.capacity - 1; }
                 }
                 AeroButton {
                     text: "›";
-                    compact: true;
+                    roomy: true;
                     enabled: root.start + root.capacity < Store.emoji-search-results.length;
                     clicked => { root.page = root.start / root.capacity + 1; }
                 }
@@ -275,14 +277,14 @@ export component EmojiAutocompleteBar inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border-control;
     border-radius: 3px;
-    height: Theme.touch ? 40px : 32px;
+    height: Theme.touch ? 46px : 38px;
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 6px;
         spacing: 4px;
         alignment: start;
         for item in Store.emoji-autocomplete: AeroButton {
-            compact: true;
+            roomy: true;
             tip: "Insert " + item.key;
             clicked => { Store.insert-emoji(item.key); }
             HorizontalLayout {
@@ -299,7 +301,7 @@ export component EmojiAutocompleteBar inherits Rectangle {
                 Text {
                     text: item.key;
                     color: Theme.text;
-                    font-size: Theme.font-size-small;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                 }
             }

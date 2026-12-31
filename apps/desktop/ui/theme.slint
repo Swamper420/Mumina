@@ -21,6 +21,9 @@ export global Theme {
     out property <length> font-size: root.touch ? 14px : 12px;
     out property <length> font-size-title: root.touch ? 15px : 13px;
     out property <length> font-size-heading: root.touch ? 20px : 18px;
+    // The chat is read, not operated, so its text is larger than the controls around it.
+    out property <length> chat-font-size: root.touch ? 16px : 15px;
+    out property <length> chat-font-size-small: root.touch ? 14px : 13px;
 
     // Metrics (radii, spacing, standard control heights)
     out property <length> radius-xs: 2px;
@@ -34,6 +37,11 @@ export global Theme {
     out property <length> control-height: root.touch ? 32px : 22px;
     out property <length> button-height: root.touch ? 34px : 24px;
     out property <length> button-compact-height: root.touch ? 28px : 20px;
+    // Buttons inside the chat, and those next to the message box.
+    out property <length> chat-button-height: root.touch ? 38px : 28px;
+    out property <length> composer-height: root.touch ? 44px : 36px;
+    // Room at both sides of a message.
+    out property <length> chat-padding: 16px;
     out property <length> toolbar-height: root.touch ? 40px : 32px;
     out property <length> statusbar-height: root.touch ? 28px : 24px;
 

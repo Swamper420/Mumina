@@ -107,18 +107,18 @@ export component ChatPane inherits Rectangle {
       VerticalLayout {
         // Header (merged into the single mobile top bar on narrow phones).
         if !root.narrow: Rectangle {
-            height: Theme.touch ? 40px : 30px;
+            height: Theme.touch ? 48px : 40px;
             background: Theme.toolbar;
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 6px;
+                padding-left: Theme.chat-padding;
+                padding-right: 8px;
+                spacing: 8px;
                 Text {
                     text: Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "No channel selected";
                     color: Theme.text;
-                    font-size: Theme.font-size-title;
+                    font-size: Theme.chat-font-size;
                     font-weight: 700;
                     vertical-alignment: center;
                     max-width: 240px;
@@ -126,8 +126,8 @@ export component ChatPane inherits Rectangle {
                 }
                 Text {
                     text: Store.selected-channel-desc;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-small;
+                    color: Theme.text-secondary;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
@@ -135,7 +135,7 @@ export component ChatPane inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/folder.svg");
                         text: Theme.touch ? "" : "Files";
                         tip: "Browse every image, video, song and file shared on this server";
@@ -147,7 +147,7 @@ export component ChatPane inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/pin.svg");
                         text: "Pins";
                         active: Store.showing-pins;
@@ -158,7 +158,7 @@ export component ChatPane inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/search.svg");
                         text: Theme.touch ? "" : "Search";
                         active: Store.search-open;
@@ -175,15 +175,16 @@ export component ChatPane inherits Rectangle {
             }
         }
         if Store.search-open && !root.narrow: Rectangle {
-            height: Theme.touch ? 40px : 30px;
+            height: Theme.touch ? 48px : 40px;
             background: #101010;
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
-                padding: 4px;
-                padding-left: 8px;
-                spacing: 6px;
+                padding: 6px;
+                padding-left: 10px;
+                spacing: 8px;
                 search := AeroLineEdit {
+                    roomy: true;
                     property <int> focus-req: root.search-focus-req;
                     changed focus-req => {
                         self.focus-input();
@@ -216,12 +217,12 @@ export component ChatPane inherits Rectangle {
                     text: Store.search-query == "" ? "" : Store.search-count == 0 ? "No matches" : (Store.search-index + 1) + " / " + Store.search-count;
                     color: Theme.text-secondary;
                     font-family: Theme.font-mono;
-                    font-size: Theme.font-size-small;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
-                    width: 70px;
+                    width: 80px;
                 }
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/chevron-up.svg");
                     tip: "Previous match";
                     enabled: Store.search-count > 0;
@@ -230,7 +231,7 @@ export component ChatPane inherits Rectangle {
                     }
                 }
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/chevron-down.svg");
                     tip: "Next match";
                     enabled: Store.search-count > 0;
@@ -248,7 +249,7 @@ export component ChatPane inherits Rectangle {
                     }
                 }
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/search.svg");
                     text: Store.remote-results ? "Older hits" : "Search all";
                     tip: Store.remote-results ? "Load older search results" : "Search all messages on the server";
@@ -259,8 +260,9 @@ export component ChatPane inherits Rectangle {
                 }
                 FlatIconButton {
                     icon: @image-url("icons/close.svg");
-                    icon-size: 9px;
-                    width: 22px;
+                    icon-size: 11px;
+                    width: 28px;
+                    height: Theme.chat-button-height;
                     tip: "Close search (Esc)";
                     clicked => {
                         Store.search-open = false;
@@ -283,10 +285,11 @@ export component ChatPane inherits Rectangle {
                     AeroButton {
                         icon: @image-url("icons/pin.svg");
                         text: "Pins";
-                        compact: true;
+                        roomy: true;
                         clicked => { Store.show-pins(); }
                     }
                     mobile-search := AeroLineEdit {
+                        roomy: true;
                         property <int> focus-req: root.search-focus-req;
                         changed focus-req => {
                             self.focus-input();
@@ -331,13 +334,13 @@ export component ChatPane inherits Rectangle {
                         text: Store.search-query == "" ? "" : Store.search-count == 0 ? "No matches" : (Store.search-index + 1) + " / " + Store.search-count;
                         color: Theme.text-secondary;
                         font-family: Theme.font-mono;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/chevron-up.svg");
                         enabled: Store.search-count > 0;
                         clicked => {
@@ -345,7 +348,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/chevron-down.svg");
                         enabled: Store.search-count > 0;
                         clicked => {
@@ -361,7 +364,7 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         icon: @image-url("icons/search.svg");
                         text: Store.remote-results ? "Older" : "All";
                         enabled: Store.search-query != "" && (Store.has-more || Store.context-window) && !Store.loading-history;
@@ -373,18 +376,18 @@ export component ChatPane inherits Rectangle {
             }
         }
         if Store.showing-pins || Store.context-window || Store.remote-results: Rectangle {
-            height: Theme.touch ? 38px : 28px;
+            height: Theme.touch ? 48px : 40px;
             background: Theme.toolbar;
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 6px;
+                padding-left: Theme.chat-padding;
+                padding-right: 8px;
+                spacing: 8px;
                 Text {
                     text: Store.showing-pins ? "Pinned messages" : Store.remote-results ? "Search results" : "Earlier messages";
                     color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
@@ -393,7 +396,7 @@ export component ChatPane inherits Rectangle {
                     AeroButton {
                         icon: @image-url("icons/arrow-down.svg");
                         text: "Load newer";
-                        compact: true;
+                        roomy: true;
                         enabled: !Store.loading-history;
                         tip: "Load newer messages after this point";
                         clicked => { Store.newer(); }
@@ -404,7 +407,7 @@ export component ChatPane inherits Rectangle {
                     AeroButton {
                         icon: @image-url("icons/latest.svg");
                         text: "Latest";
-                        compact: true;
+                        roomy: true;
                         tip: "Return to the latest messages in this channel";
                         clicked => {
                             Store.search-query = "";
@@ -422,7 +425,7 @@ export component ChatPane inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/sliders.svg");
                     text: "Audio Settings...";
                     clicked => {
@@ -472,17 +475,18 @@ export component ChatPane inherits Rectangle {
                 }
             }
             if Store.messages.length == 0 && Store.selected-channel >= 0: Muted {
-                x: 12px;
-                y: 12px;
-                width: parent.width - 24px;
+                x: Theme.chat-padding;
+                y: 14px;
+                width: parent.width - 2 * Theme.chat-padding;
+                font-size: Theme.chat-font-size;
                 text: Store.loading-history ? "Loading messages..." : Store.search-filter && Store.search-query != "" ? "No messages match your search." : Store.showing-pins ? "No pinned messages yet." : "No messages yet. Say hi!";
             }
             if Store.loading-history && Store.messages.length > 0: Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: 8px;
                 width: loading-row.preferred-width;
-                height: 22px;
-                border-radius: 11px;
+                height: 30px;
+                border-radius: 15px;
                 border-width: 1px;
                 border-color: Theme.border-control;
                 background: Theme.popup-bg;
@@ -492,7 +496,7 @@ export component ChatPane inherits Rectangle {
                     Text {
                         text: "Loading older messages...";
                         color: Theme.text-secondary;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                     }
                 }
@@ -501,7 +505,7 @@ export component ChatPane inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height - 10px;
                 width: jump-row.preferred-width;
-                height: Theme.touch ? 32px : 24px;
+                height: Theme.touch ? 40px : 32px;
                 border-radius: self.height / 2;
                 border-width: 1px;
                 border-color: Theme.border-accent;
@@ -512,9 +516,9 @@ export component ChatPane inherits Rectangle {
                     radius: parent.height / 2;
                 }
                 jump-row := HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 13px;
-                    spacing: 6px;
+                    padding-left: 14px;
+                    padding-right: 17px;
+                    spacing: 8px;
                     VerticalLayout {
                         alignment: center;
                         Image {
@@ -527,7 +531,7 @@ export component ChatPane inherits Rectangle {
                     Text {
                         text: Store.new-messages > 0 ? Store.new-messages + (Store.new-messages == 1 ? " new message" : " new messages") : "Jump to latest";
                         color: Theme.text;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                     }
                 }
@@ -555,13 +559,13 @@ export component ChatPane inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border-dark;
             VerticalLayout {
-                padding: Theme.touch ? 7px : 6px;
-                spacing: Theme.touch ? 6px : 4px;
+                padding: Theme.touch ? 8px : 10px;
+                spacing: Theme.touch ? 8px : 6px;
                 if Store.typing-text != "": Text {
                     vertical-stretch: 0;
                     text: Store.typing-text;
                     color: Theme.text-secondary;
-                    font-size: Theme.font-size-small;
+                    font-size: Theme.chat-font-size-small;
                     font-italic: true;
                     overflow: elide;
                 }
@@ -574,25 +578,25 @@ export component ChatPane inherits Rectangle {
                         text: Store.delivery-failed ? Store.failed-post-label : "Sending…";
                         overflow: elide;
                         color: Store.delivery-failed ? Theme.led-warn : Theme.text-secondary;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
-                    if Store.delivery-failed: AeroButton { compact: true; icon: @image-url("icons/refresh.svg"); text: "Retry"; enabled: !Store.uploading; clicked => { Store.retry-post(); } }
-                    if Store.delivery-failed: AeroButton { compact: true; icon: @image-url("icons/close.svg"); text: "Dismiss"; clicked => { Store.discard-post(); } }
+                    if Store.delivery-failed: AeroButton { roomy: true; icon: @image-url("icons/refresh.svg"); text: "Retry"; enabled: !Store.uploading; clicked => { Store.retry-post(); } }
+                    if Store.delivery-failed: AeroButton { roomy: true; icon: @image-url("icons/close.svg"); text: "Dismiss"; clicked => { Store.discard-post(); } }
                 }
                 if Store.reply-label != "": HorizontalLayout {
                     spacing: 6px;
                     Text {
                         text: Store.reply-label;
                         color: Theme.text-accent;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
                     AeroButton {
-                        compact: true;
+                        roomy: true;
                         text: "Cancel";
                         clicked => { Store.cancel-reply(); }
                     }
@@ -602,12 +606,12 @@ export component ChatPane inherits Rectangle {
                     Text {
                         text: Theme.touch ? "Editing message" : "Editing message — Enter to save, Esc to cancel";
                         color: Theme.text-accent;
-                        font-size: Theme.font-size-small;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
                     if Theme.touch: AeroButton {
-                        compact: true;
+                        roomy: true;
                         text: "Cancel";
                         clicked => {
                             Store.cancel-edit();
@@ -622,10 +626,12 @@ export component ChatPane inherits Rectangle {
                 }
                 if Store.pending-attachments.length > 0 || Store.uploading: ComposerAttachments { }
                 HorizontalLayout {
-                    spacing: 4px;
+                    spacing: 6px;
                     attach := AeroButton {
+                        roomy: true;
+                        large: true;
                         icon: @image-url("icons/attach.svg");
-                        text: Theme.touch ? "" : "Attach...";
+                        text: Theme.touch ? "" : "Attach";
                         enabled: Store.selected-channel >= 0 && !Store.uploading && Store.editing-index < 0;
                         tip: "Attach a file, image or video (you can also paste with Ctrl+V or drop files on the window)";
                         active: MenuState.kind == 6;
@@ -640,6 +646,8 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     AeroButton {
+                        roomy: true;
+                        large: true;
                         icon: @image-url("icons/emoji.svg");
                         active: Store.emoji-picker-open;
                         enabled: Store.selected-channel >= 0;
@@ -652,7 +660,13 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     composer := AeroTextArea {
-                        placeholder: Store.selected-channel < 0 ? "Select a channel" : Theme.touch ? "Message #" + Store.selected-channel-name : "Message #" + Store.selected-channel-name + " (Enter to send, Shift+Enter for a new line)";
+                        font-size: Theme.chat-font-size;
+                        min-h: Theme.composer-height;
+                        max-h: Theme.touch ? 140px : 128px;
+                        padding-x: 10px;
+                        padding-y: Theme.touch ? 11px : 8px;
+                        placeholder: Store.selected-channel < 0 ? "Select a channel" : Theme.touch ? "Message #" + Store.selected-channel-name : "Message #" + Store.selected-channel-name + " (Enter to send)";
+                        tip: Store.selected-channel >= 0 ? "Enter sends, Shift+Enter starts a new line" : "";
                         text <=> Store.composer;
                         enabled: Store.selected-channel >= 0;
                         edited(t) => {
@@ -699,6 +713,8 @@ export component ChatPane inherits Rectangle {
                         }
                     }
                     AeroButton {
+                        roomy: true;
+                        large: true;
                         icon: @image-url("icons/send.svg");
                         text: Theme.touch ? "" : Store.editing-index >= 0 ? "Save" : "Send";
                         tip: Store.editing-index >= 0 ? "Save edited message (Enter)" : "Send message (Enter)";
