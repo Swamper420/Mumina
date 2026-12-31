@@ -28,7 +28,7 @@ A game does see the names of its players and which account they are. Two permiss
 
 ### Games from older versions
 
-Up to version 10.4, Race, Draw & Guess and Pet Chickens were built into Mumina. They are separate games now, called `race`, `draw-and-guess` and `chickens`. Add their files, and they pick up what the server had saved: chickens, shared circuits and word lists. Cars and circuits on a player's device come along too. The old data stays in the database untouched.
+Up to version 10.5, Race, Draw & Guess and Pet Chickens were built into Mumina. They are separate games now, called `race`, `draw-and-guess` and `chickens`. Add their files, and they pick up what the server had saved: chickens, shared circuits and word lists. Cars and circuits on a player's device come along too. The old data stays in the database untouched.
 
 ## For players
 

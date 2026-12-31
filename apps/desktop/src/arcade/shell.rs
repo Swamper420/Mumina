@@ -1,6 +1,6 @@
 //! What a running game wants from the app. The calls come from the game's own thread.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mumina_arcade_client::{Request, Shell};
@@ -53,7 +53,7 @@ impl Shell for AppShell {
 
 /// `Pictures/Mumina`, else `Downloads/Mumina`.
 #[cfg(not(target_os = "android"))]
-fn pictures_dir() -> Option<PathBuf> {
+fn pictures_dir() -> Option<std::path::PathBuf> {
     let dirs = directories::UserDirs::new()?;
     let base = dirs.picture_dir().or_else(|| dirs.download_dir())?;
     Some(base.join("Mumina"))

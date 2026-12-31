@@ -28,4 +28,4 @@ Race, Draw & Guess and Pet Chickens were compiled into the server and the deskto
 - Pictures from the graphics card are copied into ordinary memory before Slint shows them. That costs a little time in every frame and works with every driver and window.
 - There are no threads in a game, so long work has to be spread over frames.
 - `ARCADE_API` is a promise: additions are fine, changes need a new number and `OLDEST_ARCADE_API`.
-- Protocol version 10 stays. The server announces the arcade as a capability, and older apps ignore it. Apps up to 10.4.1 lose their built-in games on a newer server, and newer apps offer no games on an older one.
+- Protocol version 10 stays. The server announces the arcade as a capability, and older apps ignore it. Apps up to 10.5.0 lose their built-in games on a newer server, and newer apps offer no games on an older one.

@@ -118,7 +118,7 @@ v8 and v9 cannot talk to each other, so update the server, all clients and all b
 
 Games are files that you add to the server yourself, in the app under **Settings → Server → Arcade**, with `mumina-server arcade add <file>`, or by putting them into the `arcade` folder of the data directory. See [the arcade](ARCADE.md). `[arcade] enabled = false` turns them all off. An older config with a `[games]` section keeps working.
 
-Race, Draw & Guess and Pet Chickens came with Mumina up to version 10.4. After the update the arcade is empty until you add them. What they had saved is still in the database, and the games take it over.
+Race, Draw & Guess and Pet Chickens came with Mumina up to version 10.5. After the update the arcade is empty until you add them. What they had saved is still in the database, and the games take it over.
 
 `cargo build --release -p mumina-server --no-default-features` builds a server without the arcade.
 
