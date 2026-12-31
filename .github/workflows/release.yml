@@ -9,6 +9,10 @@ on:
   # Builds the packages on main without signing or uploading them: GitHub only lets a tag's run
   # restore caches saved on its own ref or on main, and drops caches unused for 7 days, so this
   # keeps release builds warm.
+  #
+  # Only runs on main save Rust caches. One saved by a tag or pull request can't be used by any
+  # other, but counts towards the repository's 10 GB and pushes out the ones on main. Workspace
+  # crates are left out of the caches: a fresh checkout makes Cargo rebuild them anyway.
   schedule:
     - cron: "23 3 * * 1,4"
   workflow_dispatch:
@@ -56,8 +60,7 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          ./scripts/ci-apt-install.sh \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
             libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config clang mold
           echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
@@ -69,7 +72,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: verify-lint
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the H.264 codec shim
         run: |
@@ -101,8 +104,7 @@ jobs:
 
       - name: Install Linux build and test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          ./scripts/ci-apt-install.sh \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
             libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config ffmpeg clang mold
           echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
@@ -114,7 +116,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: verify-tests
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the H.264 codec shim & tests
         run: |
@@ -160,7 +162,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned)
         run: |
@@ -221,14 +223,12 @@ jobs:
       - name: Install fast Linux linker (x86_64)
         if: matrix.arch == 'x86_64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang mold
+          ./scripts/ci-apt-install.sh clang mold
 
       - name: Install ARM64 cross-compilation toolchain
         if: matrix.arch == 'aarch64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          ./scripts/ci-apt-install.sh \
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross
 
       - uses: dtolnay/rust-toolchain@stable
@@ -242,7 +242,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: server-${{ matrix.arch }}
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build embedded Web / iOS PWA bundle
         run: ./scripts/build-web.sh
@@ -298,8 +298,7 @@ jobs:
 
       - name: Install audio codec build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          ./scripts/ci-apt-install.sh \
             libasound2-dev libdbus-1-dev libopus-dev cmake pkg-config patchelf clang mold
 
       - uses: dtolnay/rust-toolchain@stable
@@ -307,7 +306,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: bot-${{ matrix.arch }}
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Fetch FFmpeg (LGPL, SHA-256 pinned) for the bot's media decoding
         env:
@@ -379,8 +378,7 @@ jobs:
       - name: Install Linux desktop packaging dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          ./scripts/ci-apt-install.sh \
             libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
             libxkbcommon-dev libopus-dev libpipewire-0.3-dev cmake pkg-config patchelf clang mold
           echo "MUMINA_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
@@ -388,7 +386,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Resolve version
         run: |
@@ -556,8 +554,8 @@ jobs:
 
   package-android:
     name: Package Android APK
-    # Pull requests too: this is the only job that compiles the Android code.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name != 'push'
+    # On every event: this is the only job that compiles the Android code, and pull requests need
+    # the cache that pushes to main save.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -574,7 +572,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
-          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Android SDK pieces (NDK, build-tools, platform)
         run: |
