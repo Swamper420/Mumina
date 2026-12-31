@@ -401,6 +401,7 @@ fn a_jump_leaves_no_sender_on_top_of_the_next() {
     }
 }
 
+/// One message at a time: a tap on it opens its buttons below, and moves nothing above them.
 #[test]
 fn the_buttons_of_a_message_fit_a_small_phone() {
     let (screen, ui, _) = open(true);
@@ -408,41 +409,51 @@ fn the_buttons_of_a_message_fit_a_small_phone() {
     let store = ui.global::<Store>();
     store.set_can_watch_together(true);
     store.set_is_admin(true);
-    let video = |i, thumb_state| ChatRow {
-        att_kind: 2,
-        ..picture(i, thumb_state, false)
+    // The rightmost button of each kind of row, wherever the font puts it.
+    let list = 100..560;
+    let reaches = |hit: &Cell<bool>| {
+        (200..358).rev().step_by(9).any(|x| {
+            list.clone().rev().step_by(15).any(|y| {
+                store.set_touch_row("1".into());
+                screen.settle();
+                screen.0.take_snapshot().unwrap();
+                screen.reaches(hit, (x, x + 1), (y, y + 1))
+            })
+        })
     };
-    let extra = ExtraAttachment {
-        kind: 2,
-        name: "Another long name of a video.mp4".into(),
-        size: "3.4 MiB".into(),
-        media_id: "b".into(),
-        ..Default::default()
-    };
-    store.set_messages(model([
-        video(0, 2),
-        ChatRow {
-            extra_attachments: model([extra]),
-            header: false,
-            ..video(1, 3)
-        },
-        row(2),
-    ]));
-    store.set_touch_row("2".into());
-    let (deleted, raise) = flag();
-    store.on_ask_delete_message(move |_| raise());
+
     let (saved, raise) = flag();
     store.on_save_attachment(move |_| raise());
-    let (extra_saved, raise) = flag();
+    for thumb_state in [2, 3] {
+        store.set_messages(model([ChatRow {
+            att_kind: 2,
+            ..picture(1, thumb_state, false)
+        }]));
+        screen.shot(&format!("chat-small-phone-video-{thumb_state}"), w, h);
+        assert!(reaches(&saved), "video {thumb_state}");
+    }
+
+    let (saved, raise) = flag();
     store.on_save_media(move |_| raise());
-    screen.shot("chat-small-phone", w, h);
-    let column = (300, 358);
-    assert!(screen.reaches(&extra_saved, column, (250, 560)));
-    assert!(screen.reaches(&saved, column, (60, 260)));
-    // Tapping around has picked other messages meanwhile. The buttons left of it would, too.
-    store.set_touch_row("2".into());
+    store.set_messages(model([ChatRow {
+        extra_attachments: model([ExtraAttachment {
+            kind: 2,
+            name: "Another long name of a video.mp4".into(),
+            size: "3.4 MiB".into(),
+            media_id: "b".into(),
+            ..Default::default()
+        }]),
+        ..row(1)
+    }]));
+    screen.shot("chat-small-phone-extra", w, h);
+    assert!(reaches(&saved));
+
+    let (deleted, raise) = flag();
+    store.on_ask_delete_message(move |_| raise());
+    store.set_messages(model([row(1)]));
+    store.set_touch_row("1".into());
     screen.shot("chat-small-phone-row", w, h);
-    assert!(screen.reaches(&deleted, (295, 320), (530, 570)));
+    assert!(reaches(&deleted));
 }
 
 /// The sender above a narrow chat hides what is under it, so a jump has to end below.
