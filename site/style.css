@@ -157,6 +157,7 @@ footer p a { text-decoration: underline; text-underline-offset: 2px; }
 .opening h2 { font-size: clamp(50px, 8.2vw, 116px); font-weight: 780; line-height: .95; letter-spacing: -.055em; }
 .opening .eyebrow { margin-bottom: 12px; }
 .opening p { font-size: clamp(17px, 1.4vw, 20px); color: #d0d1d4; }
+#dogfight .actions span { flex: 1 1 300px; text-wrap: balance; }
 .film { position: relative; margin-top: clamp(22px, 2.6vw, 38px); }
 .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 10px; outline: 1px solid var(--border); }
 .film button { position: absolute; right: 14px; bottom: 14px; min-height: 40px; background: #16181add; }
@@ -167,7 +168,7 @@ footer p a { text-decoration: underline; text-underline-offset: 2px; }
 .skies .switcher { margin-top: 16px; }
 .skies h3 { margin-top: 0; font-size: clamp(23px, 2vw, 28px); }
 .skies ul { margin-bottom: 0; }
-#dogfight .actions { margin-top: 34px; gap: 12px 18px; font-size: 14px; color: var(--secondary); }
+#dogfight .actions { margin-top: 34px; line-height: 1.4; gap: 12px 18px; font-size: 14px; color: var(--secondary); }
 
 /* Native dialog keeps focus and Escape handling inside the viewer. */
 html:has(dialog[open]) { overflow: hidden; }
