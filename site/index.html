@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mumina — Private voice chat and screen sharing</title>
-  <meta name="description" content="Private voice chat and screen sharing for friends. Edit photos and videos before sending, play games and manage your own server from Windows, Linux or Android.">
+  <meta name="description" content="Private voice chat and screen sharing for friends. Fly fighter jets together, edit photos and videos before sending and manage your own server from Windows, Linux or Android.">
   <meta property="og:title" content="Mumina — Private voice chat and screen sharing">
-  <meta property="og:description" content="Talk, edit clips and play together on your own invite-only server. Manage it right from Mumina on desktop or Android.">
-  <meta property="og:image" content="https://swamper420.github.io/Mumina/assets/desktop.png">
+  <meta property="og:description" content="Talk, share your screen and dogfight in fighter jets on your own invite-only server, from desktop or Android.">
+  <meta property="og:image" content="https://swamper420.github.io/Mumina/assets/social.jpg">
   <meta name="theme-color" content="#16181a">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -19,10 +19,11 @@
     <div class="wrap bar">
       <a class="brand" href="#top"><img src="assets/logo.svg" width="32" height="32" alt="">Mumina</a>
       <nav aria-label="Main">
-        <a href="#editing">Editing</a>
-        <a href="#hosting">Hosting</a>
-        <a href="#tour">Files &amp; music</a>
+        <a href="#dogfight">Dogfight</a>
         <a href="#games">Arcade</a>
+        <a href="#editing">Editing</a>
+        <a href="#tour">Files &amp; music</a>
+        <a href="#hosting">Hosting</a>
       </nav>
       <a class="button" href="#download"><img src="assets/icons/download.svg" alt="">Download</a>
     </div>
@@ -34,24 +35,25 @@
         <div class="pitch">
           <div class="eyebrow"><span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Self-hosted voice &amp; chat</div>
           <h1 id="headline">Your friends.<br><span>Your server.</span></h1>
-          <p>Hop into voice chat, share your screen and save the best clips in one invite-only place. Free, with no ads or subscriptions.</p>
+          <p>Hop into voice chat, share your screen and shoot each other down in fighter jets, all in one invite-only place. Free, with no ads or subscriptions.</p>
           <div class="actions">
             <a class="button primary" href="#download"><img src="assets/icons/download.svg" alt="">Get Mumina</a>
             <a class="button" href="#hosting">Host a server<img src="assets/icons/arrow-right.svg" alt=""></a>
           </div>
           <p class="platforms">Available for Windows, Linux and Android</p>
+          <a class="news" href="#dogfight"><strong>New</strong>Dogfight: jets for up to 16<img src="assets/icons/arrow-right.svg" alt=""></a>
         </div>
 
         <div class="preview">
           <div class="stage">
-            <a class="shot" id="chat" href="assets/desktop.png" data-title="Voice and chat">
-              <img src="assets/desktop.png" width="1680" height="1320" fetchpriority="high" alt="Mumina on desktop with friends in voice chat, a cabin photo, custom reactions and a video ready to watch together">
+            <a class="shot" id="chat" href="assets/desktop.webp" data-title="Voice and chat">
+              <img src="assets/desktop.webp" width="1680" height="1320" fetchpriority="high" alt="Mumina on desktop with friends in voice chat, a cabin photo, custom reactions and a video ready to watch together">
             </a>
-            <a class="shot" id="sharing" href="assets/sharing.png" data-title="Screen sharing" hidden>
-              <img src="assets/sharing.png" width="2120" height="1160" loading="lazy" alt="Bob sharing a lap of the Nordschleife with the voice channel">
+            <a class="shot" id="sharing" href="assets/sharing.webp" data-title="Screen sharing" hidden>
+              <img src="assets/sharing.webp" width="2120" height="1160" loading="lazy" alt="Bob sharing a lap of the Nordschleife with the voice channel">
             </a>
-            <a class="shot" id="android" href="assets/mobile.png" data-title="Android" hidden>
-              <img src="assets/mobile.png" width="800" height="1560" loading="lazy" alt="Mumina on Android with a photo, reactions, a video and voice controls">
+            <a class="shot" id="android" href="assets/mobile.webp" data-title="Android" hidden>
+              <img src="assets/mobile.webp" width="800" height="1560" loading="lazy" alt="Mumina on Android with a photo, reactions, a video and voice controls">
             </a>
           </div>
           <div class="switcher" hidden role="group" aria-label="App previews">
@@ -81,20 +83,126 @@
       </div>
     </section>
 
+    <section id="dogfight" aria-labelledby="dogfight-title">
+      <div class="wrap block">
+        <div class="opening">
+          <div>
+            <div class="eyebrow">New in the arcade</div>
+            <h2 id="dogfight-title">Dogfight</h2>
+          </div>
+          <p>Fighter jets over an island, for up to 16 players and bots. It runs right inside Mumina, so you can hear exactly how your friend feels about that missile.</p>
+        </div>
+
+        <div class="film">
+          <video id="trailer" poster="assets/dogfight-storm.webp" width="1600" height="900" muted loop playsinline controls preload="none" aria-label="Dogfight trailer without sound: jets race between cliffs and low over the sea, fly through day, sunset, a thunderstorm and night, and end with a kill in slow motion">
+            <source src="assets/dogfight-av1.mp4" type='video/mp4; codecs="av01.0.09M.10"'>
+            <source src="assets/dogfight.mp4" type='video/mp4; codecs="avc1.640028"'>
+          </video>
+          <button id="play" hidden><img src="assets/icons/play.svg" alt=""><span>Play trailer</span></button>
+        </div>
+
+        <div class="skies">
+          <div>
+            <div class="stage">
+              <a class="shot" id="sky-day" href="assets/dogfight-day.webp" data-title="Dogfight by day">
+                <img src="assets/dogfight-day.webp" width="1600" height="900" loading="lazy" alt="An F-15 banking hard over a green island with a beach and turquoise water">
+              </a>
+              <a class="shot" id="sky-sunset" href="assets/dogfight-sunset.webp" data-title="Dogfight at sunset" hidden>
+                <img src="assets/dogfight-sunset.webp" width="1600" height="900" loading="lazy" alt="The same turn at sunset, with orange cliffs under a violet sky">
+              </a>
+              <a class="shot" id="sky-night" href="assets/dogfight-night.webp" data-title="Dogfight at night" hidden>
+                <img src="assets/dogfight-night.webp" width="1600" height="900" loading="lazy" alt="The same turn at night, with stars and lights on the wing tips">
+              </a>
+              <a class="shot" id="sky-storm" href="assets/dogfight-storm.webp" data-title="Dogfight in a storm" hidden>
+                <img src="assets/dogfight-storm.webp" width="1600" height="900" loading="lazy" alt="The same turn in a storm, with rain on the lens and lightning striking behind the cliffs">
+              </a>
+            </div>
+            <div class="switcher" hidden role="group" aria-label="Sky">
+              <button aria-controls="sky-day" aria-pressed="true">Day</button>
+              <button aria-controls="sky-sunset" aria-pressed="false">Sunset</button>
+              <button aria-controls="sky-night" aria-pressed="false">Night</button>
+              <button aria-controls="sky-storm" aria-pressed="false">Storm</button>
+            </div>
+          </div>
+          <div>
+            <h3>Pick a plane, then a sky</h3>
+            <p>The sky can change every round. Hide from a missile in the clouds, or watch lightning hit the mountains.</p>
+            <ul>
+              <li>Eight planes with guns, guided missiles and flares</li>
+              <li>Teams or everyone for themselves, with bots to fill the sky</li>
+              <li>Two carriers and an airfield for repairs</li>
+              <li>Keyboard controls on desktop, thumb controls on Android</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="columns pair">
+          <article>
+            <a class="shot" href="assets/dogfight-missile.webp" data-title="Missile camera">
+              <img src="assets/dogfight-missile.webp" width="1600" height="900" loading="lazy" alt="View from behind a missile flying over the sea at 2378 km/h">
+            </a>
+            <h3>Ride your missile</h3>
+            <p>Hold a key to fly along with it, all the way to the hit. Just don’t forget who’s flying your plane.</p>
+          </article>
+          <article>
+            <a class="shot" href="assets/dogfight-kill.webp" data-title="Final kill">
+              <img src="assets/dogfight-kill.webp" width="1600" height="900" loading="lazy" alt="A jet bursting into a fireball in slow motion under the words Final kill">
+            </a>
+            <h3>Watch the last kill again</h3>
+            <p>Every round ends with its final shot in slow motion, with both names below it. Someone won’t hear the end of it.</p>
+          </article>
+        </div>
+
+        <div class="actions">
+          <a class="button primary" href="https://github.com/Swamper420/mumina-dogfight">Dogfight on GitHub</a>
+          <span>Needs Mumina 10.6 or newer and a graphics card.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap block" id="games">
+      <h2>More from the arcade</h2>
+      <p>Games are files you add to your server. They show up behind the Arcade button for everyone, and the voice chat keeps going while you play.</p>
+      <div class="columns">
+        <article>
+          <a class="shot" href="assets/nordschleife.webp" data-title="Racing on the Nürburgring Nordschleife">
+            <img src="assets/nordschleife.webp" width="1200" height="750" loading="lazy" alt="Nine cars racing through a bend on the Nürburgring Nordschleife, with lap times and a track map">
+          </a>
+          <h3><img src="assets/icons/racing.svg" alt="">Racing</h3>
+          <p>Tune your car, race your friends on the Nürburgring Nordschleife or build a track of your own.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/draw.webp" data-title="Draw &amp; Guess">
+            <img src="assets/draw.webp" width="1024" height="640" loading="lazy" alt="Alice drawing a rubber duck while her friends try to guess the word">
+          </a>
+          <h3><img src="assets/icons/brush.svg" alt="">Draw &amp; Guess</h3>
+          <p>Sketch the word before time runs out. Add your own words and see who remembers the group’s inside jokes.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/chickens.webp" data-title="Chickens">
+            <img src="assets/chickens.webp" width="1024" height="640" loading="lazy" alt="Two pixel chickens, Nugget in a crown and Merlin in a wizard hat, facing off in a battle">
+          </a>
+          <h3><img src="assets/icons/chicken.svg" alt="">Chickens</h3>
+          <p>Hatch a chicken, pick its colors and teach it new moves. Challenge a friend for a chance to win a hat.</p>
+        </article>
+      </div>
+      <p class="privacy"><img src="assets/icons/lock.svg" alt=""><span>Every game runs sealed off from your files and your network. Want to build one? <a href="https://github.com/Swamper420/Mumina/blob/main/docs/ARCADE.md">Read the arcade guide</a>.</span></p>
+    </section>
+
     <section class="wrap block" id="editing">
       <h2>Edit before you send</h2>
       <p>Attach a photo or video and tap the pencil in chat. Your original stays untouched.</p>
       <div class="columns pair">
         <article>
-          <a class="shot" href="assets/photo-editor.png" data-title="Photo editor">
-            <img src="assets/photo-editor.png" width="1680" height="1200" loading="lazy" alt="Cropping a sunset photo in Mumina with tools for drawing, text, blur and blacking out details">
+          <a class="shot" href="assets/photo-editor.webp" data-title="Photo editor">
+            <img src="assets/photo-editor.webp" width="1680" height="1200" loading="lazy" alt="Cropping a sunset photo in Mumina with tools for drawing, text, blur and blacking out details">
           </a>
           <h3><img src="assets/icons/photo.svg" alt="">Mark up a photo</h3>
           <p>Crop the shot, draw an arrow to your cabin or black out a door code. On Android you can take photos and record videos right in chat, too.</p>
         </article>
         <article>
-          <a class="shot" href="assets/video-editor.png" data-title="Video editor">
-            <img src="assets/video-editor.png" width="1680" height="1200" loading="lazy" alt="Trimming a video of Finn jumping into the lake and setting a 20 MB file size limit">
+          <a class="shot" href="assets/video-editor.webp" data-title="Video editor">
+            <img src="assets/video-editor.webp" width="1680" height="1200" loading="lazy" alt="Trimming a video of Finn jumping into the lake and setting a 20 MB file size limit">
           </a>
           <h3><img src="assets/icons/video-file.svg" alt="">Cut straight to the splash</h3>
           <p>Drag the handles to trim a video, mute the sound or pick a file size to fit your upload limit. Check the estimate before you send.</p>
@@ -116,8 +224,8 @@
           </ul>
           <a class="button" href="#setup">Start hosting<img src="assets/icons/arrow-right.svg" alt=""></a>
         </div>
-        <a class="shot" href="assets/server.png" data-title="Server statistics">
-          <img src="assets/server.png" width="1680" height="1200" loading="lazy" alt="Server statistics in Mumina settings with shortcuts to storage, backups, updates and the music bot">
+        <a class="shot" href="assets/server.webp" data-title="Server statistics">
+          <img src="assets/server.webp" width="1680" height="1200" loading="lazy" alt="Server statistics in Mumina settings with shortcuts to storage, backups, updates and the music bot">
         </a>
       </div>
     </section>
@@ -126,46 +234,18 @@
       <h2>Files &amp; music</h2>
       <div class="columns pair">
         <article>
-          <a class="shot" href="assets/files.png" data-title="Shared files">
-            <img src="assets/files.png" width="2120" height="1320" loading="lazy" alt="Shared trip folder with photos, a video and a larger preview of the selected picture">
+          <a class="shot" href="assets/files.webp" data-title="Shared files">
+            <img src="assets/files.webp" width="2120" height="1320" loading="lazy" alt="Shared trip folder with photos, a video and a larger preview of the selected picture">
           </a>
           <h3><img src="assets/icons/folder.svg" alt="">Keep photos and clips together</h3>
           <p>React to photos with your own emoji or watch a clip in sync with friends. Everything you share in chat appears in Files, ready to sort into folders.</p>
         </article>
         <article>
-          <a class="shot" href="assets/music.png" data-title="Music player">
-            <img src="assets/music.png" width="2120" height="1320" loading="lazy" alt="The music player showing shared playlists, album covers and playback controls">
+          <a class="shot" href="assets/music.webp" data-title="Music player">
+            <img src="assets/music.webp" width="2120" height="1320" loading="lazy" alt="The music player showing shared playlists, album covers and playback controls">
           </a>
           <h3><img src="assets/icons/music.svg" alt="">Take turns picking the music</h3>
           <p>With the music bot in your room, anyone can add a song to the queue. Save the whole evening as a playlist for next time.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="wrap block" id="games">
-      <h2>Arcade</h2>
-      <p>Add games to your server and keep talking while you play, on your desktop or your phone. Start with these three, or <a href="https://github.com/Swamper420/Mumina/blob/main/docs/ARCADE.md">make your own</a>.</p>
-      <div class="columns">
-        <article>
-          <a class="shot" href="assets/nordschleife.png" data-title="Racing on the Nürburgring Nordschleife">
-            <img src="assets/nordschleife.png" width="1200" height="750" loading="lazy" alt="Nine cars racing through a bend on the Nürburgring Nordschleife, with lap times and a track map">
-          </a>
-          <h3><img src="assets/icons/racing.svg" alt="">Racing</h3>
-          <p>Tune your car, race your friends on the Nürburgring Nordschleife or build a track of your own.</p>
-        </article>
-        <article>
-          <a class="shot" href="assets/draw.png" data-title="Draw &amp; Guess">
-            <img src="assets/draw.png" width="1024" height="640" loading="lazy" alt="Alice drawing a rubber duck while her friends try to guess the word">
-          </a>
-          <h3><img src="assets/icons/brush.svg" alt="">Draw &amp; Guess</h3>
-          <p>Sketch the word before time runs out. Add your own words and see who remembers the group’s inside jokes.</p>
-        </article>
-        <article>
-          <a class="shot" href="assets/chickens.png" data-title="Chickens">
-            <img src="assets/chickens.png" width="1024" height="640" loading="lazy" alt="Two pixel chickens, Nugget in a crown and Merlin in a wizard hat, facing off in a battle">
-          </a>
-          <h3><img src="assets/icons/chicken.svg" alt="">Chickens</h3>
-          <p>Hatch a chicken, pick its colors and teach it new moves. Challenge a friend for a chance to win a hat.</p>
         </article>
       </div>
     </section>
@@ -200,6 +280,7 @@
       <a href="https://github.com/Swamper420/Mumina/releases">Release notes</a>
       <a href="https://github.com/Swamper420/Mumina/blob/main/docs/BOTS.md">Bots</a>
       <a href="https://github.com/Swamper420/Mumina/blob/main/docs/ARCADE.md">Arcade guide</a>
+      <a href="https://github.com/Swamper420/mumina-dogfight">Dogfight</a>
     </div>
     <p>Open source under MIT or Apache 2.0. Racing maps use data from
       <a href="https://github.com/bacinger/f1-circuits">bacinger/f1-circuits</a> (MIT),

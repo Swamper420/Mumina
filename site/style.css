@@ -87,6 +87,10 @@ p { color: var(--secondary); text-wrap: pretty; }
 .actions { gap: 10px; flex-wrap: wrap; }
 .actions .button, .host .button, #download .button { min-height: 46px; padding-inline: 18px; font-size: 16px; }
 .platforms { font-size: 14px; margin-top: 13px; }
+.news { display: inline-flex; align-items: center; gap: 9px; margin-top: 20px; padding: 5px 13px 5px 6px; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; }
+.news:hover { border-color: var(--blue); }
+.news strong { padding: 1px 9px; border-radius: 20px; background: var(--mint); color: #071622; font-size: 12px; font-weight: 700; }
+.news img { width: 14px; height: 14px; }
 .preview { min-width: 0; }
 .stage { display: grid; aspect-ratio: 840 / 660; place-items: center; }
 .shot { display: block; cursor: zoom-in; }
@@ -123,11 +127,12 @@ h3 { margin-top: 20px; }
 article :is(h2,h3) img { width: 23px; height: 23px; }
 h2 + p, h3 + p { margin-top: 9px; }
 .block > .columns { margin-top: 26px; }
+.privacy a { text-decoration: underline; text-underline-offset: 3px; }
 .privacy { display: flex; align-items: center; gap: 10px; margin-top: 24px; font-size: 14px; color: var(--blue); }
 .host { display: grid; grid-template-columns: 4fr 5fr; gap: 6%; align-items: center; }
-.host ul { padding: 0; margin: 20px 0 26px; list-style: none; }
-.host li { display: flex; gap: 12px; margin-top: 8px; }
-.host li::before { content: "✓"; color: var(--mint); font-weight: bold; }
+.host ul, .skies ul { padding: 0; margin: 20px 0 26px; list-style: none; }
+.host li, .skies li { display: flex; gap: 12px; margin-top: 8px; }
+.host li::before, .skies li::before { content: "✓"; color: var(--mint); font-weight: bold; }
 #games article p { max-width: 40ch; }
 #features strong { white-space: nowrap; }
 #download .pair { column-gap: 8%; }
@@ -145,6 +150,24 @@ footer { font-size: 14px; color: var(--secondary); padding-block: 30px; }
 footer .brand { color: var(--text); font-size: 17px; }
 footer p { font-size: 12px; margin-top: 16px; }
 footer p a { text-decoration: underline; text-underline-offset: 2px; }
+
+/* Dogfight */
+#dogfight { background: linear-gradient(#0d1b2a, #0a1018 45%, #070707cc); border-bottom: 1px solid var(--line); }
+.opening { display: grid; grid-template-columns: 5fr 6fr; gap: 6%; align-items: end; }
+.opening h2 { font-size: clamp(50px, 8.2vw, 116px); font-weight: 780; line-height: .95; letter-spacing: -.055em; }
+.opening .eyebrow { margin-bottom: 12px; }
+.opening p { font-size: clamp(17px, 1.4vw, 20px); color: #d0d1d4; }
+.film { position: relative; margin-top: clamp(22px, 2.6vw, 38px); }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 10px; outline: 1px solid var(--border); }
+.film button { position: absolute; right: 14px; bottom: 14px; min-height: 40px; background: #16181add; }
+.film button:hover { background: #293d56; }
+.film button[hidden] { display: none; }
+.skies { display: grid; grid-template-columns: 7fr 5fr; gap: 5%; align-items: center; margin-block: clamp(36px, 4.4vw, 64px); }
+.skies .stage { aspect-ratio: 16 / 9; }
+.skies .switcher { margin-top: 16px; }
+.skies h3 { margin-top: 0; font-size: clamp(23px, 2vw, 28px); }
+.skies ul { margin-bottom: 0; }
+#dogfight .actions { margin-top: 34px; gap: 12px 18px; font-size: 14px; color: var(--secondary); }
 
 /* Native dialog keeps focus and Escape handling inside the viewer. */
 html:has(dialog[open]) { overflow: hidden; }
@@ -188,8 +211,10 @@ dialog button { min-width: 38px; padding: 0; }
   header .bar { padding-block: 12px; }
   nav { order: 1; width: 100%; justify-content: space-between; gap: 8px; font-size: 14px; }
   .brand { font-size: 21px; }
-  .introduction, .columns, .host { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .introduction, .columns, .host, .opening, .skies { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .introduction { max-width: 580px; }
+  .opening { gap: 16px; }
+  .film button { right: 8px; bottom: 8px; }
   h1 { font-size: clamp(43px, 9.5vw, 58px); }
   .pitch > p:first-of-type { margin-block: 15px 20px; max-width: none; }
   .actions .button { padding-inline: 16px; }

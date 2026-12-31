@@ -1,14 +1,46 @@
-document.querySelector(".switcher").hidden = false;
-const previews = document.querySelectorAll(".switcher [aria-controls]");
-for (const button of previews) {
-  button.addEventListener("click", () => {
-    for (const option of previews) {
-      const selected = option === button;
-      option.setAttribute("aria-pressed", String(selected));
-      document.getElementById(option.getAttribute("aria-controls")).hidden = !selected;
-    }
-  });
+for (const switcher of document.querySelectorAll(".switcher")) {
+  switcher.hidden = false;
+  const options = switcher.querySelectorAll("[aria-controls]");
+  for (const button of options) {
+    button.addEventListener("click", () => {
+      for (const option of options) {
+        const selected = option === button;
+        option.setAttribute("aria-pressed", String(selected));
+        document.getElementById(option.getAttribute("aria-controls")).hidden = !selected;
+      }
+    });
+  }
 }
+
+// The trailer plays only while it is on screen, and waits for a click if the
+// visitor prefers less motion or saves data. Without this script it has the browser's controls.
+const trailer = document.getElementById("trailer");
+const play = document.getElementById("play");
+let wanted = !matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData;
+let visible = false;
+trailer.controls = false;
+play.hidden = false;
+
+function update() {
+  if (wanted && visible) trailer.play().catch(() => {});
+  else trailer.pause();
+}
+function label() {
+  play.querySelector("span").textContent = trailer.paused ? "Play trailer" : "Pause";
+  play.querySelector("img").src = `assets/icons/${trailer.paused ? "play" : "pause"}.svg`;
+}
+function toggle() {
+  wanted = trailer.paused;
+  update();
+}
+play.addEventListener("click", toggle);
+trailer.addEventListener("click", toggle);
+trailer.addEventListener("play", label);
+trailer.addEventListener("pause", label);
+new IntersectionObserver(([entry]) => {
+  visible = entry.isIntersecting;
+  update();
+}, { threshold: 0.25 }).observe(trailer);
 
 // The screenshot links also work on their own if the script can't load.
 const shots = Array.from(document.querySelectorAll(".shot"));
@@ -46,7 +78,7 @@ shots.forEach((shot, index) => {
   });
 });
 
-document.getElementById("enlarge").onclick = () => show(shots.indexOf(document.querySelector(".stage .shot:not([hidden])")));
+document.getElementById("enlarge").onclick = () => show(shots.indexOf(document.querySelector(".preview .shot:not([hidden])")));
 document.getElementById("previous").onclick = () => show(current - 1);
 document.getElementById("next").onclick = () => show(current + 1);
 document.getElementById("close").onclick = () => viewer.close();

@@ -33,7 +33,7 @@
 - **Files:** send any file in chat and find it later under Files, or sort files into shared folders. Interrupted transfers resume.
 - **Watch parties and music:** play a video in sync for the whole channel with GPU playback on supported desktops, or let the music bot take requests.
 - **Bots:** write your own in Rust, or in any language that can read and write JSON lines.
-- **Games:** the arcade is empty until the owner of the server adds games to it. They run sealed off, on desktops and Android, and everybody can [make one](docs/ARCADE.md).
+- **Games:** the arcade is empty until the owner of the server adds games to it, such as [Dogfight](https://github.com/Swamper420/mumina-dogfight), fighter jets for up to 16 players. They run sealed off, on desktops and Android, and everybody can [make one](docs/ARCADE.md).
 
 ## Hosting
 
