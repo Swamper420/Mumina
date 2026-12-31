@@ -161,7 +161,7 @@ View logs:
 sudo journalctl -u mumina-server -f
 ```
 
-**Installed before 10.6?** Updates don't touch your copy of the unit, and the older one forbids what
+**Installed with 10.6.0 or older?** Updates don't touch your copy of the unit, and the older one forbids what
 the arcade needs: games fail with "failed to make memory executable: Permission denied". Allow it
 once, which restarts the server:
 
