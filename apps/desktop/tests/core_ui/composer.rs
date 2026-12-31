@@ -141,7 +141,7 @@ fn composer_previews_mentions_and_emoji() {
             window.take_snapshot().unwrap();
         }
         // The first tile's close button removes that attachment.
-        let (x, y) = if touch { (104., 592.) } else { (351., 513.) };
+        let (x, y) = if touch { (109., 555.) } else { (373., 470.) };
         let position = LogicalPosition::new(x, y);
         let button = PointerEventButton::Left;
         window.dispatch_event(WindowEvent::PointerPressed { position, button });

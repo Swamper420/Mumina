@@ -133,7 +133,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - Never hardcode `/` path separators or home paths—use `std::path::PathBuf` and `directories::ProjectDirs`.
 
 ### 4.6 UI Rules (Windows 7 Aero)
-- **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`).
+- **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`). The chat is for reading, so its text and buttons are larger (`Theme.chat-*`, `AeroButton { roomy: true; }`).
 - **Animations:** Allowed, but keep them short and purposeful (hover/press feedback, smooth scrolling). Never let one delay input or slow scrolling down, and keep idle CPU/GPU near zero (no looping animations while nothing changes).
 - **In-house controls only:** Do NOT import `std-widgets.slint`; add any missing control to the in-house kit (`widgets_base/layout/input/window.slint`, re-exported by `widgets.slint`).
 - **Simple Main Screen, Exhaustive Advanced Settings:**

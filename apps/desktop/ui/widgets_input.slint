@@ -82,6 +82,8 @@ export component AeroCheckBox inherits Rectangle {
 export component AeroLineEdit inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
+    // The size for the chat.
+    in property <bool> roomy;
     in property <bool> enabled <=> input.enabled;
     in property <bool> read-only <=> input.read-only;
     in property <bool> password;
@@ -132,7 +134,7 @@ export component AeroLineEdit inherits Rectangle {
     }
 
     min-width: 40px;
-    height: Theme.control-height;
+    height: root.roomy ? Theme.chat-button-height : Theme.control-height;
     horizontal-stretch: 1;
     vertical-stretch: 0;
     border-width: 1px;
@@ -181,7 +183,7 @@ export component AeroLineEdit inherits Rectangle {
             vertical-alignment: center;
             text: root.text == "" ? root.placeholder : "";
             color: Theme.text-muted;
-            font-size: Theme.font-size;
+            font-size: root.roomy ? Theme.chat-font-size-small : Theme.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
             overflow: elide;
         }
@@ -193,7 +195,7 @@ export component AeroLineEdit inherits Rectangle {
             vertical-alignment: center;
             single-line: true;
             color: root.enabled ? Theme.text : Theme.text-muted;
-            font-size: Theme.font-size;
+            font-size: root.roomy ? Theme.chat-font-size-small : Theme.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
             selection-background-color: Theme.text-selection-bg;
             selection-foreground-color: Theme.text-selection-fg;
@@ -231,6 +233,10 @@ export component AeroTextArea inherits Rectangle {
     in property <bool> invalid;
     in property <string> tip;
     in property <length> max-h: Theme.touch ? 116px : 96px;
+    in property <length> min-h: Theme.button-height;
+    in property <length> font-size: Theme.font-size;
+    in property <length> padding-x: 6px;
+    in property <length> padding-y: Theme.touch ? 7px : 4px;
     out property <bool> has-focus: input.has-focus;
     property <bool> can-edit: root.enabled && !root.read-only;
     property <length> menu-x;
@@ -281,7 +287,7 @@ export component AeroTextArea inherits Rectangle {
     }
 
     horizontal-stretch: 1;
-    height: min(root.max-h, max(Theme.button-height, input.preferred-height + (Theme.touch ? 14px : 8px)));
+    height: min(root.max-h, max(root.min-h, input.preferred-height + 2 * root.padding-y));
     border-width: 1px;
     border-radius: Theme.radius-xs;
     border-color: root.invalid ? Theme.led-danger : input.has-focus ? Theme.border-accent : Theme.border-inset;
@@ -330,10 +336,10 @@ export component AeroTextArea inherits Rectangle {
     }
 
     area := Flickable {
-        x: 6px;
-        y: Theme.touch ? 7px : 4px;
-        width: parent.width - 12px;
-        height: parent.height - (Theme.touch ? 14px : 8px);
+        x: root.padding-x;
+        y: root.padding-y;
+        width: parent.width - 2 * root.padding-x;
+        height: parent.height - 2 * root.padding-y;
         interactive: Theme.touch;
         content-width: self.width;
         content-height: max(self.height, input.preferred-height);
@@ -343,7 +349,7 @@ export component AeroTextArea inherits Rectangle {
             y: 0;
             text: root.text == "" ? root.placeholder : "";
             color: Theme.text-muted;
-            font-size: Theme.font-size;
+            font-size: root.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
             overflow: elide;
         }
@@ -353,15 +359,15 @@ export component AeroTextArea inherits Rectangle {
             wrap: word-wrap;
             single-line: false;
             color: root.enabled ? Theme.text : Theme.text-muted;
-            font-size: Theme.font-size;
+            font-size: root.font-size;
             font-family: root.mono ? Theme.font-mono : Theme.font-ui;
             selection-background-color: Theme.text-selection-bg;
             selection-foreground-color: Theme.text-selection-fg;
             cursor-position-changed(pos) => {
                 if pos.y + area.content-y < 0px {
                     area.content-y = -pos.y;
-                } else if pos.y + area.content-y + 18px > area.height {
-                    area.content-y = area.height - pos.y - 18px;
+                } else if pos.y + area.content-y + root.font-size * 1.5 > area.height {
+                    area.content-y = area.height - pos.y - root.font-size * 1.5;
                 }
             }
             edited => {

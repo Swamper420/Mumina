@@ -9,25 +9,25 @@ component AttachmentCard inherits Rectangle {
     in property <ChatRow> data;
     in property <int> index;
     // Conditional layouts have no intrinsic size in the virtualized message list.
-    height: Theme.touch ? 94px : 44px;
+    height: Theme.touch ? 112px : 58px;
     min-width: 160px;
-    preferred-width: 380px;
+    preferred-width: 460px;
     border-width: 1px;
     border-radius: 3px;
     border-color: Theme.border-subtle;
     background: Theme.glass-card;
     if !Theme.touch: HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 4px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 6px;
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
         VerticalLayout {
             alignment: center;
             Image {
                 source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                width: 14px;
-                height: 14px;
+                width: 18px;
+                height: 18px;
                 colorize: Theme.text-accent;
             }
         }
@@ -37,20 +37,20 @@ component AttachmentCard inherits Rectangle {
             Text {
                 text: root.data.att-name;
                 color: Theme.text;
-                font-size: Theme.font-size;
+                font-size: Theme.chat-font-size;
                 overflow: elide;
             }
             Text {
                 text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-muted;
-                font-size: 10px;
+                color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                font-size: Theme.chat-font-size-small;
                 overflow: elide;
             }
         }
         if root.data.att-kind == 1 && root.data.collapsed: VerticalLayout {
             alignment: center;
             AeroButton {
-                compact: true;
+                roomy: true;
                 text: "Show";
                 tip: "Show the image preview";
                 clicked => {
@@ -61,7 +61,7 @@ component AttachmentCard inherits Rectangle {
         if root.data.att-kind == 2 || root.data.att-kind == 3: VerticalLayout {
             alignment: center;
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/play.svg");
                 text: "Play";
                 tip: "Play with the native player (FFmpeg decode, Mumina audio output)";
@@ -73,7 +73,7 @@ component AttachmentCard inherits Rectangle {
         if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: VerticalLayout {
             alignment: center;
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/party.svg");
                 text: "Watch together";
                 tip: "Start a synchronized watch party in your voice channel";
@@ -85,7 +85,7 @@ component AttachmentCard inherits Rectangle {
         VerticalLayout {
             alignment: center;
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/download.svg");
                 tip: "Save to your Downloads folder";
                 clicked => {
@@ -96,16 +96,16 @@ component AttachmentCard inherits Rectangle {
     }
     // Touch: 2-row card so filenames stay readable and action buttons remain easy to tap.
     if Theme.touch: VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
+        padding: 10px;
+        spacing: 8px;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 10px;
             VerticalLayout {
                 alignment: center;
                 Image {
                     source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                    width: 16px;
-                    height: 16px;
+                    width: 20px;
+                    height: 20px;
                     colorize: Theme.text-accent;
                 }
             }
@@ -115,13 +115,13 @@ component AttachmentCard inherits Rectangle {
                 Text {
                     text: root.data.att-name;
                     color: Theme.text;
-                    font-size: Theme.font-size;
+                    font-size: Theme.chat-font-size;
                     overflow: elide;
                 }
                 Text {
                     text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-muted;
-                    font-size: Theme.font-size-caption;
+                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                    font-size: Theme.chat-font-size-small;
                     overflow: elide;
                 }
             }
@@ -129,14 +129,14 @@ component AttachmentCard inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
             if root.data.att-kind == 1 && root.data.collapsed: AeroButton {
-                compact: true;
+                roomy: true;
                 text: "Show";
                 clicked => {
                     Store.toggle-collapse(root.index);
                 }
             }
             if root.data.att-kind == 2 || root.data.att-kind == 3: AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/play.svg");
                 text: "Play";
                 clicked => {
@@ -144,7 +144,7 @@ component AttachmentCard inherits Rectangle {
                 }
             }
             if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/party.svg");
                 text: "Watch together";
                 clicked => {
@@ -155,7 +155,7 @@ component AttachmentCard inherits Rectangle {
                 horizontal-stretch: 1;
             }
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/download.svg");
                 text: root.width < 330px ? "" : "Save";
                 clicked => {
@@ -201,11 +201,11 @@ export component MessageRow inherits Rectangle {
             }
         }
         content := VerticalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-top: root.data.header ? 6px : 1px;
-            padding-bottom: 2px;
-            spacing: 2px;
+            padding-left: Theme.chat-padding;
+            padding-right: Theme.chat-padding;
+            padding-top: root.data.header ? 12px : 4px;
+            padding-bottom: 4px;
+            spacing: 5px;
             if root.data.unread-divider: HorizontalLayout {
                 padding-top: 4px;
                 padding-bottom: 4px;
@@ -219,7 +219,7 @@ export component MessageRow inherits Rectangle {
                 Text {
                     text: "NEW MESSAGES";
                     color: Theme.accent-unread;
-                    font-size: Theme.font-size-micro;
+                    font-size: Theme.chat-font-size-small;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -231,17 +231,17 @@ export component MessageRow inherits Rectangle {
                 }
             }
             if root.data.header: HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
                 if root.data.avatar.width > 0: Image {
                     source: root.data.avatar;
-                    width: Theme.touch ? 28px : 21px;
+                    width: Theme.touch ? 34px : 28px;
                     height: self.width;
                 }
                 Text {
                     text: root.data.author;
                     color: root.data.own ? Theme.accent-self : Theme.text-accent;
                     font-weight: 700;
-                    font-size: Theme.font-size;
+                    font-size: Theme.chat-font-size;
                     vertical-alignment: center;
                     overflow: elide;
                     if root.data.username != "" && !Theme.touch: TipArea {
@@ -263,15 +263,15 @@ export component MessageRow inherits Rectangle {
                 }
                 Text {
                     text: root.data.time;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-caption;
+                    color: Theme.text-secondary;
+                    font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
             }
             if !root.data.deleted && root.data.reply != "": Text {
                 text: root.data.reply;
-                font-size: Theme.font-size-small;
+                font-size: Theme.chat-font-size-small;
                 color: Theme.text-accent;
                 overflow: elide;
                 TouchArea {
@@ -281,16 +281,16 @@ export component MessageRow inherits Rectangle {
             }
             if root.data.deleted: Text {
                 text: "Message deleted";
-                color: Theme.text-muted;
+                color: Theme.text-secondary;
                 font-italic: true;
-                font-size: Theme.font-size;
+                font-size: Theme.chat-font-size;
             }
             if !root.data.deleted && root.data.body != "" && !root.data.emoji-only: StyledText {
                 text: root.data.rich;
                 // On touchscreens, drag-selection would hijack ListView scrolling; touch users copy via the row actions.
                 selectable: !Theme.touch;
                 default-color: Theme.text;
-                default-font-size: Theme.font-size;
+                default-font-size: Theme.chat-font-size;
                 link-color: Theme.text-accent;
                 selection-background-color: Theme.text-selection-bg;
                 selection-foreground-color: Theme.text-selection-fg;
@@ -305,10 +305,10 @@ export component MessageRow inherits Rectangle {
                 padding-bottom: 2px;
                 for em in root.data.body-emojis: Rectangle {
                     // Server emojis are 64x64: an emoji-only message shows them at full size (phones
-                    // shrink 5+ so a row still fits), mixed with text they stay inline (24-28px).
+                    // shrink 5+ so a row still fits), mixed with text they stay inline (28-32px).
                     width: root.data.emoji-only
                         ? (Theme.touch && root.data.body-emojis.length > 4 ? 48px : 64px)
-                        : (Theme.touch ? 28px : 24px);
+                        : (Theme.touch ? 32px : 28px);
                     height: self.width;
                     Image {
                         source: em.picture;
@@ -328,8 +328,8 @@ export component MessageRow inherits Rectangle {
                     height: edited-lbl.preferred-height + 2px;
                     edited-lbl := Text {
                         text: "(edited)";
-                        color: edited-ta.has-hover ? Theme.text-accent : Theme.text-muted;
-                        font-size: Theme.font-size-caption;
+                        color: edited-ta.has-hover ? Theme.text-accent : Theme.text-secondary;
+                        font-size: Theme.chat-font-size-small;
                         vertical-alignment: center;
                     }
                     edited-ta := TipArea {
@@ -344,32 +344,32 @@ export component MessageRow inherits Rectangle {
             if !root.data.deleted && root.data.game-channel >= 0: HorizontalLayout {
                 alignment: start;
                 Rectangle {
-                    min-height: Theme.touch ? 44px : 36px;
+                    min-height: Theme.touch ? 54px : 44px;
                     min-width: 160px;
-                    preferred-width: 340px;
+                    preferred-width: 400px;
                     border-width: 1px;
                     border-radius: Theme.radius-sm;
                     border-color: Theme.accent-live.with-alpha(0.5);
                     background: Theme.accent-live.with-alpha(0.09);
                     HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 6px;
-                        padding-top: 4px;
-                        padding-bottom: 4px;
-                        spacing: 6px;
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 10px;
                         VerticalLayout {
                             alignment: center;
                             Image {
                                 source: @image-url("icons/game.svg");
-                                width: 14px;
-                                height: 14px;
+                                width: 18px;
+                                height: 18px;
                                 colorize: Theme.accent-live;
                             }
                         }
                         Text {
                             text: "Draw & Guess — join the game!";
                             color: Theme.text;
-                            font-size: Theme.font-size;
+                            font-size: Theme.chat-font-size;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
@@ -377,7 +377,7 @@ export component MessageRow inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             AeroButton {
-                                compact: true;
+                                roomy: true;
                                 icon: @image-url("icons/game.svg");
                                 text: "Open";
                                 clicked => {
@@ -391,9 +391,9 @@ export component MessageRow inherits Rectangle {
             if !root.data.deleted && root.data.thumb-state == 2 && (root.video-ready || !root.data.collapsed): HorizontalLayout {
                 alignment: start;
                 Rectangle {
-                    property <float> scale: clamp((root.width - 24px) / max(1px, root.data.thumb-width * 1px), 0, 1);
-                    width: root.video-ready ? min(root.width - 24px, max(300px, root.data.thumb-width * 1px)) : root.data.thumb-width * 1px * self.scale;
-                    height: max(root.video-ready ? 128px : 0px, root.data.thumb-height * 1px * self.scale);
+                    property <float> scale: clamp((root.width - 2 * Theme.chat-padding) / max(1px, root.data.thumb-width * 1px), 0, 1);
+                    width: root.video-ready ? min(root.width - 2 * Theme.chat-padding, max(300px, root.data.thumb-width * 1px)) : root.data.thumb-width * 1px * self.scale;
+                    height: max(root.video-ready ? 140px : 0px, root.data.thumb-height * 1px * self.scale);
                     background: root.video-ready ? Theme.surface-media : transparent;
                     border-width: 1px;
                     border-color: Theme.border-subtle;
@@ -412,7 +412,7 @@ export component MessageRow inherits Rectangle {
                         // Keep the entire preview playable, with separate actions on the image.
                         if root.video-ready: Rectangle {
                             y: 0px;
-                            height: 48px;
+                            height: 56px;
                             background: @linear-gradient(180deg, Theme.backdrop-deep, Theme.overlay-header-bottom);
                             VerticalLayout {
                                 padding-top: 5px;
@@ -421,36 +421,39 @@ export component MessageRow inherits Rectangle {
                                 alignment: start;
                                 Text {
                                     text: root.data.att-name;
-                                    font-size: Theme.font-size;
+                                    font-size: Theme.chat-font-size;
                                     color: Theme.text;
                                     overflow: elide;
                                 }
                                 Text {
                                     text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                                    font-size: Theme.font-size-caption;
-                                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                                    font-size: Theme.chat-font-size-small;
+                                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text;
                                     overflow: elide;
                                 }
                             }
                         }
                         if root.video-ready: HorizontalLayout {
                             y: parent.height - self.height;
-                            height: Theme.button-height + 14px;
-                            padding: 6px;
-                            spacing: 6px;
+                            height: Theme.chat-button-height + 16px;
+                            padding: 8px;
+                            spacing: 8px;
                             AeroButton {
+                                roomy: true;
                                 icon: @image-url("icons/play.svg");
                                 text: "Play";
                                 primary: true;
                                 clicked => { Store.open-attachment(root.index); }
                             }
                             if Store.can-watch-together: AeroButton {
+                                roomy: true;
                                 icon: @image-url("icons/party.svg");
                                 text: "Watch together";
                                 clicked => { Store.watch-together(root.index); }
                             }
                             Rectangle { horizontal-stretch: 1; }
                             AeroButton {
+                                roomy: true;
                                 icon: @image-url("icons/download.svg");
                                 tip: "Save to Downloads";
                                 accessible-role: button;
@@ -463,10 +466,10 @@ export component MessageRow inherits Rectangle {
                             x: parent.width - self.preferred-width - 4px;
                             y: 4px;
                             width: self.preferred-width;
-                            height: Theme.button-compact-height;
+                            height: Theme.chat-button-height;
                             spacing: 4px;
                             AeroButton {
-                                compact: true;
+                                roomy: true;
                                 icon: @image-url("icons/chevron-up.svg");
                                 tip: "Collapse preview";
                                 clicked => {
@@ -474,7 +477,7 @@ export component MessageRow inherits Rectangle {
                                 }
                             }
                             AeroButton {
-                                compact: true;
+                                roomy: true;
                                 icon: @image-url("icons/download.svg");
                                 tip: "Save to Downloads";
                                 clicked => {
@@ -486,7 +489,7 @@ export component MessageRow inherits Rectangle {
                 }
             }
             if !root.data.deleted && root.data.att-kind == 1 && !root.data.collapsed && root.data.thumb-state == 1: Rectangle {
-                width: min(parent.width - 24px, 280px);
+                width: min(parent.width - 2 * Theme.chat-padding, 280px);
                 height: 120px;
                 border-radius: 3px;
                 border-width: 1px;
@@ -511,27 +514,27 @@ export component MessageRow inherits Rectangle {
                 }
             }
             if !root.data.deleted && root.data.extra-attachments.length > 0: VerticalLayout {
-                spacing: 4px;
+                spacing: 6px;
                 for extra in root.data.extra-attachments: HorizontalLayout {
                     alignment: start;
                     Rectangle {
-                        height: Theme.touch ? 48px : 38px;
+                        height: Theme.touch ? 60px : 54px;
                         min-width: 160px;
-                        preferred-width: 380px;
+                        preferred-width: 460px;
                         border-width: 1px;
                         border-radius: 3px;
                         border-color: Theme.border-subtle;
                         background: Theme.glass-card;
                         HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 4px;
-                            spacing: 6px;
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 8px;
                             VerticalLayout {
                                 alignment: center;
                                 Image {
                                     source: extra.kind == 1 ? @image-url("icons/image.svg") : extra.kind == 2 ? @image-url("icons/video-file.svg") : extra.kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                                    width: 14px;
-                                    height: 14px;
+                                    width: 18px;
+                                    height: 18px;
                                     colorize: Theme.text-accent;
                                 }
                             }
@@ -541,20 +544,20 @@ export component MessageRow inherits Rectangle {
                                 Text {
                                     text: extra.name;
                                     color: Theme.text;
-                                    font-size: Theme.font-size;
+                                    font-size: Theme.chat-font-size;
                                     overflow: elide;
                                 }
                                 Text {
                                     text: extra.size + (extra.warning != "" ? " · " + extra.warning : "");
-                                    color: extra.warning != "" ? Theme.text-warn : Theme.text-muted;
-                                    font-size: 10px;
+                                    color: extra.warning != "" ? Theme.text-warn : Theme.text-secondary;
+                                    font-size: Theme.chat-font-size-small;
                                     overflow: elide;
                                 }
                             }
                             if extra.kind == 1 || extra.kind == 2 || extra.kind == 3: VerticalLayout {
                                 alignment: center;
                                 AeroButton {
-                                    compact: true;
+                                    roomy: true;
                                     icon: extra.kind == 1 ? @image-url("icons/eye.svg") : @image-url("icons/play.svg");
                                     text: extra.kind == 1 ? "Open" : "Play";
                                     clicked => { Store.open-media(extra.media-id, extra.kind); }
@@ -563,7 +566,7 @@ export component MessageRow inherits Rectangle {
                             if (extra.kind == 2 || extra.kind == 3) && Store.can-watch-together: VerticalLayout {
                                 alignment: center;
                                 AeroButton {
-                                    compact: true;
+                                    roomy: true;
                                     icon: @image-url("icons/party.svg");
                                     text: "Party";
                                     tip: "Watch together in your voice channel";
@@ -573,7 +576,7 @@ export component MessageRow inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 AeroButton {
-                                    compact: true;
+                                    roomy: true;
                                     icon: @image-url("icons/download.svg");
                                     tip: "Save to Downloads";
                                     clicked => { Store.save-media(extra.media-id); }
@@ -601,30 +604,30 @@ export component MessageRow inherits Rectangle {
                 spacing: 6px;
                 alignment: start;
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     text: "Reply";
                     clicked => { Store.touch-row = ""; Store.reply(root.index); Store.composer-focus += 1; }
                 }
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     text: root.data.pinned ? "Unpin" : "Pin";
                     clicked => { Store.touch-row = ""; Store.toggle-pin(root.index); }
                 }
                 if !root.data.own: AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/mention.svg");
                     tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
                     clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
                 }
                 AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/emoji.svg");
                     tip: "React to this message";
                     active: Store.reaction-target == root.data.id;
                     clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
                 }
                 if root.data.body != "": AeroButton {
-                    compact: true;
+                    roomy: true;
                     text: "Copy";
                     clicked => {
                         Store.copy-text(root.data.body);
@@ -632,7 +635,7 @@ export component MessageRow inherits Rectangle {
                     }
                 }
                 if root.data.own: AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/edit.svg");
                     tip: "Edit";
                     clicked => {
@@ -641,7 +644,7 @@ export component MessageRow inherits Rectangle {
                     }
                 }
                 if root.data.own || Store.is-admin: AeroButton {
-                    compact: true;
+                    roomy: true;
                     icon: @image-url("icons/trash.svg");
                     tip: root.data.own ? "Delete" : "Delete as an admin";
                     danger: true;
@@ -658,44 +661,44 @@ export component MessageRow inherits Rectangle {
         }
         if !Theme.touch && ta.has-hover && !root.data.deleted: HorizontalLayout {
             x: parent.width - self.preferred-width - 8px;
-            y: 2px;
+            y: root.data.header ? 4px : 0px;
             width: self.preferred-width;
-            height: 20px;
-            spacing: 2px;
+            height: Theme.chat-button-height;
+            spacing: 3px;
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/reply.svg");
                 tip: "Reply";
                 clicked => { Store.touch-row = ""; Store.reply(root.index); Store.composer-focus += 1; }
             }
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: root.data.pinned ? @image-url("icons/pin-off.svg") : @image-url("icons/pin.svg");
                 tip: root.data.pinned ? "Unpin" : "Pin to this channel";
                 clicked => { Store.touch-row = ""; Store.toggle-pin(root.index); }
             }
             if !root.data.own: AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/mention.svg");
                 tip: "Mention " + (root.data.username != "" ? "@" + root.data.username : root.data.nickname);
                 clicked => { Store.touch-row = ""; Store.tag-message(root.index); Store.mention(root.data.username != "" ? root.data.username : root.data.nickname); }
             }
             AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/emoji.svg");
                 tip: "React to this message";
                 active: Store.reaction-target == root.data.id;
                 clicked => { Store.reaction-target = self.active ? "" : root.data.id; }
             }
             if root.data.body != "": CopyButton {
-                compact: true;
+                roomy: true;
                 tip: "Copy the message text";
                 copy => {
                     Store.copy-text(root.data.body);
                 }
             }
             if root.data.own: AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/edit.svg");
                 tip: "Edit message";
                 clicked => {
@@ -703,7 +706,7 @@ export component MessageRow inherits Rectangle {
                 }
             }
             if root.data.own || Store.is-admin: AeroButton {
-                compact: true;
+                roomy: true;
                 icon: @image-url("icons/trash.svg");
                 tip: root.data.own ? "Delete message" : "Delete message as an admin";
                 clicked => {

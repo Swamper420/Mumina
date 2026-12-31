@@ -68,7 +68,7 @@ component AttachmentTile inherits Rectangle {
         height: parent.height - root.picture-height - 1px;
         text: root.item.name;
         color: Theme.text;
-        font-size: Theme.font-size-caption;
+        font-size: Theme.chat-font-size-small;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -82,7 +82,7 @@ component AttachmentTile inherits Rectangle {
     if root.can-edit: Rectangle {
         x: parent.width - self.width - 3px;
         y: root.picture-height - self.height - 3px;
-        width: Theme.touch ? 32px : 20px;
+        width: Theme.touch ? 36px : 26px;
         height: self.width;
         border-radius: Theme.radius-xs;
         background: Theme.overlay-scrim;
@@ -90,7 +90,7 @@ component AttachmentTile inherits Rectangle {
             width: 100%;
             height: 100%;
             icon: @image-url("icons/edit.svg");
-            icon-size: Theme.touch ? 15px : 11px;
+            icon-size: Theme.touch ? 17px : 14px;
             active: root.item.edited;
             tip: "Edit " + root.item.name;
             clicked => { Store.edit-attachment(root.index, false); }
@@ -130,10 +130,10 @@ component AttachmentTile inherits Rectangle {
     remove := FlatIconButton {
         x: parent.width - self.width - 2px;
         y: 2px;
-        width: Theme.touch ? 28px : 20px;
+        width: Theme.touch ? 34px : 26px;
         height: self.width;
         icon: @image-url("icons/close.svg");
-        icon-size: Theme.touch ? 11px : 8px;
+        icon-size: Theme.touch ? 13px : 10px;
         close-style: true;
         enabled: !Store.uploading;
         visible: !Store.uploading;
@@ -145,9 +145,9 @@ component AttachmentTile inherits Rectangle {
 export component ComposerAttachments inherits VerticalLayout {
     vertical-stretch: 0;
     spacing: 4px;
-    property <length> tile-width: Theme.touch ? 112px : 96px;
-    property <length> picture-height: Theme.touch ? 76px : 64px;
-    property <length> caption-height: Theme.touch ? 20px : 17px;
+    property <length> tile-width: Theme.touch ? 124px : 116px;
+    property <length> picture-height: Theme.touch ? 84px : 78px;
+    property <length> caption-height: Theme.touch ? 24px : 22px;
     property <length> gap: 6px;
 
     if Store.pending-attachments.length > 0: strip := Rectangle {
@@ -169,7 +169,7 @@ export component ComposerAttachments inherits VerticalLayout {
         Text {
             text: Store.uploading ? Store.upload-text : Store.attachment-status != "" ? Store.attachment-status : Store.attachment-name;
             color: Store.uploading || Store.attachment-status != "" ? Theme.text-accent : Theme.text-secondary;
-            font-size: Theme.font-size-small;
+            font-size: Theme.chat-font-size-small;
             vertical-alignment: center;
             horizontal-stretch: Store.attachment-warning == "" ? 1 : 0;
             max-width: Store.attachment-warning == "" ? 9999px : 220px;
@@ -178,22 +178,22 @@ export component ComposerAttachments inherits VerticalLayout {
         if !Store.uploading && Store.attachment-warning != "": Text {
             text: Store.attachment-warning;
             color: Theme.text-warn;
-            font-size: Theme.font-size-small;
+            font-size: Theme.chat-font-size-small;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
         }
         if !Store.uploading && Store.attachment-offer >= 0: AeroButton {
-            compact: true;
+            roomy: true;
             text: "Make it smaller...";
             tip: "Cut the video or choose a smaller size before you send it";
             clicked => { Store.edit-attachment(Store.attachment-offer, true); }
         }
         if !Store.uploading && Store.pending-attachments.length > 1: FlatIconButton {
             icon: @image-url("icons/trash.svg");
-            icon-size: Theme.touch ? 12px : 10px;
-            width: Theme.touch ? 32px : 22px;
-            height: Theme.touch ? 24px : 18px;
+            icon-size: Theme.touch ? 15px : 13px;
+            width: Theme.touch ? 38px : 28px;
+            height: Theme.chat-button-height;
             tip: "Remove all attachments";
             clicked => { Store.clear-attachment(); }
         }
