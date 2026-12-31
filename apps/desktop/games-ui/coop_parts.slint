@@ -193,7 +193,7 @@ export component Medal inherits Rectangle {
         width: parent.width * (root.earned || root.next ? 0.56 : 0.46);
         height: self.width;
         source: root.earned || root.next ? @image-url("../ui/icons/star.svg") : @image-url("../ui/icons/lock.svg");
-        colorize: root.earned ? Theme.text-bright : root.next ? Theme.text-accent : Theme.text-muted;
+        opacity: root.earned ? 1 : root.next ? 0.75 : 0.4;
     }
 }
 

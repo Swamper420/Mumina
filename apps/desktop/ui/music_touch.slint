@@ -30,7 +30,7 @@ component TabItem inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 source: root.icon;
-                colorize: root.active ? Theme.text-accent : Theme.text-secondary;
+                opacity: root.active ? 1 : 0.75;
             }
         }
         if !root.short: Text {
@@ -257,7 +257,6 @@ component UpNext inherits Rectangle {
         Icon {
             source: @image-url("icons/arrow-right.svg");
             size: 14px;
-            tone: Theme.text-muted;
         }
     }
 }

@@ -1,1 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2.6L7.2 8.8M7.2 8.8C5.8 8 4.2 8.9 4.2 10.6C4.2 12 3.4 12.8 2.4 13.2C5.2 14.2 8.4 13 8 9.6Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 32 32" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.47" stop-color="#ddefff"/>
+      <stop offset="0.49" stop-color="#95b6d3"/>
+      <stop offset="1" stop-color="#eefaff"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop offset="0" stop-color="#d5ffff"/>
+      <stop offset="0.47" stop-color="#5bd4ff"/>
+      <stop offset="0.49" stop-color="#1682e8"/>
+      <stop offset="1" stop-color="#61ddff"/>
+    </linearGradient>
+    <linearGradient id="amber" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffac9"/>
+      <stop offset="0.47" stop-color="#ffe165"/>
+      <stop offset="0.49" stop-color="#f6970b"/>
+      <stop offset="1" stop-color="#ffd759"/>
+    </linearGradient>
+  </defs>
+  <path d="M11 17L26 2Q32 0 30 6L16 21Z" fill="url(#amber)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M12 13L20 20 15 24 8 17Z" fill="url(#steel)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M1 29C7 26 1 20 10 18Q18 19 15 26Q13 32 1 29Z" fill="url(#blue)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M8 24Q7 21 11 21" fill="none" stroke="#cef5ff" stroke-width="1.7"/>
+</svg>

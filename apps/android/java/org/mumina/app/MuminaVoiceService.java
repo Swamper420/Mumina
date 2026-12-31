@@ -38,7 +38,7 @@ public class MuminaVoiceService extends Service {
                     CHANNEL, "Voice connection", NotificationManager.IMPORTANCE_LOW));
         }
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                .setSmallIcon(R.drawable.ic_voice)
                 .setContentTitle("Mumina")
                 .setContentText(label)
                 .setOngoing(true)

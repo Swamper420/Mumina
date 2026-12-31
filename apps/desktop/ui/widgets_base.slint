@@ -126,15 +126,14 @@ export component Muted inherits Text {
 export component Icon inherits VerticalLayout {
     in property <image> source;
     in property <length> size: 13px;
-    in property <color> tone: Theme.text;
-    in property <bool> tinted: true;
+    in property <bool> enabled: true;
     alignment: center;
     horizontal-stretch: 0;
     Image {
         source: root.source;
         width: root.size;
         height: root.size;
-        colorize: root.tinted ? root.tone : transparent;
+        opacity: root.enabled ? 1 : 0.4;
     }
 }
 
@@ -368,7 +367,7 @@ export component AeroButton inherits Rectangle {
                 source: root.icon;
                 width: root.compact ? (Theme.touch ? 13px : 11px) : (Theme.touch ? 15px : 13px) + (root.large ? 4px : root.roomy ? 2px : 0px);
                 height: self.width;
-                colorize: !root.enabled ? Theme.text-muted : root.active && root.danger ? Theme.text-danger-bright : root.hot ? Theme.text-bright : Theme.text;
+                opacity: root.enabled ? 1 : 0.4;
             }
         }
         if root.text != "": Text {
@@ -443,7 +442,7 @@ export component FlatIconButton inherits Rectangle {
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
-        colorize: root.enabled ? Theme.text : Theme.text-muted;
+        opacity: root.enabled ? 1 : 0.4;
     }
     ta := TipArea {
         tip: root.tip;

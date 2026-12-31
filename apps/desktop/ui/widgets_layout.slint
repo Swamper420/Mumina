@@ -369,7 +369,6 @@ export component ModalBackdrop inherits Rectangle {
 export component DialogFrame inherits Rectangle {
     in property <string> title;
     in property <image> icon;
-    in property <color> icon-color: Theme.text;
     in property <bool> show-close: true;
     in property <string> close-tip: "Close";
     in property <image> action-icon;
@@ -421,7 +420,6 @@ export component DialogFrame inherits Rectangle {
                         source: root.icon;
                         width: Theme.touch ? 15px : 13px;
                         height: self.width;
-                        colorize: root.icon-color;
                     }
                 }
                 Text {
@@ -530,10 +528,9 @@ export component Banner inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("icons/warn.svg");
+                source: root.tone == Theme.text-danger ? @image-url("icons/danger.svg") : @image-url("icons/warn.svg");
                 width: Theme.touch ? 15px : 13px;
                 height: self.width;
-                colorize: root.tone;
             }
         }
         message := Text {

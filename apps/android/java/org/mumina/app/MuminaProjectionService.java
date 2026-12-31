@@ -36,7 +36,7 @@ public final class MuminaProjectionService extends Service {
             PendingIntent action = PendingIntent.getService(this, id, stop,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification notification = new Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_menu_view)
+                    .setSmallIcon(R.drawable.ic_share)
                     .setContentTitle("Mumina")
                     .setContentText("Sharing your screen")
                     .setContentIntent(MuminaActivity.openAppIntent(this))

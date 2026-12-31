@@ -123,7 +123,7 @@ export component ToolTile inherits Rectangle {
                 width: 15px;
                 height: 15px;
                 source: root.icon;
-                colorize: root.enabled ? Theme.text : Theme.text-muted;
+                opacity: root.enabled ? 1 : 0.4;
             }
         }
         Label {
@@ -147,7 +147,7 @@ export component ToolTile inherits Rectangle {
                 width: 20px;
                 height: 20px;
                 source: root.icon;
-                colorize: root.enabled ? Theme.text : Theme.text-muted;
+                opacity: root.enabled ? 1 : 0.4;
             }
         }
         Label {

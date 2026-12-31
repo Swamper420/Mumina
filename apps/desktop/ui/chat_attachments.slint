@@ -35,7 +35,6 @@ component AttachmentTile inherits Rectangle {
                 : @image-url("icons/file.svg");
             width: Theme.touch ? 30px : 26px;
             height: self.width;
-            colorize: Theme.text-accent;
         }
         // Play badge marks videos and audio, previewed or not.
         if root.item.kind == 2 && root.item.has-preview && !root.item.busy: Rectangle {
@@ -49,7 +48,6 @@ component AttachmentTile inherits Rectangle {
                 source: @image-url("icons/play.svg");
                 width: parent.width * 0.5;
                 height: self.width;
-                colorize: white;
             }
         }
         if root.item.warning: Image {
@@ -58,7 +56,6 @@ component AttachmentTile inherits Rectangle {
             source: @image-url("icons/warn.svg");
             width: Theme.touch ? 14px : 12px;
             height: self.width;
-            colorize: Theme.text-warn;
         }
     }
     Text {

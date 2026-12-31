@@ -41,10 +41,7 @@ export component ContextMenuItem inherits Rectangle {
         if root.icon.width > 0: Icon {
             source: root.icon;
             size: Theme.touch ? 16px : 12px;
-            tone: !root.enabled ? Theme.text-muted.with-alpha(0.5)
-                : root.danger ? Theme.text-danger
-                : ta.has-hover ? Theme.text-bright
-                : Theme.text-secondary;
+            enabled: root.enabled;
         }
         Text {
             horizontal-stretch: 1;

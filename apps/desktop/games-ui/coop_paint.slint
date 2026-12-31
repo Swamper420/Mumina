@@ -172,7 +172,6 @@ component PaintSwatch inherits Rectangle {
         width: parent.width * 0.6;
         height: self.width;
         source: @image-url("../ui/icons/tool-eraser.svg");
-        colorize: Theme.text;
     }
     ta := TipArea {
         tip: root.index == 0 ? "Eraser (shows the feather colour)" : "";

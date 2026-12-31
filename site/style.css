@@ -55,7 +55,6 @@ button img, .button img { width: 17px; height: 17px; }
   color: #071622;
   font-weight: 700;
 }
-.primary img { filter: brightness(.1); }
 .primary:hover { background: var(--mint); border-color: var(--mint); }
 
 .introduction {
@@ -122,7 +121,6 @@ h2 { font-size: clamp(28px, 2.5vw, 36px); text-wrap: balance; }
 article h2, h3 { font-size: 21px; }
 h3 { margin-top: 20px; }
 article :is(h2,h3) img { width: 23px; height: 23px; }
-article :is(h2,h3) img:not([src$="racing.svg"]), .privacy img { filter: brightness(0) saturate(100%) invert(84%) sepia(42%) saturate(1057%) hue-rotate(162deg); }
 h2 + p, h3 + p { margin-top: 9px; }
 .block > .columns { margin-top: 26px; }
 .privacy { display: flex; align-items: center; gap: 10px; margin-top: 24px; font-size: 14px; color: var(--blue); }

@@ -91,7 +91,7 @@ component Destination inherits Rectangle {
         width: 20px;
         height: 20px;
         source: root.icon;
-        colorize: !root.available ? Theme.text-muted : root.active ? Theme.text-accent : Theme.text-secondary;
+        opacity: root.available ? 1 : 0.4;
     }
     if root.live: Rectangle {
         x: parent.width / 2 + 10px;

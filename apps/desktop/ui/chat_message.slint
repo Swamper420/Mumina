@@ -28,7 +28,6 @@ component AttachmentCard inherits Rectangle {
                 source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
                 width: 18px;
                 height: 18px;
-                colorize: Theme.text-accent;
             }
         }
         VerticalLayout {
@@ -106,7 +105,6 @@ component AttachmentCard inherits Rectangle {
                     source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
                     width: 20px;
                     height: 20px;
-                    colorize: Theme.text-accent;
                 }
             }
             VerticalLayout {
@@ -363,7 +361,6 @@ export component MessageRow inherits Rectangle {
                                 source: @image-url("icons/game.svg");
                                 width: 18px;
                                 height: 18px;
-                                colorize: Theme.accent-live;
                             }
                         }
                         Text {
@@ -535,7 +532,6 @@ export component MessageRow inherits Rectangle {
                                     source: extra.kind == 1 ? @image-url("icons/image.svg") : extra.kind == 2 ? @image-url("icons/video-file.svg") : extra.kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
                                     width: 18px;
                                     height: 18px;
-                                    colorize: Theme.text-accent;
                                 }
                             }
                             VerticalLayout {

@@ -35,10 +35,7 @@ export component DeckButton inherits Rectangle {
         width: root.icon-size;
         height: root.icon-size;
         source: root.icon;
-        colorize: !root.enabled ? Theme.text-muted.with-alpha(0.45)
-            : root.active ? Theme.text-accent
-            : root.hot ? Theme.text-bright
-            : Theme.text;
+        opacity: root.enabled ? 1 : 0.4;
     }
     ta := TipArea {
         tip: root.tip;
@@ -91,7 +88,7 @@ export component PlayOrb inherits Rectangle {
         width: root.size * 0.42;
         height: self.width;
         source: MusicState.status == 2 ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-        colorize: MusicState.has-bot ? #ffffff : Theme.text-muted;
+        opacity: MusicState.has-bot ? 1 : 0.4;
     }
     ta := TipArea {
         enabled: MusicState.has-bot;

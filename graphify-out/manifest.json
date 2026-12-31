@@ -966,117 +966,117 @@
     "semantic_hash": ""
   },
   "apps/desktop/icons/128x128.png": {
-    "mtime": 1797284034.4319055,
-    "seen": 1798548911.9537861,
-    "ast_hash": "e1d626cbc64a23ad74472e6756d84a92",
+    "mtime": 1798697717.4355006,
+    "seen": 1798698203.0586383,
+    "ast_hash": "347ba19a14efa4964b045cb27c1941e8",
     "semantic_hash": ""
   },
   "apps/desktop/icons/128x128@2x.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537868,
-    "ast_hash": "580dd4615d2639b93c7fd0c1dccf897d",
+    "mtime": 1798697717.4365008,
+    "seen": 1798698203.0586388,
+    "ast_hash": "5209065bf1dab7b3c8b0e35c14088b85",
     "semantic_hash": ""
   },
   "apps/desktop/icons/32x32.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537873,
-    "ast_hash": "d544153ce4419a737e3ac8215c81a36a",
+    "mtime": 1798697717.4365008,
+    "seen": 1798698203.0586395,
+    "ast_hash": "c5c75fd52b70d33ea0998e7dff275d8f",
     "semantic_hash": ""
   },
   "apps/desktop/icons/64x64.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.953788,
-    "ast_hash": "6677873743f4499ec850e851cab22b33",
+    "mtime": 1798697717.4365008,
+    "seen": 1798698203.0586402,
+    "ast_hash": "c8d20660939cd4305ccf9bf428d2e44c",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square107x107Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.953789,
-    "ast_hash": "27f567adcff1b8d08a0d35bfce0ed1c3",
+    "mtime": 1798697717.4365008,
+    "seen": 1798698203.058641,
+    "ast_hash": "3b822f779ed36430716fd490220bc151",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square142x142Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537895,
-    "ast_hash": "344ed679407872e3a24bbdc58cc2d269",
+    "mtime": 1798697717.4365008,
+    "seen": 1798698203.0586414,
+    "ast_hash": "97e92c8966077a4fdcbfa27a722650eb",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square150x150Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.95379,
-    "ast_hash": "737d9b99fe366f89d5b7502d5ffe8a4e",
+    "mtime": 1798697717.441501,
+    "seen": 1798698203.0586421,
+    "ast_hash": "cea7bc0d96352c7caf784d52c815c003",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square284x284Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537907,
-    "ast_hash": "99300731e37af03cdeaa06294c10345a",
+    "mtime": 1798697717.4425008,
+    "seen": 1798698203.0586429,
+    "ast_hash": "7f59e76f76e50e8fb0568f654e9e3a7c",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square30x30Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537914,
-    "ast_hash": "a797aeefc59df3c7def4b6334e2eca97",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586438,
+    "ast_hash": "809e04e2b2516fe4053471964a8d9de5",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square310x310Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.953792,
-    "ast_hash": "500f1505cae7274f14c3ab3d09c728ef",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586443,
+    "ast_hash": "1f509b6911196cb9e1f79bb194580933",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square44x44Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537928,
-    "ast_hash": "00dcbbfde5ac342c677ca5a20071e919",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.058645,
+    "ast_hash": "a0cbedd7b94ddd60a817b31edc8d2fce",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square71x71Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537935,
-    "ast_hash": "93dd90135acaff0ef4c5dde9189d2234",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586457,
+    "ast_hash": "458b543a8d8ef4173a3ca35cb4b2bfaf",
     "semantic_hash": ""
   },
   "apps/desktop/icons/Square89x89Logo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.953794,
-    "ast_hash": "5078525c79d3909426e424a4ce5933f9",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586462,
+    "ast_hash": "3b7e90911985fd034794223047eb8d59",
     "semantic_hash": ""
   },
   "apps/desktop/icons/StoreLogo.png": {
-    "mtime": 1797284034.4335632,
-    "seen": 1798548911.9537947,
-    "ast_hash": "2a17aecd019fc1c8aecd561ffe5d9985",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586472,
+    "ast_hash": "0770aa58374aa9636643920e80e51a2e",
     "semantic_hash": ""
   },
   "apps/desktop/icons/icon.png": {
-    "mtime": 1797284034.4349055,
-    "seen": 1798548911.9537954,
-    "ast_hash": "c1b01bc0a018c6aaec78724725f8c3e4",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586479,
+    "ast_hash": "ba31c55cf9e4f5e91e9c9f54f89214b2",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/attach.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9537995,
-    "ast_hash": "2555b3f7f143d28566eb353c3b89f928",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586562,
+    "ast_hash": "4dd41dad20d6a1dd54bd69a9fb47752d",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/brand.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538002,
-    "ast_hash": "3ef9efc696dd7e7dd4f8b2dfd02bdbe9",
+    "mtime": 1798697717.4355006,
+    "seen": 1798698203.058669,
+    "ast_hash": "59994282aa4ae9cb6d2ccc1218205bb1",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/brush.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953801,
-    "ast_hash": "db1aa2561dda1bb11af2c221f2ed508e",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586698,
+    "ast_hash": "6c2bf53cd85fe6c6cb2bcecbb4c62453",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/bucket.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538014,
-    "ast_hash": "a9fcb9fa15e8b2938fe70fa1d50bcf90",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586703,
+    "ast_hash": "3cdd742591f11c2b40df7b619ad1c848",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/carbon.svg": {
@@ -1086,219 +1086,219 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/channel-voice.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538038,
-    "ast_hash": "0ef89c6654ef6dd0cdf53fa546a4f0a7",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0586736,
+    "ast_hash": "db6085f4af415cd68b05091c25e9e1fa",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/chevron-down.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953806,
-    "ast_hash": "c0b93df5250fa41937b1ed37072bc539",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586765,
+    "ast_hash": "76e861e84835249d0e35ad70653dbc83",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/chevron-up.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538066,
-    "ast_hash": "8c1f4a7ab57aab8e25f9c09cc71dc407",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586786,
+    "ast_hash": "95d3eb253745da315fae851bd2b535f6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/close.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538078,
-    "ast_hash": "9a1b72fe17bc12fef84446ed56b84a84",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.05868,
+    "ast_hash": "2a3f6ecab90417e25c72323856728605",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/connect.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538085,
-    "ast_hash": "d5bfa29fd5325b911799275edb85330b",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0586805,
+    "ast_hash": "2b7d32a0ba2ecbada694426c90e92d41",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/disconnect.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538093,
-    "ast_hash": "ccbde53144f0229ed0ac5134123b07bd",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0586855,
+    "ast_hash": "a916c2660c01ea73eefef56817ab20e0",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/download.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538114,
-    "ast_hash": "71f5863168ff34a94b5ffb4adf094514",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586877,
+    "ast_hash": "30e7e6fe73ba97df42ce44bfa442831a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/edit.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538128,
-    "ast_hash": "fd6d21d9a83f3644be15f910d49a0259",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586896,
+    "ast_hash": "eae217d2d980ac09d53f5f9becbe2115",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/file.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538147,
-    "ast_hash": "c13b3b946daa7d4482c5525f23c954ae",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586927,
+    "ast_hash": "14fbf5fdcc266c1f8416253d94b7a617",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/game.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538176,
-    "ast_hash": "1d8fece2dc5a9707501855d47b99d513",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587049,
+    "ast_hash": "ff86fddac032638b746abfbaa0057c4b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/headphones-off.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538188,
-    "ast_hash": "e2504ec2ec25c6969104d5f6564483ee",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0587091,
+    "ast_hash": "0637dccf9dfb59420114ce0a756fe63e",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/headphones.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538198,
-    "ast_hash": "beccc95b46c1909205e192800a1f42b7",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.05871,
+    "ast_hash": "6ca755be5860b018dd6e95efcfbb483d",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/image.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538202,
-    "ast_hash": "64ae03921086e7d5b3cae4a522905371",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587115,
+    "ast_hash": "d47dbd5ba6f5cb59dc11782872faadf6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/lock.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538221,
-    "ast_hash": "b9b47d90230aa544d58ad08be1a9bee9",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058719,
+    "ast_hash": "8a903d72ee00a63f45478bef9e60e9b0",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/maximize.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538236,
-    "ast_hash": "3aa60b94e66d4beb7bae23aef072554c",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587215,
+    "ast_hash": "500008417b3e16349ec352d1d0997346",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/mic-off.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538243,
-    "ast_hash": "e5317654f4349e4ea316ec7ec13dd78b",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0587232,
+    "ast_hash": "b6e9daad23912fc3e160249df45440e2",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/mic.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953825,
-    "ast_hash": "e380760a8c705fac87259642dfe2b8f4",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0587242,
+    "ast_hash": "10fe08d83aa261e68c0d45c91df1a15c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/minimize.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538255,
-    "ast_hash": "07ea809288c5a5d7fe5ad0ea91de475f",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587254,
+    "ast_hash": "8170e72601ac8b6a8f8cfbfb7715a8e3",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/pause.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538271,
-    "ast_hash": "0006f78ae042ef13a547d9a0fa0a630e",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587292,
+    "ast_hash": "74f451c44f2fde2c68eca404585cb64c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/phone-off.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538276,
-    "ast_hash": "402ca5914c6abab650d52280fd135547",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.058733,
+    "ast_hash": "249f59711cb7f6cbf361da8f9e769268",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/play.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538288,
-    "ast_hash": "684266fc535f77a3a861d4fc4f234876",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058737,
+    "ast_hash": "c5c7e1ef44de1caf9e2744f756f9ff33",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/plus.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538295,
-    "ast_hash": "f1b996b2a4c400971676c71f65c9bf9c",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058738,
+    "ast_hash": "28c0dedaf58678c500d7a4052fe0d651",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/redo.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538321,
-    "ast_hash": "2d023410696297c934b17a79486bbf84",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058742,
+    "ast_hash": "fb8e9ee362c9d9c0e5f18ea2e20df947",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/refresh.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538329,
-    "ast_hash": "a2577a5d43b46d9a15999bf5d12293e9",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587425,
+    "ast_hash": "a9cca5f10ca8528b78e852c62d415484",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/restore.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953835,
-    "ast_hash": "60177d38a360a0a5bd93118cfa2b4e06",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058746,
+    "ast_hash": "79dda140969d0d65a0df1be2d54a1712",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/screen.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538355,
-    "ast_hash": "95c3073049a893bad276fb37e2f8ee38",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0587506,
+    "ast_hash": "2d8ab8a7eea00b4a2ea46e2385ff5774",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/search.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538362,
-    "ast_hash": "e39898f56654e9af3355e02bd5d90fc7",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587516,
+    "ast_hash": "9b8625fd4f08f307ea051c59f798285b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/send.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538372,
-    "ast_hash": "037d0e76b2ac1c7f7efd0d2be678c02a",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587533,
+    "ast_hash": "8246f566cbc902b68c5c0ec4ade03396",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/settings.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538376,
-    "ast_hash": "828468f2fa32552cd34459ec0e320e40",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058754,
+    "ast_hash": "8083ad86d827eb3d7145c60bc6da15ac",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/speaker-off.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538412,
-    "ast_hash": "03611ebb1b76ce008f8e21511561ed14",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0587587,
+    "ast_hash": "d0c764faa4c68efa7cead51c6d46a313",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/speaker.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953842,
-    "ast_hash": "d60465bb367970a73adee49d651c6525",
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0587595,
+    "ast_hash": "6774f2e1541e6c9636c401425008182e",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/telemetry.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538453,
-    "ast_hash": "e1622ef5f1f015e22297c69cfe9b8b8b",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0587633,
+    "ast_hash": "7d1c5cf10b685a2e61692b2cbd6dbfad",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/trash.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538527,
-    "ast_hash": "5f783ad285a0eb93aecffecad38b4be9",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058775,
+    "ast_hash": "f8738ee30aee6d9753218e3740dc4675",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/undo.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538534,
-    "ast_hash": "228fa72cf8d2074922ba6aa9cf387ceb",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587773,
+    "ast_hash": "244a46c39e7345975e93af2ef3741a8c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/video-file.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538553,
-    "ast_hash": "55eb9eb771ea95bfac9346098d6c6f0f",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587788,
+    "ast_hash": "21998004403daa0b7d9c7715a8834def",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/warn.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953856,
-    "ast_hash": "e2d998fdde1d666ea0bc1d18ab437d9a",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587797,
+    "ast_hash": "704410e3eb75552a73724128751a0abb",
     "semantic_hash": ""
   },
   "graphify-out/memory/query_20261210_005423_7e87236d_why_did_mumina_update_signature_tests_fail_with_pa.md": {
@@ -1326,39 +1326,39 @@
     "semantic_hash": "5359fde2cc0f425d53a7498e1d162e3d"
   },
   "apps/desktop/ui/icons/check.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953805,
-    "ast_hash": "e499d7a033832e40a13b4012b02a7974",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586758,
+    "ast_hash": "6df1fac5c57f8150a77641a70f8dc7fa",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-ellipse.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953846,
-    "ast_hash": "79cca142020035c41c297600091eb806",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.058766,
+    "ast_hash": "2d37a638ea7d361ca0031c5c108aaa76",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-eraser.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538467,
-    "ast_hash": "5d386617c2bf743a4ee37b325997cbc0",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587666,
+    "ast_hash": "7f1d3a52910e5334092a303d256ee434",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-line.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538486,
-    "ast_hash": "7e6e6ab33cbb0972d3ed48ef18628bab",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587697,
+    "ast_hash": "d3b2c73cf7dda41acb2346e6ef0e934b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-picker.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538493,
-    "ast_hash": "32717e4a8100018cee811071b425f0e5",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587711,
+    "ast_hash": "7c40ebe907a9bf360bd6e46dbe36920e",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-rect.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953851,
-    "ast_hash": "0ba71d6ef27633a465cc71369c24eec8",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587728,
+    "ast_hash": "ac9732b38bc454740994eae810a29557",
     "semantic_hash": ""
   },
   "docs/release-notes/v0.6.1-alpha.1.md": {
@@ -1380,45 +1380,45 @@
     "semantic_hash": "ed8e2cadc4be80f686967939bc0f52ca"
   },
   "apps/desktop/ui/icons/chat.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538043,
-    "ast_hash": "777a90f09f06b97edfcfaf02384c5fc8",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058675,
+    "ast_hash": "e7bcb1a3ce1e94058e95118659986479",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/eye.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953814,
-    "ast_hash": "924a0c406dcbf90e9c6ace8ce3584086",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586917,
+    "ast_hash": "8e27c195cf450ec9e7dbc364b9e02105",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/fullscreen-exit.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538164,
-    "ast_hash": "329784090f2eb4c79cce9574a6486ede",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587032,
+    "ast_hash": "eed7171ccc6d48e0129a6b653a854135",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/fullscreen.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953817,
-    "ast_hash": "0f47f258103e62d199cccbc662f0dc7d",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587041,
+    "ast_hash": "816470751a57ece1703271dfd9000abe",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/grid.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538183,
-    "ast_hash": "15435d3e6741c30d2f56cd7d4da9dc45",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587068,
+    "ast_hash": "c8f4904b365efe06b327e964801978db",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/spotlight.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538426,
-    "ast_hash": "3407a5ed38508162102ce9d707c14de4",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058761,
+    "ast_hash": "aeb10dd0ad459e1363ee6271a5a648a2",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/window.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538567,
-    "ast_hash": "467bd473ff2fc818f3487a107d4230cc",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587811,
+    "ast_hash": "b8dd6f811fbe78fb90c24e0efafe77fd",
     "semantic_hash": ""
   },
   "apps/desktop/src/links.rs": {
@@ -1500,39 +1500,39 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/archive.svg": {
-    "mtime": 1797284034.4389057,
-    "seen": 1798548911.9537973,
-    "ast_hash": "6c635d41257365b8b32c80d0365dff39",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586524,
+    "ast_hash": "b3961f3046be6f3fb7e0cb58db951d6c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/document.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538107,
-    "ast_hash": "4354be42337cb22d63c6a68809f4ce75",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058687,
+    "ast_hash": "ce438b192df4578f56f68067c81e1634",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/folder.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538155,
-    "ast_hash": "751cf44c1495df23c140ce76e1a95626",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586977,
+    "ast_hash": "be0c0812c120aca2da96fdef2f44ae36",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/list.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538217,
-    "ast_hash": "26d677791251018f10664f69e4047f2b",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587182,
+    "ast_hash": "0592a9cd8f8875a38f97d91b2171f5ca",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/music.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538262,
-    "ast_hash": "5d8f2b52bb3200e2aee6f2275cdb7118",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587265,
+    "ast_hash": "d48b55740d447a67a606d0d2dca28b5a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/upload.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538546,
-    "ast_hash": "8b181d5e4c721b72a878c549d74eebb7",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058778,
+    "ast_hash": "11f92d2597de7602b2916346332d0155",
     "semantic_hash": ""
   },
   "docs/release-notes/v0.6.4-alpha.1.md": {
@@ -1698,57 +1698,57 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/link.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953821,
-    "ast_hash": "f8b8776a192b74dfdf34f260e3177e86",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587175,
+    "ast_hash": "f9c2a4312a5b8e13b6e3980acb3024aa",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/play-next.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538283,
-    "ast_hash": "934c65a4c7e76231ec06bc1a3a09b44a",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058736,
+    "ast_hash": "a38058f0a78dd5724e803be55742a010",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/queue-add.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.953831,
-    "ast_hash": "1e1051008425c6875a3a5e467237ef55",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587394,
+    "ast_hash": "3764e81afcb26807cf905516884e16fe",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/repeat-one.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538336,
-    "ast_hash": "65eb6ee55550a46ab1f968db76a6d18e",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587435,
+    "ast_hash": "a8d283565da6151ee7bb1105f55c04b4",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/repeat.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538343,
-    "ast_hash": "5feab9eee6040d015f91c441451c52e1",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587444,
+    "ast_hash": "fd6e185fdb92f9956ac6085d6c4a57a7",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/shuffle.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538383,
-    "ast_hash": "f78c1302ac846ab95a91e2d62b71e49c",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587556,
+    "ast_hash": "556b59d0b3b748fc1e040948f8c2dbc3",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/skip-next.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538393,
-    "ast_hash": "191d6f94d49a4e469e737c2ec12f92c4",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587564,
+    "ast_hash": "78e8ae07134e3f2dfc2a01e39907382c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/skip-prev.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538405,
-    "ast_hash": "85d5e51375b6e5444386094046e34b4f",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058757,
+    "ast_hash": "a2bb1e775e2ba7841952acf5f95d2391",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/stop.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538445,
-    "ast_hash": "b251333937734a82da18636c23eecb50",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587623,
+    "ast_hash": "fb607a7bc1a39844891efabaf537371d",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.8.0.md": {
@@ -1788,21 +1788,21 @@
     "semantic_hash": "977dd5617faa9272dfd98b30935e8801"
   },
   "apps/desktop/ui/icons/arrow-left.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9537978,
-    "ast_hash": "0eaffc597a8379c5d7247f4dca845290",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586543,
+    "ast_hash": "166467369212e1f50b2e3dd24084572b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/dock.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.95381,
-    "ast_hash": "af90145a3c2fea2f0129f4e20e18d33e",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586863,
+    "ast_hash": "9144fff8621f2001c28cfb333877c6ba",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/popout.svg": {
-    "mtime": 1797284034.4406197,
-    "seen": 1798548911.9538305,
-    "ast_hash": "2748929783573ff4c5f68922502a0c5c",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587387,
+    "ast_hash": "a3d35378836a939d4331f6a51bcfc15d",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.9.0.md": {
@@ -1812,9 +1812,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-select.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.953852,
-    "ast_hash": "4823f7be500c292122b2195c8a8d5098",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587735,
+    "ast_hash": "c7343dd588c14012eb8176d0380735e3",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.10.0.md": {
@@ -1830,9 +1830,9 @@
     "semantic_hash": "2ccf6db868b710ca2083d9ecef87aa62"
   },
   "apps/desktop/ui/icons/tool-lasso.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.9538476,
-    "ast_hash": "d507c0e4695a9cb3a70f40cc05983aa3",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.058769,
+    "ast_hash": "d88e41abd3f0e704008408a65e4b4448",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.11.0.md": {
@@ -1842,9 +1842,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/icons/logo.svg": {
-    "mtime": 1797284034.4349055,
-    "seen": 1798548911.9537961,
-    "ast_hash": "3ef9efc696dd7e7dd4f8b2dfd02bdbe9",
+    "mtime": 1798697689.3299198,
+    "seen": 1798698203.0586483,
+    "ast_hash": "59994282aa4ae9cb6d2ccc1218205bb1",
     "semantic_hash": ""
   },
   "apps/desktop/icons/mascot.svg": {
@@ -1890,9 +1890,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-polygon.svg": {
-    "mtime": 1797284034.4409056,
-    "seen": 1798548911.95385,
-    "ast_hash": "17134d5a63e2b2e78f818a3dc674738c",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.058772,
+    "ast_hash": "ea65a083c0d0808eeeed91e3fe59c168",
     "semantic_hash": ""
   },
   "apps/desktop/src/files/browser.rs": {
@@ -2118,10 +2118,10 @@
     "semantic_hash": "a26cfb2b655b0adf49fe0173889b4e9b"
   },
   "apps/android/build-apk.sh": {
-    "mtime": 1798574322.4317248,
-    "seen": 1798636424.8796582,
-    "ast_hash": "ac41120241c75c5404b329446b3d0cb7",
-    "semantic_hash": "ac41120241c75c5404b329446b3d0cb7"
+    "mtime": 1798698123.8131113,
+    "seen": 1798698203.0576408,
+    "ast_hash": "cd204096226a2e3b28b365ad2494580e",
+    "semantic_hash": ""
   },
   "apps/android/build-ffmpeg.sh": {
     "mtime": 1798697079.7128382,
@@ -2130,10 +2130,10 @@
     "semantic_hash": ""
   },
   "apps/android/java/org/mumina/app/MuminaActivity.java": {
-    "mtime": 1798667411.3939328,
-    "seen": 1798671913.3097043,
-    "ast_hash": "7110f8a772e50e340c962ba0102fcc43",
-    "semantic_hash": "7110f8a772e50e340c962ba0102fcc43"
+    "mtime": 1798698116.5787363,
+    "seen": 1798698203.057651,
+    "ast_hash": "d7fbdef171cc7f719de7095d1ea94da2",
+    "semantic_hash": ""
   },
   "apps/android/java/org/mumina/app/MuminaFileProvider.java": {
     "mtime": 1797710837.5595825,
@@ -2142,10 +2142,10 @@
     "semantic_hash": "df5d39ec1a090403f9ab9b9b05b0aedc"
   },
   "apps/android/java/org/mumina/app/MuminaVoiceService.java": {
-    "mtime": 1797710837.5595825,
-    "seen": 1798548911.9532027,
-    "ast_hash": "d7139a9bbc66cbfdc12ed8c3adfd7fd5",
-    "semantic_hash": "d7139a9bbc66cbfdc12ed8c3adfd7fd5"
+    "mtime": 1798698116.5799856,
+    "seen": 1798698203.057654,
+    "ast_hash": "3b4d18b3b884b4d5c7028cd58a93353b",
+    "semantic_hash": ""
   },
   "apps/android/src/lib.rs": {
     "mtime": 1797710837.5597847,
@@ -2190,33 +2190,33 @@
     "semantic_hash": ""
   },
   "apps/android/res/mipmap-hdpi/ic_launcher.png": {
-    "mtime": 1797710837.55969,
-    "seen": 1798548911.9537826,
-    "ast_hash": "d01af50ab9d7dbb889ef6c3d2b54e8ea",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586345,
+    "ast_hash": "91b6df906dc5d292764098aac39a20e5",
     "semantic_hash": ""
   },
   "apps/android/res/mipmap-mdpi/ic_launcher.png": {
-    "mtime": 1797710837.5597246,
-    "seen": 1798548911.9537833,
-    "ast_hash": "60841dcf938738cb992e3313ee939587",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.0586352,
+    "ast_hash": "6b005c598ac9117d8d09f00293bec450",
     "semantic_hash": ""
   },
   "apps/android/res/mipmap-xhdpi/ic_launcher.png": {
-    "mtime": 1797710837.5597847,
-    "seen": 1798548911.953784,
-    "ast_hash": "dbfaa3e8dce681ce95bb5393fca9a791",
+    "mtime": 1798697717.4429045,
+    "seen": 1798698203.058636,
+    "ast_hash": "8851f7b0d6f937002d0fa9b7dff9a068",
     "semantic_hash": ""
   },
   "apps/android/res/mipmap-xxhdpi/ic_launcher.png": {
-    "mtime": 1797710837.5597847,
-    "seen": 1798548911.9537845,
-    "ast_hash": "22bcf8063e29654a9b5d74a49fad0335",
+    "mtime": 1798697717.443501,
+    "seen": 1798698203.058637,
+    "ast_hash": "f51ae6d71c943dd2534c53240ddda325",
     "semantic_hash": ""
   },
   "apps/android/res/mipmap-xxxhdpi/ic_launcher.png": {
-    "mtime": 1797710837.5597847,
-    "seen": 1798548911.9537854,
-    "ast_hash": "d8fa34549ec98c4e88b6c12c21dd51a5",
+    "mtime": 1798697717.443501,
+    "seen": 1798698203.0586376,
+    "ast_hash": "68cc050aefc369c53c16a4b15026c9c5",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.16.1.md": {
@@ -2256,9 +2256,9 @@
     "semantic_hash": "1fca981cddb524742ca21cc9a7162098"
   },
   "apps/desktop/ui/icons/camera.svg": {
-    "mtime": 1797710837.5646625,
-    "seen": 1798548911.9538023,
-    "ast_hash": "6df3fdf8320ecbc8c139bd5a874fb6f3",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058671,
+    "ast_hash": "ca4fd0f8f408d57b640fd50d9b25da72",
     "semantic_hash": ""
   },
   "docs/release-notes/v6.17.0.md": {
@@ -2334,9 +2334,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/emoji.svg": {
-    "mtime": 1797710837.5646625,
-    "seen": 1798548911.9538136,
-    "ast_hash": "f5f2b2e5bf01284b1fab23d186ef7345",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.05869,
+    "ast_hash": "cc2e81aab9e9ee1cabed5a175adcc953",
     "semantic_hash": ""
   },
   ".github/dependabot.yml": {
@@ -2358,15 +2358,15 @@
     "semantic_hash": "1f094046838632bdca33f493e633e7b9"
   },
   "docs/images/desktop.png": {
-    "mtime": 1798667411.1553311,
-    "seen": 1798671913.3108044,
-    "ast_hash": "f0a3d21d41207cf2c3632128424bb1e5",
+    "mtime": 1798698226.8318748,
+    "seen": 1798698594.6002848,
+    "ast_hash": "ec2679f83fa8219591612b4f4c3ac04f",
     "semantic_hash": ""
   },
   "docs/images/mobile.png": {
-    "mtime": 1798667411.1582668,
-    "seen": 1798671913.310806,
-    "ast_hash": "12584ba6f573d069db720f59aa388a3f",
+    "mtime": 1798698230.763941,
+    "seen": 1798698594.6002867,
+    "ast_hash": "373186911799e73af6f2afa3dd0e96bb",
     "semantic_hash": ""
   },
   "crates/mumina-audio/src/engine/config.rs": {
@@ -2610,9 +2610,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/racing.svg": {
-    "mtime": 1797710837.5646625,
-    "seen": 1798548911.9538317,
-    "ast_hash": "3cd28b678a057a494e229cf6bbbbaa57",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587401,
+    "ast_hash": "caa9fc6011ee5f297cc68afacb8fc5f8",
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/trails.rs": {
@@ -2886,9 +2886,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/chicken.svg": {
-    "mtime": 1797710837.5646625,
-    "seen": 1798548911.953807,
-    "ast_hash": "f91fcc17f0bc01426bf693c34a22875d",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586793,
+    "ast_hash": "4432c0aac23bc24be43d6accd451be8f",
     "semantic_hash": ""
   },
   "crates/mumina-chicken/src/roam.rs": {
@@ -3324,9 +3324,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/star.svg": {
-    "mtime": 1797971492.7675753,
-    "seen": 1798548911.9538436,
-    "ast_hash": "e87806051a7e922d3ab7ca019b76597c",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587618,
+    "ast_hash": "125f8786c10143c66fd5f30023948715",
     "semantic_hash": ""
   },
   "apps/desktop/src/racing/pit.rs": {
@@ -3540,9 +3540,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/arrow-right.svg": {
-    "mtime": 1797992365.7663586,
-    "seen": 1798548911.9537988,
-    "ast_hash": "aceb807a21540c9a9f34ff01e74a3fb2",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058655,
+    "ast_hash": "b5f7a77982b103b9ff1c790e0bffd72e",
     "semantic_hash": ""
   },
   "apps/desktop/src/fit.rs": {
@@ -4902,10 +4902,10 @@
     "semantic_hash": "1e44e39e268d735a520112da7ea4dca0"
   },
   "apps/web/sw.js": {
-    "mtime": 1798555216.13372,
-    "seen": 1798557422.9775717,
-    "ast_hash": "1f567298578a3ea35ddd7d233cbab60b",
-    "semantic_hash": "1f567298578a3ea35ddd7d233cbab60b"
+    "mtime": 1798698191.5632312,
+    "seen": 1798698203.0578825,
+    "ast_hash": "983731993e53e8a4d12deb81bbfbf810",
+    "semantic_hash": ""
   },
   "crates/mumina-server/build.rs": {
     "mtime": 1798500232.3782036,
@@ -4992,15 +4992,15 @@
     "semantic_hash": "912e7e099742847d5e191327e5cbdcbd"
   },
   "scripts/build-web.sh": {
-    "mtime": 1798574528.067097,
-    "seen": 1798636424.9129186,
-    "ast_hash": "1e71b9a53457271fe5b8c2048d1de363",
-    "semantic_hash": "1e71b9a53457271fe5b8c2048d1de363"
+    "mtime": 1798698191.564169,
+    "seen": 1798698203.058513,
+    "ast_hash": "317deccb018996b6bc533f3ab52b47f3",
+    "semantic_hash": ""
   },
   "apps/web/index.html": {
-    "mtime": 1798697079.716594,
-    "seen": 1798697173.308807,
-    "ast_hash": "c0eff2eece7cc708ebc7e6e7446d802b",
+    "mtime": 1798698191.5624104,
+    "seen": 1798698203.0585227,
+    "ast_hash": "79ae5b14794584d0739d9dcc387006d2",
     "semantic_hash": ""
   },
   "docs/adr/0017-web-ios-pwa-client.md": {
@@ -5016,9 +5016,9 @@
     "semantic_hash": ""
   },
   "apps/web/icon.svg": {
-    "mtime": 1798500232.3644166,
-    "seen": 1798548911.953858,
-    "ast_hash": "fd3d6bf5e341d777eb6e67d5b28effcf",
+    "mtime": 1798697717.4355006,
+    "seen": 1798698203.058783,
+    "ast_hash": "59994282aa4ae9cb6d2ccc1218205bb1",
     "semantic_hash": ""
   },
   "docs/release-notes/v9.0.1.md": {
@@ -5112,9 +5112,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/echo.svg": {
-    "mtime": 1798500232.363425,
-    "seen": 1798548911.9538121,
-    "ast_hash": "89349b7f085951b9748ea6f35445361a",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0586884,
+    "ast_hash": "87a4794482cba2d5066f7f6b091de1a7",
     "semantic_hash": ""
   },
   "docs/release-notes/v9.2.0.md": {
@@ -6036,10 +6036,10 @@
     "semantic_hash": "1935fc68817645f9fec4b5f5391999a3"
   },
   "apps/android/java/org/mumina/app/MuminaProjectionService.java": {
-    "mtime": 1798560863.8740344,
-    "seen": 1798562391.2468586,
-    "ast_hash": "fd5e6c8c03627357d925eedc42edcc04",
-    "semantic_hash": "fd5e6c8c03627357d925eedc42edcc04"
+    "mtime": 1798698116.5756772,
+    "seen": 1798698203.0576532,
+    "ast_hash": "9989ac69e8ef126d4a3ee1aa067f38af",
+    "semantic_hash": ""
   },
   "apps/android/java/org/mumina/app/ScreenCapture.java": {
     "mtime": 1798560863.8738985,
@@ -6402,39 +6402,39 @@
     "semantic_hash": "4354d368bca294eb91520b7dbb7f59ec"
   },
   "apps/desktop/ui/icons/album.svg": {
-    "mtime": 1798568660.0319731,
-    "seen": 1798572283.0334675,
-    "ast_hash": "9e4f2c264d53b17d674e0a038d79e96e",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586517,
+    "ast_hash": "c1b1b139a0c5140f4c6f7f766f29cd57",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/arrow-down.svg": {
-    "mtime": 1798568660.0334256,
-    "seen": 1798572283.0334692,
-    "ast_hash": "c2a600df14294e1262b7b54bbb62565a",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058653,
+    "ast_hash": "ff507908b0c2792106a675167c95cf4c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/arrow-up.svg": {
-    "mtime": 1798568660.033386,
-    "seen": 1798572283.0334713,
-    "ast_hash": "2f78c20ad742f84056474b55b3e9f197",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586557,
+    "ast_hash": "3f72f3cc8cb17240f37d8e92cd177d8c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/grip.svg": {
-    "mtime": 1798568660.0332918,
-    "seen": 1798572283.0334918,
-    "ast_hash": "fd770ae6e504346e6f4c972adad4b6a1",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587075,
+    "ast_hash": "bed06702ca36734db536dcaffc75804b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/history.svg": {
-    "mtime": 1798568660.0319731,
-    "seen": 1798572283.033494,
-    "ast_hash": "600ac972eb50e6be18719ed89b51daec",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587108,
+    "ast_hash": "178d7f71f0620da66dcbeb90771ff614",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/more.svg": {
-    "mtime": 1798568660.0332918,
-    "seen": 1798572283.0335011,
-    "ast_hash": "e407a83daf51bc628bd917cf537e6c9c",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058726,
+    "ast_hash": "a5e7158563ce65204df5a1b2d62d2d03",
     "semantic_hash": ""
   },
   "apps/desktop/src/files/folders.rs": {
@@ -6504,45 +6504,45 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/chevron-right.svg": {
-    "mtime": 1798574842.1307564,
-    "seen": 1798576386.4937,
-    "ast_hash": "fe35d568d542222832db1a13e804f72c",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0586774,
+    "ast_hash": "443c1a9777ec61066404a403f7ca8bcc",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/folder-fill.svg": {
-    "mtime": 1798574328.0705338,
-    "seen": 1798576386.4937115,
-    "ast_hash": "340bfc1055427a82c5fcaa0dbea9cd77",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058695,
+    "ast_hash": "469231b44240c18aa3da415c216d5eb8",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/folder-move.svg": {
-    "mtime": 1798574328.0704758,
-    "seen": 1798576386.4937122,
-    "ast_hash": "969c1e5617edf675992bc35be3006692",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058696,
+    "ast_hash": "b106056408aac6b367d7e19db702c7fb",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/folder-plus.svg": {
-    "mtime": 1798574328.0698447,
-    "seen": 1798576386.4937131,
-    "ast_hash": "ca1f33e376ee4627cf311bedb7f60021",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586967,
+    "ast_hash": "0fabd57c2f6a752a19a8c0ebeaa8c0cd",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/hash.svg": {
-    "mtime": 1798574328.0705886,
-    "seen": 1798576386.4937189,
-    "ast_hash": "5193e18f8fa2101e6e46d7d201324c26",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587082,
+    "ast_hash": "f29f42e737957fc9b754e9b5e66fa11b",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/info.svg": {
-    "mtime": 1798574328.0706477,
-    "seen": 1798576386.4937227,
-    "ast_hash": "bcb14869f825a1064f6ec0ef2104ff99",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587134,
+    "ast_hash": "ab33149f82831c206d5aae512cac6e61",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/person.svg": {
-    "mtime": 1798574328.0706995,
-    "seen": 1798576386.493733,
-    "ast_hash": "154add9d8c4ce2de67b79572e5c4d18f",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587318,
+    "ast_hash": "432b436bb606fb933e69c0432e6fc471",
     "semantic_hash": ""
   },
   "graphify-out/memory/query_20261229_215718_bf868c07_what_stalled_the_windows_client_check_in_github_ac.md": {
@@ -6552,14 +6552,14 @@
     "semantic_hash": ""
   },
   "docs/images/files.png": {
-    "mtime": 1798594360.0201416,
-    "seen": 1798594572.4570925,
+    "mtime": 1798698274.2146704,
+    "seen": 1798698594.6002858,
     "ast_hash": "ea9a374fcf0b077cbaaea3950743df83",
     "semantic_hash": ""
   },
   "docs/images/music.png": {
-    "mtime": 1798594389.2997828,
-    "seen": 1798594572.4570942,
+    "mtime": 1798698274.2206705,
+    "seen": 1798698594.6002874,
     "ast_hash": "8e32a8b8d5d37fc81703fa209e6c0509",
     "semantic_hash": ""
   },
@@ -6642,9 +6642,9 @@
     "semantic_hash": ""
   },
   "site/style.css": {
-    "mtime": 1798671965.2329085,
-    "seen": 1798672073.713139,
-    "ast_hash": "3c35a23d34afcd1a97d3fbcc32ed8343",
+    "mtime": 1798697710.4990118,
+    "seen": 1798698203.0585194,
+    "ast_hash": "42da7f238abc1e5e85e52b2c05b81eca",
     "semantic_hash": ""
   },
   "docs/release-notes/v10.1.0.md": {
@@ -6666,9 +6666,9 @@
     "semantic_hash": ""
   },
   "site/assets/desktop.png": {
-    "mtime": 1798667411.178746,
-    "seen": 1798671913.3108094,
-    "ast_hash": "f0a3d21d41207cf2c3632128424bb1e5",
+    "mtime": 1798698226.8332255,
+    "seen": 1798698594.6002898,
+    "ast_hash": "ec2679f83fa8219591612b4f4c3ac04f",
     "semantic_hash": ""
   },
   "site/assets/files.png": {
@@ -6678,15 +6678,15 @@
     "semantic_hash": ""
   },
   "site/assets/logo.svg": {
-    "mtime": 1798671974.55511,
-    "seen": 1798672073.7133996,
-    "ast_hash": "211462d3a9bc55e27be6397ffab52afd",
+    "mtime": 1798697717.4355006,
+    "seen": 1798698203.0588048,
+    "ast_hash": "59994282aa4ae9cb6d2ccc1218205bb1",
     "semantic_hash": ""
   },
   "site/assets/mobile.png": {
-    "mtime": 1798667411.1816688,
-    "seen": 1798671913.310828,
-    "ast_hash": "12584ba6f573d069db720f59aa388a3f",
+    "mtime": 1798698230.7654095,
+    "seen": 1798698594.600307,
+    "ast_hash": "373186911799e73af6f2afa3dd0e96bb",
     "semantic_hash": ""
   },
   "site/assets/music.png": {
@@ -6708,111 +6708,111 @@
     "semantic_hash": ""
   },
   "site/assets/chickens.png": {
-    "mtime": 1798595795.5054846,
-    "seen": 1798595968.9772055,
-    "ast_hash": "738c969086acd75e25f8d4b43b3c594d",
+    "mtime": 1798698418.0706742,
+    "seen": 1798698594.600289,
+    "ast_hash": "5ebe6a410c21c4066ed86d3fdddffd78",
     "semantic_hash": ""
   },
   "site/assets/draw.png": {
-    "mtime": 1798595608.1875226,
-    "seen": 1798595968.977207,
-    "ast_hash": "19c435d28a9236868b885ce37725e85d",
+    "mtime": 1798698224.6478379,
+    "seen": 1798698594.6002905,
+    "ast_hash": "4d3a1a5e9343c7c0aee86b852e6c9d03",
     "semantic_hash": ""
   },
   "site/assets/icons/arrow-left.svg": {
-    "mtime": 1798595638.512752,
-    "seen": 1798595968.9772086,
-    "ast_hash": "0eaffc597a8379c5d7247f4dca845290",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587916,
+    "ast_hash": "166467369212e1f50b2e3dd24084572b",
     "semantic_hash": ""
   },
   "site/assets/icons/arrow-right.svg": {
-    "mtime": 1798595638.5127895,
-    "seen": 1798595968.977209,
-    "ast_hash": "aceb807a21540c9a9f34ff01e74a3fb2",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587924,
+    "ast_hash": "b5f7a77982b103b9ff1c790e0bffd72e",
     "semantic_hash": ""
   },
   "site/assets/icons/brush.svg": {
-    "mtime": 1798595638.5131736,
-    "seen": 1798595968.9772098,
-    "ast_hash": "db1aa2561dda1bb11af2c221f2ed508e",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.0587933,
+    "ast_hash": "6c2bf53cd85fe6c6cb2bcecbb4c62453",
     "semantic_hash": ""
   },
   "site/assets/icons/chat.svg": {
-    "mtime": 1798595638.512906,
-    "seen": 1798595968.9772105,
-    "ast_hash": "777a90f09f06b97edfcfaf02384c5fc8",
+    "mtime": 1798698035.492557,
+    "seen": 1798698203.058794,
+    "ast_hash": "e7bcb1a3ce1e94058e95118659986479",
     "semantic_hash": ""
   },
   "site/assets/icons/chicken.svg": {
-    "mtime": 1798595638.513209,
-    "seen": 1798595968.9772115,
-    "ast_hash": "f91fcc17f0bc01426bf693c34a22875d",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.0587947,
+    "ast_hash": "4432c0aac23bc24be43d6accd451be8f",
     "semantic_hash": ""
   },
   "site/assets/icons/close.svg": {
-    "mtime": 1798595638.5128295,
-    "seen": 1798595968.9772122,
-    "ast_hash": "9a1b72fe17bc12fef84446ed56b84a84",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587952,
+    "ast_hash": "2a3f6ecab90417e25c72323856728605",
     "semantic_hash": ""
   },
   "site/assets/icons/download.svg": {
-    "mtime": 1798595638.512706,
-    "seen": 1798595968.9772127,
-    "ast_hash": "71f5863168ff34a94b5ffb4adf094514",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.058796,
+    "ast_hash": "30e7e6fe73ba97df42ce44bfa442831a",
     "semantic_hash": ""
   },
   "site/assets/icons/folder.svg": {
-    "mtime": 1798595638.5130608,
-    "seen": 1798595968.9772134,
-    "ast_hash": "751cf44c1495df23c140ce76e1a95626",
+    "mtime": 1798698035.492557,
+    "seen": 1798698203.058797,
+    "ast_hash": "be0c0812c120aca2da96fdef2f44ae36",
     "semantic_hash": ""
   },
   "site/assets/icons/fullscreen.svg": {
-    "mtime": 1798595638.5128675,
-    "seen": 1798595968.977214,
-    "ast_hash": "0f47f258103e62d199cccbc662f0dc7d",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587976,
+    "ast_hash": "816470751a57ece1703271dfd9000abe",
     "semantic_hash": ""
   },
   "site/assets/icons/headphones.svg": {
-    "mtime": 1798595638.5129876,
-    "seen": 1798595968.9772148,
-    "ast_hash": "beccc95b46c1909205e192800a1f42b7",
+    "mtime": 1798698035.492557,
+    "seen": 1798698203.0587983,
+    "ast_hash": "6ca755be5860b018dd6e95efcfbb483d",
     "semantic_hash": ""
   },
   "site/assets/icons/lock.svg": {
-    "mtime": 1798595638.5130236,
-    "seen": 1798595968.9772155,
-    "ast_hash": "b9b47d90230aa544d58ad08be1a9bee9",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587988,
+    "ast_hash": "8a903d72ee00a63f45478bef9e60e9b0",
     "semantic_hash": ""
   },
   "site/assets/icons/music.svg": {
-    "mtime": 1798595638.513098,
-    "seen": 1798595968.977216,
-    "ast_hash": "5d8f2b52bb3200e2aee6f2275cdb7118",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0587995,
+    "ast_hash": "d48b55740d447a67a606d0d2dca28b5a",
     "semantic_hash": ""
   },
   "site/assets/icons/racing.svg": {
-    "mtime": 1798595638.513137,
-    "seen": 1798595968.9772167,
-    "ast_hash": "3cd28b678a057a494e229cf6bbbbaa57",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.0588012,
+    "ast_hash": "caa9fc6011ee5f297cc68afacb8fc5f8",
     "semantic_hash": ""
   },
   "site/assets/icons/screen.svg": {
-    "mtime": 1798595638.5129514,
-    "seen": 1798595968.9772172,
-    "ast_hash": "95c3073049a893bad276fb37e2f8ee38",
+    "mtime": 1798698035.492557,
+    "seen": 1798698203.058802,
+    "ast_hash": "2d8ab8a7eea00b4a2ea46e2385ff5774",
     "semantic_hash": ""
   },
   "site/assets/nordschleife.png": {
-    "mtime": 1798595611.0529063,
-    "seen": 1798595968.9772208,
-    "ast_hash": "fe41ea89bfceda0f351e1881b7d242eb",
+    "mtime": 1798698245.8293302,
+    "seen": 1798698594.6003087,
+    "ast_hash": "d23a93993c21d0a6e0621108d5aa9f37",
     "semantic_hash": ""
   },
   "site/assets/sharing.png": {
-    "mtime": 1798595706.9637735,
-    "seen": 1798595968.9772217,
-    "ast_hash": "6b2ccec93a50be245ca163e2f6fe6e96",
+    "mtime": 1798698302.7676055,
+    "seen": 1798698594.6003108,
+    "ast_hash": "4082c7a94bf5f62f2fe24ec42d6821b3",
     "semantic_hash": ""
   },
   "crates/mumina-bot/src/music/preview_cache.rs": {
@@ -6852,177 +6852,177 @@
     "semantic_hash": "471c94df0a21c717f45ba81a7655bf97"
   },
   "apps/desktop/ui/icons/ban.svg": {
-    "mtime": 1798667411.1427896,
-    "seen": 1798671913.3106985,
-    "ast_hash": "bf1bae1e676f3d438ae35df80804ba60",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586667,
+    "ast_hash": "77a6c928c517eb402e47bee4718d1ba6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/bell.svg": {
-    "mtime": 1798667411.1428187,
-    "seen": 1798671913.3106992,
-    "ast_hash": "87c855f5560f9fb1a4eea0cc8affbd4f",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586674,
+    "ast_hash": "974b906d672bec9dc58574bfec2c797e",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/bookmark.svg": {
-    "mtime": 1798667411.1428452,
-    "seen": 1798671913.3107,
-    "ast_hash": "84cb26e2ed0721f5a3c012c8f58d9090",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586684,
+    "ast_hash": "6ac371a02cba36e068c67ef6ca774b38",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/copy.svg": {
-    "mtime": 1798667411.142872,
-    "seen": 1798671913.3107123,
-    "ast_hash": "bb3080c961023e8492a860942a8c4938",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586815,
+    "ast_hash": "e1a6d62513337623affbfa4969b20e85",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/cut.svg": {
-    "mtime": 1798667411.1428974,
-    "seen": 1798671913.310714,
-    "ast_hash": "c0d847ee1c1130311569a79d3cf8c7f9",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0586832,
+    "ast_hash": "fc3482937e9249c144846bab5c739d0f",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/devices.svg": {
-    "mtime": 1798667411.1429284,
-    "seen": 1798671913.310715,
-    "ast_hash": "de0460cb77173eab6474a8ac0ea99674",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0586848,
+    "ast_hash": "2513b6ec767b2f7f8ad8101317eee5b0",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/exit.svg": {
-    "mtime": 1798667411.142956,
-    "seen": 1798671913.3107216,
-    "ast_hash": "52497f65c43173a92b2b744f55c4b3b6",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.058691,
+    "ast_hash": "e9108d2cd12980bfd66288db4e9ec95c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/flag.svg": {
-    "mtime": 1798667411.1429853,
-    "seen": 1798671913.310724,
-    "ast_hash": "088f26570f903ef0f6322de204f47c0a",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.0586934,
+    "ast_hash": "f643bf189305fe903cd277ba40f90ccb",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/globe.svg": {
-    "mtime": 1798667411.1430106,
-    "seen": 1798671913.3107305,
-    "ast_hash": "3056f3ff46969bc8143bc201bd3a3f50",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587063,
+    "ast_hash": "26a1a7302e4102bf8670fb22372948f6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/import.svg": {
-    "mtime": 1798667411.1430366,
-    "seen": 1798671913.3107374,
-    "ast_hash": "931fe99f4340a6867349a2281d122611",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0587125,
+    "ast_hash": "600c89d6d3dadb7ba3c49231d4f2a1b0",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/key.svg": {
-    "mtime": 1798667411.143062,
-    "seen": 1798671913.3107395,
-    "ast_hash": "78760a4a1894e23d027211cf294ed82b",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587142,
+    "ast_hash": "7427c28b3f3cccb5e1a7eeebd6555f00",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/keyboard.svg": {
-    "mtime": 1798667411.1430907,
-    "seen": 1798671913.3107405,
-    "ast_hash": "cb3821ce85965cc5cc221334514748ee",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587149,
+    "ast_hash": "9cf2daf01bec6420d9734202e3f6e80a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/latest.svg": {
-    "mtime": 1798667411.1431165,
-    "seen": 1798671913.3107412,
-    "ast_hash": "6e02fd84412ff92f1879737a4c75b9d1",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587158,
+    "ast_hash": "d6b76bfb8d138fa8ad2a5cd1730282f5",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/mark-read.svg": {
-    "mtime": 1798667411.1431422,
-    "seen": 1798671913.3107445,
-    "ast_hash": "7f258596364114b2689a2d8b4843cda4",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587196,
+    "ast_hash": "f6a897769cc648b2e77157514740000a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/mention.svg": {
-    "mtime": 1798667411.1431692,
-    "seen": 1798671913.3107471,
-    "ast_hash": "22c432e7e07c4c31c716581481212a68",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587223,
+    "ast_hash": "039ce2d7d00f60320ac95fffeeafcfc5",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/party.svg": {
-    "mtime": 1798667411.1431935,
-    "seen": 1798671913.3107522,
-    "ast_hash": "5bb145eb6a0324718a79b30cb33fb978",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587277,
+    "ast_hash": "aa397be21d8a27e5c4d20310493ce34a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/paste.svg": {
-    "mtime": 1798667411.1432183,
-    "seen": 1798671913.3107533,
-    "ast_hash": "5aa15ea7c78c20d22839040fb5ed1555",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587285,
+    "ast_hash": "f5a22f7c60389150c038c8ea5b64531d",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/people.svg": {
-    "mtime": 1798667411.143243,
-    "seen": 1798671913.3107548,
-    "ast_hash": "838c5cd565cedabe1931a0a8ec01bc39",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587301,
+    "ast_hash": "e24f823327ac2b648a67e79e9a94e3e6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/person-add.svg": {
-    "mtime": 1798667411.1432714,
-    "seen": 1798671913.3107555,
-    "ast_hash": "ae318ef87794b891b45cc31967af3c3d",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.058731,
+    "ast_hash": "af872b36f020e39024a9427ef9621c79",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/pin-off.svg": {
-    "mtime": 1798667411.1432965,
-    "seen": 1798671913.3107588,
-    "ast_hash": "845f4ba418e1ce922d4d596c65a6839b",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587347,
+    "ast_hash": "7cf92bd93691f9ca3ba96b32bc43eb29",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/pin.svg": {
-    "mtime": 1798667411.1433208,
-    "seen": 1798671913.3107598,
-    "ast_hash": "8ba24e6aeccf2e4aa7d268e8cd5b5d0c",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587354,
+    "ast_hash": "f0c6447c71124646a4f2c7b37ec3f9bc",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/record.svg": {
-    "mtime": 1798667411.143346,
-    "seen": 1798671913.3107655,
-    "ast_hash": "0469424f0bc9d7855db845048436c074",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587413,
+    "ast_hash": "1bdba93bb1871dce0f3af36a93bf3af1",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/reply.svg": {
-    "mtime": 1798667411.1433733,
-    "seen": 1798671913.31077,
-    "ast_hash": "c179bf949de724a6af8f644a16906f53",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587454,
+    "ast_hash": "4fe096a8cdb36715315e87e0a5b13ace",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/save.svg": {
-    "mtime": 1798667411.1434004,
-    "seen": 1798671913.3107727,
-    "ast_hash": "43faabf2ab0c5eed32b67b7753ec73bf",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587492,
+    "ast_hash": "be88bb7f713141d9bef7d94cd0d7f996",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/select-all.svg": {
-    "mtime": 1798667411.143427,
-    "seen": 1798671913.3107753,
-    "ast_hash": "6e2b81104db92d851cb1b973d0453fb0",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587525,
+    "ast_hash": "807257b58b33643eb9fb030c742c1549",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/shield.svg": {
-    "mtime": 1798667411.143453,
-    "seen": 1798671913.310778,
-    "ast_hash": "d6df61971a168bfc5b3e1d79da4fa1f0",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.058755,
+    "ast_hash": "6f8dc6023af1520d16c006e91cd6df86",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/sliders.svg": {
-    "mtime": 1798667411.1434777,
-    "seen": 1798671913.3107812,
-    "ast_hash": "9ec1e799cf6836485bf7063581be2365",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587578,
+    "ast_hash": "e313e27299e92b3847609616807817ec",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/speed.svg": {
-    "mtime": 1798667411.1435027,
-    "seen": 1798671913.3107839,
-    "ast_hash": "6f9ac1f6eabe6cab86df446a2f4d7540",
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587602,
+    "ast_hash": "8989066b50684521421ae030f2d4e2e8",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/waveform.svg": {
-    "mtime": 1798667411.1435282,
-    "seen": 1798671913.310802,
-    "ast_hash": "ba2b2d729dfd9fbf8fbbcb3d78753c7f",
+    "mtime": 1798697991.18576,
+    "seen": 1798698203.0587804,
+    "ast_hash": "6ba3d0ac55933e7825dd87810971413d",
     "semantic_hash": ""
   },
   "apps/desktop/src/startup.rs": {
@@ -7380,10 +7380,10 @@
     "semantic_hash": "0abe1f9383d83ef5f14b68d674c3137d"
   },
   "apps/android/java/org/mumina/app/CameraButton.java": {
-    "mtime": 1798667411.3937118,
-    "seen": 1798671913.3097012,
-    "ast_hash": "6770ac2e999d38b75a4891da2839a3d1",
-    "semantic_hash": "6770ac2e999d38b75a4891da2839a3d1"
+    "mtime": 1798698441.203412,
+    "seen": 1798698594.5987828,
+    "ast_hash": "cb046d571adc521ae523862e054592e8",
+    "semantic_hash": ""
   },
   "apps/android/java/org/mumina/app/CameraShooter.java": {
     "mtime": 1798667411.393802,
@@ -7656,117 +7656,117 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/admin.svg": {
-    "mtime": 1798667411.1424584,
-    "seen": 1798671913.3106887,
-    "ast_hash": "7ba2ec91f3d9299c200729b87ede7431",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586572,
+    "ast_hash": "842a2393fb70b1017b2b29201f4363e4",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/banned.svg": {
-    "mtime": 1798667411.142486,
-    "seen": 1798671913.3106897,
-    "ast_hash": "4f610f772d6f3c1c8acd7e16b25c8634",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586581,
+    "ast_hash": "e3c4089778e0755250836e6fa504c851",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/bot.svg": {
-    "mtime": 1798667411.1425269,
-    "seen": 1798671913.3106906,
-    "ast_hash": "639ac0ca6f3797ffa876501701df9938",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.058659,
+    "ast_hash": "1b829b228aabd6551e07cf092e590bf6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/deafened.svg": {
-    "mtime": 1798667411.1425557,
-    "seen": 1798671913.3106914,
-    "ast_hash": "e90428fedac44d240b7a66465aeffa2a",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.05866,
+    "ast_hash": "5f1b1b6ddaf03f74ba7987cd26273990",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/live.svg": {
-    "mtime": 1798667411.1425803,
-    "seen": 1798671913.3106923,
-    "ast_hash": "852ffd319b7aa7a0e1940eeb278d2f4d",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586607,
+    "ast_hash": "be4400ab0b766da82172818e24df5fdb",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/mention.svg": {
-    "mtime": 1798667411.1426053,
-    "seen": 1798671913.310693,
-    "ast_hash": "20704016d701e7e842d21490e6106b1e",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586617,
+    "ast_hash": "dfd3f0a39b58947315ceb257f71a99d4",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/mic-off.svg": {
-    "mtime": 1798667411.1426315,
-    "seen": 1798671913.310694,
-    "ast_hash": "7906922e3d01bc5f2a1bc1cbb31347f3",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586624,
+    "ast_hash": "9c00fa6dadfcd9661d476b4c99f8c012",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/muted.svg": {
-    "mtime": 1798667411.1426585,
-    "seen": 1798671913.3106947,
-    "ast_hash": "a18ce9281b2da72e1299cc09d8109a1f",
+    "mtime": 1798698035.494557,
+    "seen": 1798698203.058663,
+    "ast_hash": "8e5a8c3413fe1da1174b037a9ea50162",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/party.svg": {
-    "mtime": 1798667411.142685,
-    "seen": 1798671913.3106952,
-    "ast_hash": "6b7ed6eddba4b461d98a60d5d8996670",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586636,
+    "ast_hash": "6e342fc597c7b81ec911f487d717bb8a",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/pinned.svg": {
-    "mtime": 1798667411.142713,
-    "seen": 1798671913.310696,
-    "ast_hash": "bf0e49b1ea0afc52e63c71512f618983",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586646,
+    "ast_hash": "615fcfd44514f53ca7350edec0f4e12f",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/silenced.svg": {
-    "mtime": 1798667411.1427386,
-    "seen": 1798671913.3106966,
-    "ast_hash": "d64a3ed1509dcc8054b1f1e678e7130a",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586653,
+    "ast_hash": "0974b14eda11a5584491d26bfbb7b824",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/badges/superuser.svg": {
-    "mtime": 1798667411.1427386,
-    "seen": 1798671913.3106976,
-    "ast_hash": "d120bc49183fac37ded679a85c937e70",
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586658,
+    "ast_hash": "b9a13588d283472c837bc8c6524ae724",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/crop.svg": {
-    "mtime": 1798667411.3956082,
-    "seen": 1798671913.310713,
-    "ast_hash": "e99dd80219bfeb718932186e7b5573c2",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586824,
+    "ast_hash": "4b88d331f8d336fecd7bf8a3b2246dd2",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/photo.svg": {
-    "mtime": 1798667411.3956082,
-    "seen": 1798671913.310758,
-    "ast_hash": "631a0540c70946b407fe1ba9ade73224",
+    "mtime": 1798697991.18776,
+    "seen": 1798698203.0587335,
+    "ast_hash": "c12433121ec3b898a9a884ee569d3073",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/rotate.svg": {
-    "mtime": 1798667411.3956683,
-    "seen": 1798671913.3107717,
-    "ast_hash": "b41ddeca2713c2ef9e4b66c195f1fea3",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.0587482,
+    "ast_hash": "c4653ff0fcd482bc8607ee11802384b4",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-arrow.svg": {
-    "mtime": 1798667411.395694,
-    "seen": 1798671913.310788,
-    "ast_hash": "b40374128fa82142eeb593c428299fff",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587642,
+    "ast_hash": "41e1e54806510509418393985bd9ec4f",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-blur.svg": {
-    "mtime": 1798667411.395694,
-    "seen": 1798671913.3107886,
-    "ast_hash": "a8b3f58957358608805dd955dd4374f3",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587652,
+    "ast_hash": "38469beff2deffe1bbd160b4f3d45cf5",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-hide.svg": {
-    "mtime": 1798667411.395694,
-    "seen": 1798671913.3107913,
-    "ast_hash": "5cec91996ef08015136dd19dbc827c37",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587673,
+    "ast_hash": "8862ea2fd057c24cf4bef82f050307c3",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-text.svg": {
-    "mtime": 1798667411.395694,
-    "seen": 1798671913.3107967,
-    "ast_hash": "b9bc5f34c99b7af7512a25e98fb2d8a1",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587742,
+    "ast_hash": "7415759205d16043467ec2dce8084547",
     "semantic_hash": ""
   },
   "docs/release-notes/v10.4.0.md": {
@@ -7776,39 +7776,39 @@
     "semantic_hash": ""
   },
   "site/assets/icons/photo.svg": {
-    "mtime": 1798671557.6781054,
-    "seen": 1798671913.3108225,
-    "ast_hash": "631a0540c70946b407fe1ba9ade73224",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0588005,
+    "ast_hash": "c12433121ec3b898a9a884ee569d3073",
     "semantic_hash": ""
   },
   "site/assets/icons/speed.svg": {
-    "mtime": 1798671639.1670702,
-    "seen": 1798671913.3108249,
-    "ast_hash": "6f9ac1f6eabe6cab86df446a2f4d7540",
+    "mtime": 1798698035.492557,
+    "seen": 1798698203.0588026,
+    "ast_hash": "8989066b50684521421ae030f2d4e2e8",
     "semantic_hash": ""
   },
   "site/assets/icons/video-file.svg": {
-    "mtime": 1798671557.678144,
-    "seen": 1798671913.310826,
-    "ast_hash": "55eb9eb771ea95bfac9346098d6c6f0f",
+    "mtime": 1798698035.493557,
+    "seen": 1798698203.0588036,
+    "ast_hash": "21998004403daa0b7d9c7715a8834def",
     "semantic_hash": ""
   },
   "site/assets/photo-editor.png": {
-    "mtime": 1798697079.7211165,
-    "seen": 1798697173.309315,
-    "ast_hash": "1e21a6f4b20c91b1c6b746ffa5582d00",
+    "mtime": 1798698241.152116,
+    "seen": 1798698594.6003091,
+    "ast_hash": "c2890aabc7eff33bf735352e6a123e7d",
     "semantic_hash": ""
   },
   "site/assets/server.png": {
-    "mtime": 1798671667.1874962,
-    "seen": 1798671913.3108313,
-    "ast_hash": "f9670cd4afffeb2c7faebe2a50ad0162",
+    "mtime": 1798698245.2634795,
+    "seen": 1798698594.60031,
+    "ast_hash": "3d52f57be828bf8d14859e1211c77c70",
     "semantic_hash": ""
   },
   "site/assets/video-editor.png": {
-    "mtime": 1798697079.724127,
-    "seen": 1798697173.3093193,
-    "ast_hash": "5154c55c366e1ba06a93661a11cc91aa",
+    "mtime": 1798698242.8851454,
+    "seen": 1798698594.6003115,
+    "ast_hash": "049fec2c343dcb6c5dacae75cb30f391",
     "semantic_hash": ""
   },
   "apps/desktop/src/editors.rs": {
@@ -7920,57 +7920,81 @@
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/flip.svg": {
-    "mtime": 1798697079.7155838,
-    "seen": 1798697173.3091085,
-    "ast_hash": "7887c203181b60124a323cf06bd76de3",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586941,
+    "ast_hash": "61727a8dcb25a97a059ac80801412185",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/frame-back.svg": {
-    "mtime": 1798697079.7155838,
-    "seen": 1798697173.3091156,
-    "ast_hash": "3fc68a0e1d884516a5d511232669ead5",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586984,
+    "ast_hash": "4d7906d121ac744e2f117d7c3d5c4cbd",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/frame-on.svg": {
-    "mtime": 1798697079.7155838,
-    "seen": 1798697173.3091168,
-    "ast_hash": "d70213d0dbfb666e1a08994d28b89dbc",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0586994,
+    "ast_hash": "2a280238c24f38237a4b253bec710a5d",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/light.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.3091424,
-    "ast_hash": "f931961780a963a6e761d9e63c8252d3",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587163,
+    "ast_hash": "2a4e83ce1ed2e9ef049a9c510ba0aded",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/rotate-left.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.3092039,
-    "ast_hash": "11834c7e3b61412718b20d786e475ea0",
+    "mtime": 1798697991.18876,
+    "seen": 1798698203.058747,
+    "ast_hash": "b1eafc59b21b54616ace832c2095742c",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-highlight.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.3092432,
-    "ast_hash": "e27cf9aeb432625af95d2560e54a2460",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587683,
+    "ast_hash": "5f7902a55696473ba23073e8c79e7ca5",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/tool-move.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.3092477,
-    "ast_hash": "a369c81f7d3f1df9b72ca3c879fe9a9a",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587704,
+    "ast_hash": "14821d965cc0c25074dfc5374f5f913f",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/trim-end.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.309258,
-    "ast_hash": "66e7dc738bfa6fe5e9efd7feede8cc16",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.058776,
+    "ast_hash": "29b8fb885f2bbdae49d67d2e6fa9b5c6",
     "semantic_hash": ""
   },
   "apps/desktop/ui/icons/trim-start.svg": {
-    "mtime": 1798697079.7157302,
-    "seen": 1798697173.3092592,
-    "ast_hash": "b70862d30adbe5d2bfdb36659c159b64",
+    "mtime": 1798697991.18976,
+    "seen": 1798698203.0587766,
+    "ast_hash": "d923cb16b588cc837d2b77ada70bee6b",
+    "semantic_hash": ""
+  },
+  "apps/desktop/ui/icons/channel-joined.svg": {
+    "mtime": 1798697991.17976,
+    "seen": 1798698203.0586727,
+    "ast_hash": "f5199dfeb51c3f1160dab1f98a8edfb7",
+    "semantic_hash": ""
+  },
+  "apps/desktop/ui/icons/danger.svg": {
+    "mtime": 1798697991.1907601,
+    "seen": 1798698203.0586839,
+    "ast_hash": "46e4fb785301946f70c4b5260a0d1da6",
+    "semantic_hash": ""
+  },
+  "apps/desktop/ui/icons/screen-live.svg": {
+    "mtime": 1798697991.18676,
+    "seen": 1798698203.0587497,
+    "ast_hash": "57a086caad1b8dd46c3fb65c7f804c8e",
+    "semantic_hash": ""
+  },
+  "apps/web/icon-maskable.png": {
+    "mtime": 1798698191.5606163,
+    "seen": 1798698203.0587819,
+    "ast_hash": "881f91dcb747a0cb132908a9fb296ec3",
     "semantic_hash": ""
   }
 }

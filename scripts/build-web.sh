@@ -47,7 +47,7 @@ else
 fi
 
 echo "==> Copying static Dark Aero PWA assets..."
-for item in index.html manifest.webmanifest sw.js styles.css icon.svg js; do
+for item in index.html manifest.webmanifest sw.js styles.css icon.svg icon-maskable.png js; do
   if [ -e "$WEB_SRC/$item" ]; then
     cp -R "$WEB_SRC/$item" "$WEB_DIST/$item"
   fi

@@ -228,7 +228,7 @@ export component RaceTools inherits Rectangle {
             Label { text: RaceState.counts; color: Theme.text-secondary; wrap: word-wrap; }
             for p in RaceState.problems: HorizontalLayout {
                 spacing: 6px;
-                Image { source: @image-url("../ui/icons/warn.svg"); width: 13px; colorize: Theme.text-warn; }
+                Image { source: @image-url("../ui/icons/warn.svg"); width: 13px; }
                 Label { text: p; color: Theme.text-warn; wrap: word-wrap; horizontal-stretch: 1; }
             }
 
