@@ -36,7 +36,7 @@ preview = ["mumina-desktop-ui/preview", "mumina-games-ui?/preview"]
 ab_glyph = "0.2"
 jiff = "1"
 directories.workspace = true
-fontique = "0.12"
+fontique = "0.14"
 # OpenGL calls for `video_gl`, with the version Slint's own renderer uses.
 glow = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -88,12 +88,13 @@ wayland-backend = { version = "0.3", default-features = false, features = ["clie
 wayland-client = { version = "0.31", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-tray-icon = { version = "0.25", default-features = false }
+tray-icon = { version = "0.29", default-features = false }
 winreg = "0.56"
 # Native WinRT toast notifications without spawning powershell.exe (already in tree).
-windows = { version = "0.62", default-features = false, features = [
+windows = { version = "0.101", default-features = false, features = [
     "Data_Xml_Dom",
     "UI_Notifications",
+    "Win32_Security",
     "Win32_System_Registry",
     "Win32_System_WinRT",
 ] }

@@ -59,7 +59,7 @@ Traffic is encrypted with TLS 1.3, and clients remember the server's certificate
 
 ## Build from source
 
-You need stable Rust, 1.91 or newer.
+You need stable Rust, 1.96 or newer.
 
 On Debian or Ubuntu, install these first:
 
