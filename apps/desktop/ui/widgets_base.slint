@@ -1,5 +1,6 @@
 // Dark Aero widget kit, part 1: tooltips, text, LEDs, tags and buttons.
 
+import { GlassRim, GlassLight } from "widgets_glass.slint";
 import { Theme } from "theme.slint";
 
 // ---------------------------------------------------------------------------------------------
@@ -151,7 +152,17 @@ export component Led inherits Rectangle {
         border-radius: 4.5px;
         background: @radial-gradient(circle, root.tone.brighter(40%) 0%, root.tone 60%, root.tone.darker(40%) 100%);
         border-width: 1px;
-        border-color: Theme.backdrop;
+        border-color: Theme.edge;
+        drop-shadow-color: root.tone == Theme.led-offline ? transparent : root.tone.with-alpha(0.6);
+        drop-shadow-blur: 4px;
+        Rectangle {
+            x: 3px;
+            y: 2px;
+            width: 3px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.text-bright.with-alpha(0.8);
+        }
     }
 }
 
@@ -294,6 +305,7 @@ export component AeroButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> primary;
+    in property <bool> live;
     in property <bool> danger;
     in property <bool> active;
     in property <bool> compact;
@@ -310,7 +322,7 @@ export component AeroButton inherits Rectangle {
     in property <int> sound: -1;
     callback clicked();
 
-    property <bool> hot: root.enabled && ta.has-hover;
+    property <bool> hot: root.enabled && !Theme.touch && ta.has-hover;
     property <bool> down: root.enabled && (ta.pressed || root.active);
 
     accessible-role: button;
@@ -339,21 +351,29 @@ export component AeroButton inherits Rectangle {
     border-color: !root.enabled ? Theme.border-subtle
         : root.down ? (root.danger ? Theme.border-danger : Theme.border-pressed)
         : root.hot ? (root.danger ? Theme.border-danger-hover : Theme.border-accent)
+        : root.live ? Theme.signal
         : root.primary ? Theme.border-accent
         : Theme.border-control;
     background: !root.enabled ? Theme.btn-disabled
-        : ta.pressed ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
-        : root.active ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
+        : root.down ? (root.danger ? Theme.btn-danger-active : Theme.btn-active)
         : root.hot ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover)
+        : root.live ? Theme.live
         : root.primary ? Theme.btn-primary
         : Theme.btn;
     // 1px shadow under the button (CSS `0 1px 0 rgba(0,0,0,.5)`); pressed buttons sit flat.
     drop-shadow-offset-y: root.down || !root.enabled ? 0px : 1px;
     drop-shadow-color: Theme.btn-shadow;
 
-    // Pressed: a dark inner top edge instead of the gloss.
-    Gloss {
-        tone: !root.enabled ? Theme.gloss-soft : root.down ? Theme.gloss-pressed : Theme.gloss;
+    if root.enabled: GlassRim {
+        radius: root.border-radius;
+        inset: root.down;
+    }
+    GlassLight {
+        hot: root.hot;
+        pointer-x: ta.mouse-x;
+        danger: root.danger;
+        pressed: ta.pressed;
+        radius: root.border-radius;
     }
 
     HorizontalLayout {
@@ -413,6 +433,7 @@ export component FlatIconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> active;
     in property <bool> close-style;
+    in property <bool> caption;
     in property <length> icon-size: Theme.touch ? 15px : 11px;
     // -1 = automatic (close-style -> 7 back, else 1 click), 0 = silent, 1..7 = explicit UiSound id.
     in property <int> sound: -1;
@@ -433,11 +454,20 @@ export component FlatIconButton inherits Rectangle {
     }
     width: Theme.touch ? 36px : 30px;
     height: Theme.control-height;
+    border-radius: Theme.radius-sm;
     background: !root.enabled ? transparent
         : ta.pressed ? (root.close-style ? Theme.btn-danger-active : Theme.btn-active)
         : root.active ? Theme.btn-active
-        : ta.has-hover ? (root.close-style ? Theme.close-hover : Theme.btn-hover)
+        : !Theme.touch && ta.has-hover ? (root.close-style ? Theme.close-hover : Theme.btn-hover)
+        : root.caption ? (root.close-style ? Theme.ruby : Theme.btn)
         : transparent;
+    if root.caption: GlassRim { inset: ta.pressed; }
+    GlassLight {
+        hot: root.enabled && ta.has-hover;
+        pointer-x: ta.mouse-x;
+        pressed: ta.pressed;
+        danger: root.close-style;
+    }
     Image {
         source: root.icon;
         width: root.icon-size;

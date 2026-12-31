@@ -1,7 +1,7 @@
 // A tab in the column on the left of the Settings dialog.
 
 import { Theme } from "theme.slint";
-import { Icon, UiSound } from "widgets.slint";
+import { GlassRim, GlassLight, Icon, UiSound } from "widgets.slint";
 
 export component NavButton inherits Rectangle {
     in property <string> text;
@@ -9,10 +9,23 @@ export component NavButton inherits Rectangle {
     in property <bool> active;
     callback clicked();
     height: 24px;
-    background: root.active ? Theme.row-selected : ta.has-hover ? Theme.row-hover : transparent;
+    background: root.active ? Theme.row-selected-glass : ta.has-hover ? Theme.btn-hover : transparent;
     border-width: root.active ? 1px : 0px;
     border-color: Theme.border-accent.with-alpha(0.5);
     border-radius: 2px;
+    if root.active: GlassRim { radius: Theme.radius-xs; }
+    if root.active: Rectangle {
+        x: 2px;
+        width: 2px;
+        height: parent.height - 6px;
+        background: Theme.aqua;
+    }
+    GlassLight {
+        hot: ta.has-hover;
+        pressed: ta.pressed;
+        pointer-x: ta.mouse-x;
+        radius: Theme.radius-xs;
+    }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 6px;
@@ -23,7 +36,7 @@ export component NavButton inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.text;
-            color: root.active ? Theme.text : Theme.text-secondary;
+            color: root.active || ta.has-hover ? Theme.text-bright : Theme.text-secondary;
             font-size: Theme.font-size;
             vertical-alignment: center;
             overflow: elide;

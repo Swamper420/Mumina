@@ -80,6 +80,7 @@ component MakeDialog inherits SoundFrame {
         }
     }
     if SoundsState.phase == MakePhase.recording: Meter {
+        segmented: true;
         level: SoundsState.level;
         hot: true;
     }

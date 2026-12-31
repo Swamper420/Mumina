@@ -1,168 +1,11 @@
-// One chat message row (sender header, body, edit/delete actions) and its attachment card.
+// One chat message row, including its sender header, body, attachments and actions.
+
+import { AttachmentCard } from "chat_attachments.slint";
 
 import { EmojiStrip } from "emoji.slint";
 import { Theme } from "theme.slint";
-import { AeroButton, Badge, BadgeKind, CopyButton, Muted, TipArea } from "widgets.slint";
-import { ChatRow, ExtraAttachment, Store } from "store.slint";
-
-component AttachmentCard inherits Rectangle {
-    in property <ChatRow> data;
-    in property <int> index;
-    // Conditional layouts have no intrinsic size in the virtualized message list.
-    height: Theme.touch ? 112px : 58px;
-    min-width: 160px;
-    preferred-width: 460px;
-    border-width: 1px;
-    border-radius: 3px;
-    border-color: Theme.border-subtle;
-    background: Theme.glass-card;
-    if !Theme.touch: HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Image {
-                source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                width: 18px;
-                height: 18px;
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            Text {
-                text: root.data.att-name;
-                color: Theme.text;
-                font-size: Theme.chat-font-size;
-                overflow: elide;
-            }
-            Text {
-                text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
-                font-size: Theme.chat-font-size-small;
-                overflow: elide;
-            }
-        }
-        if root.data.att-kind == 1 && root.data.collapsed: VerticalLayout {
-            alignment: center;
-            AeroButton {
-                roomy: true;
-                text: "Show";
-                tip: "Show the image preview";
-                clicked => {
-                    Store.toggle-collapse(root.index);
-                }
-            }
-        }
-        if root.data.att-kind == 2 || root.data.att-kind == 3: VerticalLayout {
-            alignment: center;
-            AeroButton {
-                roomy: true;
-                icon: @image-url("icons/play.svg");
-                text: "Play";
-                tip: "Play with the native player (FFmpeg decode, Mumina audio output)";
-                clicked => {
-                    Store.open-attachment(root.index);
-                }
-            }
-        }
-        if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: VerticalLayout {
-            alignment: center;
-            AeroButton {
-                roomy: true;
-                icon: @image-url("icons/party.svg");
-                text: "Watch together";
-                tip: "Start a synchronized watch party in your voice channel";
-                clicked => {
-                    Store.watch-together(root.index);
-                }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            AeroButton {
-                roomy: true;
-                icon: @image-url("icons/download.svg");
-                tip: "Save to your Downloads folder";
-                clicked => {
-                    Store.save-attachment(root.index);
-                }
-            }
-        }
-    }
-    // Touch: 2-row card so filenames stay readable and action buttons remain easy to tap.
-    if Theme.touch: VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
-        HorizontalLayout {
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
-                    width: 20px;
-                    height: 20px;
-                }
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                Text {
-                    text: root.data.att-name;
-                    color: Theme.text;
-                    font-size: Theme.chat-font-size;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
-                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
-                    font-size: Theme.chat-font-size-small;
-                    overflow: elide;
-                }
-            }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            if root.data.att-kind == 1 && root.data.collapsed: AeroButton {
-                roomy: true;
-                text: "Show";
-                clicked => {
-                    Store.toggle-collapse(root.index);
-                }
-            }
-            if root.data.att-kind == 2 || root.data.att-kind == 3: AeroButton {
-                roomy: true;
-                icon: @image-url("icons/play.svg");
-                text: "Play";
-                clicked => {
-                    Store.open-attachment(root.index);
-                }
-            }
-            if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
-                roomy: true;
-                icon: @image-url("icons/party.svg");
-                text: "Watch together";
-                clicked => {
-                    Store.watch-together(root.index);
-                }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-            AeroButton {
-                roomy: true;
-                icon: @image-url("icons/download.svg");
-                text: root.width < 330px ? "" : "Save";
-                clicked => {
-                    Store.save-attachment(root.index);
-                }
-            }
-        }
-    }
-}
+import { AeroButton, Badge, BadgeKind, CopyButton, GlassRim, Muted, TipArea } from "widgets.slint";
+import { ChatRow, Store } from "store.slint";
 
 export component MessageRow inherits Rectangle {
     in property <ChatRow> data;
@@ -230,10 +73,19 @@ export component MessageRow inherits Rectangle {
             }
             if root.data.header: HorizontalLayout {
                 spacing: 8px;
-                if root.data.avatar.width > 0: Image {
-                    source: root.data.avatar;
+                if root.data.avatar.width > 0: Rectangle {
                     width: Theme.touch ? 34px : 28px;
                     height: self.width;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: root.data.own ? Theme.accent-self : Theme.rim;
+                    background: Theme.attachment;
+                    Image {
+                        source: root.data.avatar;
+                        width: parent.width - 4px;
+                        height: self.width;
+                    }
+                    GlassRim { radius: Theme.radius-md; }
                 }
                 Text {
                     text: root.data.author;
@@ -261,7 +113,7 @@ export component MessageRow inherits Rectangle {
                 }
                 Text {
                     text: root.data.time;
-                    color: Theme.text-secondary;
+                    color: ta.has-hover ? Theme.caption : Theme.text-secondary;
                     font-size: Theme.chat-font-size-small;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -393,13 +245,14 @@ export component MessageRow inherits Rectangle {
                     height: max(root.video-ready ? 140px : 0px, root.data.thumb-height * 1px * self.scale);
                     background: root.video-ready ? Theme.surface-media : transparent;
                     border-width: 1px;
-                    border-color: Theme.border-subtle;
+                    border-color: img-ta.has-hover ? Theme.border-accent : Theme.rim;
                     Image {
                         source: root.data.thumb;
-                        width: parent.width;
-                        height: parent.height;
+                        width: max(0px, parent.width - 4px);
+                        height: max(0px, parent.height - 4px);
                         image-fit: contain;
                     }
+                    GlassRim { }
                     img-ta := TipArea {
                         tip: root.data.att-name + (root.data.att-kind == 2 ? " · click to play" : " · click to open");
                         mouse-cursor: pointer;
@@ -490,8 +343,9 @@ export component MessageRow inherits Rectangle {
                 height: 120px;
                 border-radius: 3px;
                 border-width: 1px;
-                border-color: Theme.border-subtle;
-                background: Theme.glass-card;
+                border-color: Theme.rim;
+                background: Theme.attachment;
+                GlassRim { }
                 Muted {
                     x: 8px;
                     width: parent.width - 16px;
@@ -520,8 +374,9 @@ export component MessageRow inherits Rectangle {
                         preferred-width: 460px;
                         border-width: 1px;
                         border-radius: 3px;
-                        border-color: Theme.border-subtle;
-                        background: Theme.glass-card;
+                        border-color: Theme.rim;
+                        background: Theme.attachment;
+                        GlassRim { }
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 10px;

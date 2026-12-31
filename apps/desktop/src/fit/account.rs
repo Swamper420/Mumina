@@ -206,3 +206,84 @@ fn the_connect_dialog_fits_the_main_window() {
 fn the_connect_dialog_fits_a_phone() {
     the_connect_dialog_fits(true, (390, 800), (190, 375));
 }
+
+#[test]
+fn the_welcome_orb_opens_connect() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    let store = ui.global::<Store>();
+    store.set_ready(true);
+    let (opened, raise) = flag();
+    store.on_open_connect(raise);
+    screen.shot("welcome", 1040, 640);
+    screen.0.dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(585., 293.),
+    });
+    screen.settle();
+    std::thread::sleep(std::time::Duration::from_millis(110));
+    screen.shot("welcome-hover", 1040, 640);
+    // Above the row of buttons, so only the orb can trigger the callback.
+    assert!(screen.reaches(&opened, (560, 610), (260, 310)));
+}
+
+#[test]
+fn welcome_with_bookmarks_fits_a_small_phone() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.global::<Theme>().set_touch(true);
+    ui.show().unwrap();
+    let store = ui.global::<Store>();
+    store.set_ready(true);
+    let (settings, raise) = flag();
+    store.on_open_settings(move |_| raise());
+    ui.global::<ConnectState>()
+        .set_bookmarks(model((0..6).map(|i| BookmarkRow {
+            id: i.to_string().into(),
+            label: format!("Voice server {i}").into(),
+            address: "voice.example.org:47474".into(),
+            pinned: i > 0,
+        })));
+    for (width, height) in [(390, 800), (320, 480), (640, 320)] {
+        screen.shot("welcome-phone", width, height);
+        let x = width as i32 / 2 + 60;
+        assert!(screen.reaches(&settings, (x, x + 1), (height as i32 / 2, height as i32)));
+    }
+}
+
+#[test]
+fn connect_highlight_follows_the_pointer() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    ui.global::<Store>().set_ready(true);
+    screen.0.set_size(PhysicalSize::new(760, 500));
+    screen.settle();
+
+    // Two points on the same button in the sidebar. Compare each patch with
+    // itself to keep the test independent of the icon, font and exact palette.
+    let hover = |x: usize, name| {
+        screen.0.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(x as f32, 78.),
+        });
+        screen.settle();
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        screen.shot(name, 760, 500)
+    };
+    let brightness = |image: &[u8], x: usize| {
+        (80..90)
+            .map(|y| {
+                let start = 4 * (y * 760 + x - 5);
+                image[start..start + 40]
+                    .iter()
+                    .copied()
+                    .map(u32::from)
+                    .sum::<u32>()
+            })
+            .sum::<u32>()
+    };
+    let left = hover(30, "connect-left");
+    let right = hover(100, "connect-right");
+    assert!(brightness(&left, 30) > brightness(&right, 30));
+    assert!(brightness(&left, 100) < brightness(&right, 100));
+}

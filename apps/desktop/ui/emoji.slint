@@ -111,6 +111,7 @@ export component EmojiStrip inherits VerticalLayout {
             width: root.step - 3px;
             height: parent.height;
             active: item.mine && !root.picker;
+            border-radius: root.picker ? Theme.radius-sm : Theme.reaction-radius;
             tip: root.picker ? item.key + " · React" : item.who;
             clicked => {
                 Store.react(root.message-id, item.key);
@@ -137,7 +138,8 @@ export component EmojiStrip inherits VerticalLayout {
                 }
                 if item.count > 0: Text {
                     text: item.count;
-                    color: item.mine ? Theme.text-accent : Theme.text;
+                    color: item.mine ? Theme.ice : Theme.text;
+                    font-weight: item.mine ? 700 : 400;
                     font-size: Theme.chat-font-size;
                     vertical-alignment: center;
                 }

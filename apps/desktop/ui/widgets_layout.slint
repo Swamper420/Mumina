@@ -1,5 +1,6 @@
 // Dark Aero widget kit, part 2: scrolling, meters, dialogs, group boxes, field rows, banners.
 
+import { GlassRim } from "widgets_glass.slint";
 import { Theme } from "theme.slint";
 import { TipArea, Label, FlatIconButton } from "widgets_base.slint";
 
@@ -203,19 +204,40 @@ export component ListView inherits ScrollArea {
 
 export component Meter inherits Rectangle {
     in property <float> level; // 0..1
+    in property <bool> segmented;
     in property <bool> hot;
     in property <float> marker: -1; // 0..1 threshold marker, <0 hides
     height: 8px;
     horizontal-stretch: 1;
     border-width: 1px;
     border-color: Theme.border-inset;
-    background: Theme.panel;
+    background: root.segmented ? Theme.input : Theme.panel;
     Rectangle {
         x: 1px;
         y: 1px;
         height: parent.height - 2px;
         width: (parent.width - 2px) * clamp(root.level, 0, 1);
-        background: root.hot ? Theme.meter-fill : Theme.meter-idle;
+        background: root.segmented ? transparent : root.hot ? Theme.meter-fill : Theme.meter-idle;
+        // Clip the scale so yellow and red only appear near the top of the range.
+        clip: root.segmented;
+        if root.segmented: Rectangle {
+            x: 0;
+            width: root.width - 2px;
+            background: root.hot ? Theme.vu : Theme.standby;
+        }
+    }
+    if root.segmented: Rectangle {
+        property <int> divisions: clamp(round(self.width / 7px), 1, 48);
+        for i in self.divisions - 1: Rectangle {
+            x: round((i + 1) * (parent.width - 2px) / parent.divisions / 1px) * 1px;
+            width: 1px;
+            background: Theme.edge;
+        }
+        Rectangle {
+            y: 1px;
+            height: 2px;
+            background: Theme.inner-highlight;
+        }
     }
     if root.marker >= 0: Rectangle {
         x: (parent.width - 2px) * clamp(root.marker, 0, 1);
@@ -400,7 +422,8 @@ export component DialogFrame inherits Rectangle {
         padding: 1px;
         Rectangle {
             height: Theme.touch ? 36px : 28px;
-            background: Theme.dialog-title;
+            background: Theme.titlebar;
+            Rectangle { background: Theme.reflection; }
             border-top-left-radius: Theme.radius-md;
             border-top-right-radius: Theme.radius-md;
             if root.draggable: TouchArea {
@@ -441,6 +464,7 @@ export component DialogFrame inherits Rectangle {
                 }
                 if root.show-close: FlatIconButton {
                     icon: @image-url("icons/close.svg");
+                    caption: !Theme.touch;
                     close-style: true;
                     tip: root.close-tip;
                     height: Theme.touch ? 34px : 26px;
@@ -457,9 +481,10 @@ export component DialogFrame inherits Rectangle {
 export component GroupBox inherits Rectangle {
     in property <string> title;
     border-width: 1px;
-    border-color: Theme.border-subtle;
+    border-color: Theme.border-inset;
     border-radius: Theme.radius-sm;
-    background: Theme.zebra-row;
+    background: Theme.group;
+    GlassRim { }
     VerticalLayout {
         padding: 8px;
         spacing: 6px;

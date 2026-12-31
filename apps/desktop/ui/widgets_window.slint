@@ -1,5 +1,6 @@
 // Dark Aero widget kit, part 4: frameless window chrome shared by the main and game windows.
 
+import { GlassRim } from "widgets_glass.slint";
 import { Theme } from "theme.slint";
 import { FlatIconButton, AeroButton, TooltipLayer } from "widgets_base.slint";
 
@@ -25,7 +26,9 @@ export component WindowTitleBar inherits Rectangle {
     height: Theme.touch ? 40px : 30px;
     background: root.focused ? Theme.titlebar : Theme.titlebar-unfocused;
     border-width: 1px;
-    border-color: Theme.border-dark;
+    border-color: Theme.edge;
+    Rectangle { background: Theme.reflection; }
+    GlassRim { radius: 0px; }
     if !Theme.touch: TouchArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
@@ -61,14 +64,14 @@ export component WindowTitleBar inherits Rectangle {
         }
         Text {
             text: root.title;
-            color: root.focused ? Theme.text : Theme.text-secondary;
+            color: root.focused ? Theme.text-bright : Theme.text-secondary;
             font-size: Theme.font-size-title;
             font-weight: 700;
             vertical-alignment: center;
         }
         Text {
             text: root.subtitle;
-            color: Theme.text-muted;
+            color: Theme.caption;
             font-size: Theme.font-size-small;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -84,32 +87,39 @@ export component WindowTitleBar inherits Rectangle {
                 root.attach();
             }
         }
-        if !Theme.touch: FlatIconButton {
-            icon: @image-url("icons/minimize.svg");
-            tip: "Minimize";
-            height: 28px;
-            width: 40px;
-            clicked => {
-                root.minimize();
+        if !Theme.touch: HorizontalLayout {
+            spacing: 1px;
+            padding-right: 2px;
+            FlatIconButton {
+                caption: true;
+                icon: @image-url("icons/minimize.svg");
+                tip: "Minimize";
+                height: 28px;
+                width: 40px;
+                clicked => {
+                    root.minimize();
+                }
             }
-        }
-        if !Theme.touch: FlatIconButton {
-            icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
-            tip: root.maximized ? "Restore Down" : "Maximize";
-            height: 28px;
-            width: 40px;
-            clicked => {
-                root.toggle-maximize();
+            FlatIconButton {
+                caption: true;
+                icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+                tip: root.maximized ? "Restore Down" : "Maximize";
+                height: 28px;
+                width: 40px;
+                clicked => {
+                    root.toggle-maximize();
+                }
             }
-        }
-        if !Theme.touch: FlatIconButton {
-            icon: @image-url("icons/close.svg");
-            tip: "Close";
-            close-style: true;
-            height: 28px;
-            width: 44px;
-            clicked => {
-                root.close();
+            FlatIconButton {
+                caption: true;
+                icon: @image-url("icons/close.svg");
+                tip: "Close";
+                close-style: true;
+                height: 28px;
+                width: 44px;
+                clicked => {
+                    root.close();
+                }
             }
         }
     }
@@ -233,7 +243,9 @@ export component PageHeader inherits Rectangle {
     height: Theme.touch ? 40px : 30px;
     background: Theme.titlebar;
     border-width: 1px;
-    border-color: Theme.border-dark;
+    border-color: Theme.edge;
+    Rectangle { background: Theme.reflection; }
+    GlassRim { radius: 0px; }
     HorizontalLayout {
         padding-left: 2px;
         padding-right: 4px;

@@ -1,7 +1,7 @@
 // Custom frameless title bar, channel/peer tree, and the voice dock.
 
 import { Theme } from "theme.slint";
-import { AeroButton, Badge, BadgeKind, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
+import { AeroButton, GlassLight, Badge, BadgeKind, Gloss, Led, Meter, ScrollView, SectionHeader, Tag, TipArea, UiSound, Muted, WindowTitleBar } from "widgets.slint";
 import { Store, TreeRow } from "store.slint";
 import { MusicBar } from "music_state.slint";
 import { NowPlayingBar } from "music_bar.slint";
@@ -220,6 +220,7 @@ component VoiceButtons inherits VerticalLayout {
         icon: Store.self-muted ? @image-url("icons/mic-off.svg") : @image-url("icons/mic.svg");
         danger: true;
         active: Store.self-muted;
+        live: Store.local-speaking && !Store.self-muted;
         enabled: Store.connected;
         sound: 0;
         tip: !Store.connected ? "Connect to a server to mute or unmute your microphone" : Store.self-muted ? "Unmute your microphone" : "Mute your microphone";
@@ -309,6 +310,7 @@ export component Sidebar inherits Rectangle {
                     border-width: 1px;
                     border-color: pill.has-hover && !Store.connected ? Theme.border-accent : Theme.border-control;
                     background: pill.has-hover && !Store.connected ? Theme.btn-hover : Theme.btn;
+                    GlassLight { hot: pill.has-hover && !Store.connected; pointer-x: pill.mouse-x; radius: 12px; }
                     drop-shadow-offset-y: 1px;
                     drop-shadow-color: Theme.btn-shadow;
                     Gloss {
@@ -480,7 +482,7 @@ export component Sidebar inherits Rectangle {
         // Voice dock
         Rectangle {
             vertical-stretch: 0;
-            background: Theme.toolbar;
+            background: Theme.dock;
             border-width: 1px;
             border-color: Theme.border-dark;
             VerticalLayout {
@@ -506,6 +508,7 @@ export component Sidebar inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.border-control;
                         background: mode-ta.has-hover ? Theme.btn-hover : Theme.btn;
+                        GlassLight { hot: mode-ta.has-hover && Store.ready; pointer-x: mode-ta.mouse-x; radius: 2px; }
                         Gloss {
                             radius: 2px;
                         }
@@ -532,6 +535,7 @@ export component Sidebar inherits Rectangle {
                     height: 8px;
                     Meter {
                         width: parent.width;
+                        segmented: true;
                         level: Store.input-level;
                         hot: Store.local-speaking;
                     }

@@ -2358,14 +2358,14 @@
     "semantic_hash": "1f094046838632bdca33f493e633e7b9"
   },
   "docs/images/desktop.png": {
-    "mtime": 1798698226.8318748,
-    "seen": 1798698594.6002848,
+    "mtime": 1798699802.1889472,
+    "seen": 1798700006.9970877,
     "ast_hash": "ec2679f83fa8219591612b4f4c3ac04f",
     "semantic_hash": ""
   },
   "docs/images/mobile.png": {
-    "mtime": 1798698230.763941,
-    "seen": 1798698594.6002867,
+    "mtime": 1798699802.1894798,
+    "seen": 1798700006.9970896,
     "ast_hash": "373186911799e73af6f2afa3dd0e96bb",
     "semantic_hash": ""
   },
@@ -3672,10 +3672,10 @@
     "semantic_hash": "2a694a8a27ff598b5056711f757f6950"
   },
   "apps/desktop/src/fit/account.rs": {
-    "mtime": 1798667411.1400506,
-    "seen": 1798671913.3097844,
-    "ast_hash": "4db20e4635cfbd4d1f7777b1bb9e1c69",
-    "semantic_hash": "4db20e4635cfbd4d1f7777b1bb9e1c69"
+    "mtime": 1798699926.60375,
+    "seen": 1798700006.9960861,
+    "ast_hash": "13484450b2f85eb6a09321c908bbaa5b",
+    "semantic_hash": ""
   },
   "apps/desktop/src/fit/games.rs": {
     "mtime": 1798595740.602614,
@@ -6558,8 +6558,8 @@
     "semantic_hash": ""
   },
   "docs/images/music.png": {
-    "mtime": 1798698274.2206705,
-    "seen": 1798698594.6002874,
+    "mtime": 1798699802.189918,
+    "seen": 1798700006.9970903,
     "ast_hash": "8e32a8b8d5d37fc81703fa209e6c0509",
     "semantic_hash": ""
   },
@@ -6666,8 +6666,8 @@
     "semantic_hash": ""
   },
   "site/assets/desktop.png": {
-    "mtime": 1798698226.8332255,
-    "seen": 1798698594.6002898,
+    "mtime": 1798699802.1905465,
+    "seen": 1798700006.9970927,
     "ast_hash": "ec2679f83fa8219591612b4f4c3ac04f",
     "semantic_hash": ""
   },
@@ -6684,8 +6684,8 @@
     "semantic_hash": ""
   },
   "site/assets/mobile.png": {
-    "mtime": 1798698230.7654095,
-    "seen": 1798698594.600307,
+    "mtime": 1798699802.191093,
+    "seen": 1798700006.9971106,
     "ast_hash": "373186911799e73af6f2afa3dd0e96bb",
     "semantic_hash": ""
   },
@@ -7995,6 +7995,12 @@
     "mtime": 1798698191.5606163,
     "seen": 1798698203.0587819,
     "ast_hash": "881f91dcb747a0cb132908a9fb296ec3",
+    "semantic_hash": ""
+  },
+  "apps/desktop/ui/icons/welcome-orb.svg": {
+    "mtime": 1798699571.2521048,
+    "seen": 1798699709.2168555,
+    "ast_hash": "8b3293f5a103678a93db64c31dfbfce1",
     "semantic_hash": ""
   }
 }

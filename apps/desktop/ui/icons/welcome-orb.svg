@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 512 512">
+  <title>Mumina connect orb</title>
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#f8ffff"/>
+      <stop offset=".35" stop-color="#97d7ff"/>
+      <stop offset=".54" stop-color="#295683"/>
+      <stop offset=".9" stop-color="#49cbf5"/>
+      <stop offset="1" stop-color="#eaffff"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".49" cy=".93" r=".89">
+      <stop stop-color="#dfffff"/>
+      <stop offset=".16" stop-color="#32feec"/>
+      <stop offset=".43" stop-color="#009cf7"/>
+      <stop offset=".72" stop-color="#003992"/>
+      <stop offset="1" stop-color="#0072bd"/>
+    </radialGradient>
+    <linearGradient id="sky" x2=".12" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".44" stop-color="#8ae5ff" stop-opacity=".88"/>
+      <stop offset="1" stop-color="#55baff" stop-opacity=".22"/>
+    </linearGradient>
+    <linearGradient id="pearl" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".51" stop-color="#effaff"/>
+      <stop offset=".52" stop-color="#bfdef8"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="signal" x2="0" y2="1">
+      <stop stop-color="#fbffb8"/>
+      <stop offset=".5" stop-color="#c5ff3a"/>
+      <stop offset="1" stop-color="#5aee4e"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="248" fill="#001b41" stroke="url(#rim)" stroke-width="12"/>
+  <circle cx="256" cy="256" r="235" fill="url(#glass)" stroke="#68bdfa" stroke-width="3"/>
+  <path fill="url(#sky)" d="M37 263A219 225 0 0 1 475 238Q287 180 37 263Z"/>
+  <path fill="#fff" opacity=".8" d="M126 93Q224 7 349 64Q225 19 126 93Z"/>
+  <path fill="#baffff" opacity=".75" d="M89 403Q245 557 418 409Q251 575 89 403Z"/>
+  <g stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M77 237V266M110 206V297M402 206V297M435 237V266" stroke="#00377e" stroke-width="28"/>
+    <path d="M77 237V266M110 206V297M402 206V297M435 237V266" stroke="url(#signal)" stroke-width="19"/>
+    <path d="M161 351V165L256 291 351 165V351" stroke="#00337d" stroke-width="65"/>
+    <path d="M161 342V156L256 282 351 156V342" stroke="#fff" stroke-width="56"/>
+    <path d="M161 342V156L256 282 351 156V342" stroke="url(#pearl)" stroke-width="49"/>
+  </g>
+</svg>

@@ -1,5 +1,6 @@
 // Dark Aero widget kit, part 8: the rows of context menus, and the menu of text fields.
 
+import { GlassLight } from "widgets_glass.slint";
 import { Theme } from "theme.slint";
 import { Icon, Muted, Separator, UiSound } from "widgets_base.slint";
 
@@ -34,6 +35,13 @@ export component ContextMenuItem inherits Rectangle {
     height: Theme.touch ? 36px : 22px;
     background: ta.has-hover && root.enabled ? (root.danger ? Theme.btn-danger-hover : Theme.btn-hover) : transparent;
     border-radius: Theme.radius-xs;
+    GlassLight {
+        hot: root.enabled && ta.has-hover;
+        pressed: ta.pressed;
+        pointer-x: ta.mouse-x;
+        danger: root.danger;
+        radius: Theme.radius-xs;
+    }
     HorizontalLayout {
         padding-left: Theme.touch ? 10px : 8px;
         padding-right: Theme.touch ? 10px : 8px;

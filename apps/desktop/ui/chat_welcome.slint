@@ -1,44 +1,63 @@
-// Startup welcome card with rolling mascot (only mounted when disconnected on page 0).
-
+// Disconnected home. The orb and the Connect button open the same dialog.
 import { Theme } from "theme.slint";
-import { AeroButton, Gloss, ScrollView } from "widgets.slint";
+import { AeroButton, GlassLight, GlassRim, Gloss, ScrollView, TipArea, UiSound } from "widgets.slint";
 import { ConnectState } from "connect_state.slint";
 import { Store } from "store.slint";
 
+component ConnectOrb inherits Rectangle {
+    in property <length> diameter;
+    width: root.diameter;
+    height: root.diameter;
+    accessible-role: button;
+    accessible-label: "Connect to a Mumina server";
+    accessible-enabled: Store.ready;
+    accessible-action-default => { root.activate(); }
+    function activate() {
+        if Store.ready {
+            UiSound.play(2);
+            Store.open-connect();
+        }
+    }
+
+    property <bool> lit: Store.ready && (tap.pressed || (!Theme.touch && tap.has-hover));
+    property <float> illumination: !root.lit ? 0.18 : tap.pressed ? 0.48 : 1;
+    animate illumination { duration: root.lit ? 90ms : 200ms; easing: ease-out; }
+    Rectangle {
+        width: root.width * 2.2;
+        height: self.width;
+        opacity: root.illumination;
+        background: @radial-gradient(circle, Theme.ice, Theme.aqua 29%, Theme.azure.with-alpha(0.45) 42%, transparent 68%);
+    }
+    Image {
+        width: root.width - (tap.pressed ? 4px : 0px);
+        height: self.width;
+        source: @image-url("icons/welcome-orb.svg");
+    }
+    GlassLight {
+        hot: root.lit;
+        pointer-x: tap.mouse-x;
+        radius: root.width / 2;
+        pressed: tap.pressed;
+    }
+    tap := TipArea {
+        enabled: Store.ready;
+        tip: root.accessible-label;
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
+}
+
 export component WelcomeCard inherits Rectangle {
-    // Grounded rolling mascot along the bottom of the startup screen.
-    // Only mounted when `!Store.connected && Store.page == PageId.none`, so idle CPU/GPU is 0 once connected.
-    // Hidden while a game window is open: animations redraw every window.
-    if !Theme.touch && !Store.game-open: Rectangle {
-        x: 0;
-        y: parent.height - self.height - 14px;
-        width: parent.width;
-        height: 96px;
-        clip: true;
-
-        property <angle> phase: (animation-tick() / 1s) * 45deg;
-        property <float> norm-x: (1.0 - cos(root.width > 0px ? self.phase : 0deg)) * 0.5;
-        property <length> travel: max(0px, self.width - 116px);
-        property <length> mascot-x: 20px + self.travel * self.norm-x;
-        property <length> bounce: abs(sin(self.phase * 4)) * 6px;
-
-        Rectangle {
-            x: parent.mascot-x + 14px + (parent.bounce * 0.4);
-            y: parent.height - 12px;
-            width: max(24px, 48px - parent.bounce * 0.8);
-            height: 7px;
-            border-radius: 3.5px;
-            background: Theme.border-black.with-alpha(0.38);
-        }
-
-        Image {
-            x: parent.mascot-x;
-            y: parent.height - self.height - 10px - parent.bounce;
-            width: 76px;
-            height: 76px;
-            source: @image-url("icons/mascot.png");
-            transform-rotation: (parent.mascot-x / 1px) * 1.508deg;
-        }
+    property <bool> compact: root.height < 430px;
+    property <length> panel-width: min(root.width - 24px, 384px);
+    clip: true;
+    background: Theme.welcome-backdrop;
+    if !Theme.touch && root.width >= root.panel-width + 184px: Image {
+        width: 72px;
+        height: self.width;
+        x: (root.width + root.panel-width) / 2 + 4px;
+        y: (root.height + card.preferred-height) / 2 - self.height;
+        source: @image-url("icons/mascot.png");
     }
 
     VerticalLayout {
@@ -51,34 +70,34 @@ export component WelcomeCard inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: min(root.width - 24px, Theme.touch ? 380px : 340px);
-                height: min(root.height - 32px, card.preferred-height);
-                background: Theme.glass-card;
+                width: root.panel-width;
+                height: min(root.height - 12px, card.preferred-height);
+                background: Theme.welcome;
                 border-width: 1px;
                 border-radius: Theme.radius-lg;
-                border-color: Theme.border-subtle;
+                border-color: Theme.rim;
+                drop-shadow-blur: 14px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Theme.btn-shadow;
+                GlassRim { radius: Theme.radius-lg; }
                 card := VerticalLayout {
-                    padding: Theme.touch ? 16px : 18px;
-                    spacing: Theme.touch ? 12px : 10px;
+                    padding: root.compact ? 8px : 20px;
+                    spacing: root.compact ? 6px : 12px;
                     HorizontalLayout {
                         alignment: center;
                         spacing: 8px;
-                        Image {
-                            source: @image-url("../icons/64x64.png");
-                            width: Theme.touch ? 40px : 28px;
-                            height: self.width;
-                        }
+                        ConnectOrb { diameter: root.compact ? 42px : 76px; }
                         Text {
                             text: "Mumina";
-                            color: Theme.text;
-                            font-size: Theme.font-size-heading;
+                            color: Theme.text-bright;
+                            font-size: root.compact ? Theme.font-size-heading : Theme.brand-size;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
                     }
-                    Text {
+                    if !root.compact || Store.reconnecting: Text {
                         text: Store.reconnecting ? Store.status-text : Theme.touch ? "Choose a server to join voice and chat." : "Rustingly fast voicecoms.";
-                        color: Store.reconnecting ? Theme.text-warn : Theme.text-secondary;
+                        color: Store.reconnecting ? Theme.text-warn : Theme.caption;
                         horizontal-alignment: center;
                         font-size: Theme.font-size;
                         wrap: word-wrap;
@@ -93,7 +112,7 @@ export component WelcomeCard inherits Rectangle {
                             font-weight: 700;
                         }
                         Rectangle {
-                            height: min(172px, max(42px, root.height - 252px), ConnectState.bookmarks.length * 52px + 4px);
+                            height: min(172px, max(42px, root.height - (root.compact ? 188px : 310px)), ConnectState.bookmarks.length * 52px + 4px);
                             border-width: 1px;
                             border-radius: Theme.radius-sm;
                             border-color: Theme.border-inset;
@@ -167,11 +186,12 @@ export component WelcomeCard inherits Rectangle {
                         }
                     }
                     HorizontalLayout {
-                        alignment: Theme.touch ? stretch : center;
+                        alignment: stretch;
                         spacing: 6px;
                         AeroButton {
-                            horizontal-stretch: Theme.touch ? 1 : 0;
-                            height: Theme.touch ? 44px : Theme.button-height;
+                            horizontal-stretch: 1;
+                            large: !Theme.touch;
+                            height: Theme.touch ? 44px : Theme.button-height + 12px;
                             text: Theme.touch ? (ConnectState.bookmarks.length > 0 ? "Other server" : "Connect") : "Connect...";
                             icon: @image-url("icons/connect.svg");
                             primary: true;
@@ -182,8 +202,9 @@ export component WelcomeCard inherits Rectangle {
                             }
                         }
                         AeroButton {
-                            horizontal-stretch: Theme.touch ? 1 : 0;
-                            height: Theme.touch ? 44px : Theme.button-height;
+                            horizontal-stretch: 1;
+                            large: !Theme.touch;
+                            height: Theme.touch ? 44px : Theme.button-height + 12px;
                             text: Theme.touch ? "Settings" : "Audio Settings...";
                             icon: @image-url("icons/settings.svg");
                             enabled: Store.ready;

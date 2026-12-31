@@ -1,9 +1,9 @@
-// Preview strip above the chat composer: one tile per staged attachment (picture or first
+// Sent file cards and the preview strip above the chat composer: one tile per staged attachment (picture or first
 // video frame, else a file icon), the upload progress, and any size/compatibility warning.
 
 import { Theme } from "theme.slint";
-import { AeroButton, FlatIconButton, ProgressBar, TipArea } from "widgets.slint";
-import { Store, PendingAttachment } from "store.slint";
+import { AeroButton, FlatIconButton, GlassRim, ProgressBar, TipArea } from "widgets.slint";
+import { ChatRow, Store, PendingAttachment } from "store.slint";
 
 component AttachmentTile inherits Rectangle {
     in property <PendingAttachment> item;
@@ -14,10 +14,11 @@ component AttachmentTile inherits Rectangle {
     border-radius: 3px;
     border-width: 1px;
     border-color: root.item.warning ? Theme.text-warn : Theme.border-control;
-    background: Theme.glass-card;
+    background: Theme.attachment;
     clip: true;
     opacity: Store.uploading ? 0.6 : 1.0;
 
+    GlassRim { }
     picture := Rectangle {
         y: 0;
         height: root.picture-height;
@@ -193,6 +194,166 @@ export component ComposerAttachments inherits VerticalLayout {
             height: Theme.chat-button-height;
             tip: "Remove all attachments";
             clicked => { Store.clear-attachment(); }
+        }
+    }
+}
+
+export component AttachmentCard inherits Rectangle {
+    in property <ChatRow> data;
+    in property <int> index;
+    // Conditional layouts have no intrinsic size in the virtualized message list.
+    height: Theme.touch ? 112px : 58px;
+    min-width: 160px;
+    preferred-width: 460px;
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: Theme.rim;
+    background: Theme.attachment;
+    GlassRim { }
+    if !Theme.touch: HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                width: 18px;
+                height: 18px;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.data.att-name;
+                color: Theme.text;
+                font-size: Theme.chat-font-size;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
+                color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                font-size: Theme.chat-font-size-small;
+                overflow: elide;
+            }
+        }
+        if root.data.att-kind == 1 && root.data.collapsed: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                roomy: true;
+                text: "Show";
+                tip: "Show the image preview";
+                clicked => {
+                    Store.toggle-collapse(root.index);
+                }
+            }
+        }
+        if root.data.att-kind == 2 || root.data.att-kind == 3: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                roomy: true;
+                icon: @image-url("icons/play.svg");
+                text: "Play";
+                tip: "Play with the native player (FFmpeg decode, Mumina audio output)";
+                clicked => {
+                    Store.open-attachment(root.index);
+                }
+            }
+        }
+        if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: VerticalLayout {
+            alignment: center;
+            AeroButton {
+                roomy: true;
+                icon: @image-url("icons/party.svg");
+                text: "Watch together";
+                tip: "Start a synchronized watch party in your voice channel";
+                clicked => {
+                    Store.watch-together(root.index);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            AeroButton {
+                roomy: true;
+                icon: @image-url("icons/download.svg");
+                tip: "Save to your Downloads folder";
+                clicked => {
+                    Store.save-attachment(root.index);
+                }
+            }
+        }
+    }
+    // Touch: 2-row card so filenames stay readable and action buttons remain easy to tap.
+    if Theme.touch: VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.data.att-kind == 1 ? @image-url("icons/image.svg") : root.data.att-kind == 2 ? @image-url("icons/video-file.svg") : root.data.att-kind == 3 ? @image-url("icons/speaker.svg") : @image-url("icons/file.svg");
+                    width: 20px;
+                    height: 20px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.data.att-name;
+                    color: Theme.text;
+                    font-size: Theme.chat-font-size;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.data.att-size + (root.data.att-warning != "" ? " · " + root.data.att-warning : "");
+                    color: root.data.att-warning != "" ? Theme.text-warn : Theme.text-secondary;
+                    font-size: Theme.chat-font-size-small;
+                    overflow: elide;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if root.data.att-kind == 1 && root.data.collapsed: AeroButton {
+                roomy: true;
+                text: "Show";
+                clicked => {
+                    Store.toggle-collapse(root.index);
+                }
+            }
+            if root.data.att-kind == 2 || root.data.att-kind == 3: AeroButton {
+                roomy: true;
+                icon: @image-url("icons/play.svg");
+                text: "Play";
+                clicked => {
+                    Store.open-attachment(root.index);
+                }
+            }
+            if (root.data.att-kind == 2 || root.data.att-kind == 3) && Store.can-watch-together: AeroButton {
+                roomy: true;
+                icon: @image-url("icons/party.svg");
+                text: "Watch together";
+                clicked => {
+                    Store.watch-together(root.index);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            AeroButton {
+                roomy: true;
+                icon: @image-url("icons/download.svg");
+                text: root.width < 330px ? "" : "Save";
+                clicked => {
+                    Store.save-attachment(root.index);
+                }
+            }
         }
     }
 }

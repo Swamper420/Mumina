@@ -307,6 +307,7 @@ export component MicTest inherits GroupBox {
             horizontal-stretch: 1;
             alignment: center;
             Meter {
+                segmented: true;
                 level: SettingsState.mic-level;
                 hot: SettingsState.mic-hot;
                 marker: SettingsState.draft.voice-mode == 1 ? (SettingsState.draft.vad-open + 70) / 70 : -1;
@@ -320,6 +321,7 @@ export component MicTest inherits GroupBox {
             horizontal-stretch: 1;
             alignment: center;
             Meter {
+                segmented: true;
                 level: SettingsState.mic-pre-level;
             }
         }

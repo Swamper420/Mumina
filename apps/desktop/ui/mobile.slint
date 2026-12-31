@@ -17,6 +17,7 @@ export component MobileTopBar inherits Rectangle {
     in-out property <bool> party-visible;
     property <bool> chat: Store.mobile-pane == 1;
     background: Theme.titlebar;
+    Rectangle { background: Theme.reflection; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 4px;
@@ -135,7 +136,7 @@ export component MobileDock inherits Rectangle {
         : Store.page == PageId.music ? DockTarget.music
         : Store.mobile-pane == 0 ? DockTarget.channels : DockTarget.chat;
     height: root.voice ? 108px : 54px;
-    background: Theme.toolbar;
+    background: Theme.dock;
 
     function prepare() {
         root.navigating();

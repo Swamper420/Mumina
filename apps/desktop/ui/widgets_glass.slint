@@ -1,0 +1,66 @@
+// Decorative layers only. The owning control handles input, including keyboard focus.
+import { Theme } from "theme.slint";
+
+export component GlassRim inherits Rectangle {
+    in property <length> radius: Theme.radius-sm;
+    in property <bool> inset;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-radius: max(0px, root.radius - 1px);
+        border-width: 1px;
+        border-color: root.inset ? Theme.btn-shadow : Theme.inner-highlight;
+        Rectangle {
+            x: root.radius;
+            y: root.inset ? max(0px, parent.height - 1px) : 0px;
+            height: 1px;
+            width: max(0px, parent.width - 2 * self.x);
+            background: root.inset ? Theme.gloss : Theme.frost;
+        }
+    }
+}
+
+/// A short fade on entry and exit. Only a lit control needs the halo and clipped reflection.
+/// The pointer moves the light under the glass, with a tighter white reflection at the foot.
+export component GlassLight inherits Rectangle {
+    in property <bool> hot;
+    in property <bool> pressed;
+    in property <bool> danger;
+    in property <length> pointer-x;
+    in property <length> radius: Theme.radius-sm;
+    property <float> power: root.hot && !Theme.touch ? (root.pressed ? 0.42 : 1) : 0;
+    animate power { duration: root.hot ? 85ms : 170ms; easing: ease-out; }
+
+    if root.power > 0: pool := Rectangle {
+        property <color> halo: root.danger ? Theme.ember : Theme.azure;
+        property <color> glow: root.danger ? Theme.flame : Theme.aqua;
+        property <color> rim: root.danger ? Theme.pearl : Theme.ice;
+        property <length> center: clamp(root.pointer-x, 0px, self.width);
+        opacity: root.power;
+        border-width: 1px;
+        border-color: self.rim;
+        border-radius: root.radius;
+        drop-shadow-color: self.halo.with-alpha(0.85);
+        drop-shadow-blur: 7px;
+        Rectangle {
+            clip: true;
+            border-radius: root.radius;
+            Rectangle {
+                width: min(154px, max(70px, root.height * 4.5));
+                height: self.width;
+                x: pool.center - self.width / 2;
+                y: root.height - self.height / 2 + 5px;
+                background: @radial-gradient(circle, pool.glow.with-alpha(0.68), pool.halo.with-alpha(0.18) 49%, transparent 72%);
+            }
+            Rectangle {
+                x: pool.center - self.width / 2;
+                y: max(0px, root.height - 3px);
+                width: min(96px, max(36px, root.width));
+                height: 2px;
+                background: @linear-gradient(90deg, transparent, pool.glow 26%, Theme.text-bright 50%, pool.glow 74%, transparent);
+            }
+        }
+    }
+}

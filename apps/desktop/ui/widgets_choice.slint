@@ -1,5 +1,6 @@
 // Dark Aero widget kit, part 7: controls that choose one of several options.
 
+import { GlassRim, GlassLight } from "widgets_glass.slint";
 import { Theme } from "theme.slint";
 import { Gloss, KeyFocus, TipArea, UiSound } from "widgets_base.slint";
 import { ScrollView } from "widgets_layout.slint";
@@ -48,9 +49,12 @@ export component AeroComboBox inherits Rectangle {
     drop-shadow-offset-y: root.enabled && !ta.pressed ? 1px : 0px;
     drop-shadow-color: Theme.btn-shadow;
 
-    Gloss {
+    GlassRim { radius: Theme.radius-xs; inset: ta.pressed; }
+    GlassLight {
+        hot: root.enabled && ta.has-hover;
+        pointer-x: ta.mouse-x;
+        pressed: ta.pressed;
         radius: Theme.radius-xs;
-        tone: !root.enabled ? Theme.gloss-soft : ta.pressed ? Theme.gloss-pressed : Theme.gloss;
     }
 
     HorizontalLayout {
@@ -198,6 +202,12 @@ export component SegmentedButtons inherits Rectangle {
                 width: 1px;
                 height: parent.height - 8px;
                 background: Theme.border-subtle;
+            }
+            GlassLight {
+                hot: root.enabled && sa.has-hover;
+                pointer-x: sa.mouse-x;
+                pressed: sa.pressed;
+                radius: Theme.radius-xs;
             }
             seg-label := Text {
                 text: option;

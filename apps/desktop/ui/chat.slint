@@ -109,6 +109,7 @@ export component ChatPane inherits Rectangle {
         if !root.narrow: Rectangle {
             height: Theme.touch ? 48px : 40px;
             background: Theme.toolbar;
+            Gloss { radius: 0px; }
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
@@ -176,7 +177,7 @@ export component ChatPane inherits Rectangle {
         }
         if Store.search-open && !root.narrow: Rectangle {
             height: Theme.touch ? 48px : 40px;
-            background: #101010;
+            background: Theme.input;
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
@@ -274,7 +275,7 @@ export component ChatPane inherits Rectangle {
         }
         // Narrow phone search bar: 2 compact rows so the input keeps full width.
         if Store.search-open && root.narrow: Rectangle {
-            background: #101010;
+            background: Theme.input;
             border-width: 1px;
             border-color: Theme.border-dark;
             VerticalLayout {
@@ -378,6 +379,7 @@ export component ChatPane inherits Rectangle {
         if Store.showing-pins || Store.context-window || Store.remote-results: Rectangle {
             height: Theme.touch ? 48px : 40px;
             background: Theme.toolbar;
+            Gloss { radius: 0px; }
             border-width: 1px;
             border-color: Theme.border-dark;
             HorizontalLayout {
@@ -555,6 +557,7 @@ export component ChatPane inherits Rectangle {
         Rectangle {
             vertical-stretch: 0;
             background: Theme.toolbar;
+            Gloss { radius: 0px; }
             border-width: 1px;
             border-color: Theme.border-dark;
             VerticalLayout {

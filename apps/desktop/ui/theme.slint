@@ -78,13 +78,13 @@ export global Theme {
     out property <color> border-dark: #050505;
     out property <color> border-black: #000000;
     out property <color> border-subtle: #282828;
-    out property <color> border-control: #424242;
+    out property <color> border-control: #516779;
     out property <color> border-accent: #56a4e8;
-    out property <color> border-inset: #343434;
+    out property <color> border-inset: #3e5264;
     out property <color> border-pressed: #5299d9;
     out property <color> border-danger: #d45d55;
     out property <color> border-danger-hover: #e06d65;
-    out property <color> window-border-focused: #3a3a3a;
+    out property <color> window-border-focused: root.rim;
     out property <color> window-border-unfocused: #222222;
     out property <color> inner-highlight: #ffffff1f;
     // Glossy top edge of buttons and the 1px drop shadow under them.
@@ -131,7 +131,7 @@ export global Theme {
     out property <color> text-selection-fg: #ffffff;
     out property <color> row-hover: #ffffff10;
     out property <color> row-selected: #2a4a6a90;
-    out property <brush> row-selected-glass: @linear-gradient(180deg, #2a4869 0%, #1d354f 100%);
+    out property <brush> row-selected-glass: @linear-gradient(180deg, #476d92, #295379 48%, #153b61 51%, #1e527b);
     out property <color> row-selected-border: #5492cc;
     out property <color> row-hover-accent: #56a4e824;
     out property <color> row-hover-border: #365f87;
@@ -145,25 +145,51 @@ export global Theme {
     out property <color> led-danger: #e0463c;
 
     // Gradients (Win7 glossy split)
-    out property <brush> btn: @linear-gradient(180deg, #383838 0%, #272727 49%, #191919 50%, #222222 100%);
-    out property <brush> btn-hover: @linear-gradient(180deg, #395c7d 0%, #274868 49%, #1b3752 50%, #264c70 100%);
-    // Two stops look the same as the old even three and need no gradient texture.
-    out property <brush> btn-active: @linear-gradient(180deg, #172a3d 0%, #284b6e 100%);
-    out property <brush> btn-primary: @linear-gradient(180deg, #3b6a96 0%, #28547e 49%, #1c4266 50%, #285785 100%);
+    out property <brush> btn: @linear-gradient(180deg, #536678, #354555 46%, #202e3c 50%, #283847 87%, #344959);
+    out property <brush> btn-hover: @linear-gradient(180deg, #66bdf2, #297fb9 46%, #094679 50%, #0879b8);
+    out property <brush> btn-active: @linear-gradient(180deg, #091f36, #134674 55%, #1874a0);
+    out property <brush> btn-primary: @linear-gradient(180deg, #589acc, #266aa3 46%, #0a4175 50%, #12598c 80%, #2288ae);
     out property <brush> btn-danger-hover: @linear-gradient(180deg, #a6372f 0%, #82251f 49%, #691a15 50%, #80241e 100%);
     out property <brush> btn-danger-active: @linear-gradient(180deg, #942f28 0%, #75211c 49%, #5e1713 50%, #73201b 100%);
     out property <brush> btn-disabled: @linear-gradient(180deg, #222222 0%, #1a1a1a 49%, #141414 50%, #181818 100%);
-    out property <brush> titlebar: @linear-gradient(180deg, #343434 0%, #222222 46%, #121212 49%, #1a1a1a 100%);
-    out property <brush> titlebar-unfocused: @linear-gradient(180deg, #242424 0%, #191919 46%, #0e0e0e 49%, #141414 100%);
-    out property <brush> toolbar: @linear-gradient(180deg, #292929 0%, #1c1c1c 48%, #111111 50%, #181818 100%);
-    out property <brush> section-header: @linear-gradient(180deg, #252525 0%, #1a1a1a 48%, #111111 50%, #171717 100%);
+    out property <brush> titlebar: @linear-gradient(180deg, #647f9aeb, #344f6eea 12%, #263f5be8 46%, #102741ed 49%, #173553e8 90%, #224867ec);
+    out property <brush> titlebar-unfocused: @linear-gradient(180deg, #435363eb, #253341ec 46%, #111d29ef 49%, #1a2a3ae8);
+    out property <brush> toolbar: @linear-gradient(180deg, #344658f5, #223140f5 47%, #15222ff5 50%, #1a2a39f5);
+    out property <brush> section-header: @linear-gradient(180deg, #344455, #223140 47%, #15202c 51%, #1c2a38);
     out property <brush> dialog-title: @linear-gradient(180deg, #34475c 0%, #213142 48%, #152230 50%, #1f3042 100%);
     // dialog-title split at the step into two-stop halves, for chrome redrawn every frame
     // (racing.slint): a gradient with more stops needs a texture there.
     out property <brush> dialog-title-top: @linear-gradient(180deg, #34475c 0%, #213142 100%);
     out property <brush> dialog-title-bottom: @linear-gradient(180deg, #152230 0%, #1f3042 100%);
-    out property <brush> input: @linear-gradient(180deg, #0a0a0a 0%, #141414 100%);
+    out property <brush> input: @linear-gradient(180deg, #03090f, #09131d 25%, #12202e);
     out property <brush> meter-fill: @linear-gradient(90deg, #2f6f3a 0%, #3fae52 70%, #d8c040 100%);
     out property <brush> meter-idle: @linear-gradient(90deg, #2c4a68 0%, #3f6f9a 100%);
     out property <brush> close-hover: @linear-gradient(180deg, #e0685c 0%, #c8402f 49%, #a82a1c 50%, #c63c2c 100%);
+
+    // Smoked glass with a reflected horizon.
+    out property <brush> reflection: @linear-gradient(118deg, transparent 6%, #ccedff12 13%, #d7f6ff07 13.2%, #abe0ff16 21%, transparent 21.3%, transparent 62%, #d9faff0d 74%, transparent 74.2%);
+    out property <brush> live: @linear-gradient(180deg, #449971, #20684a 46%, #0c4738 50%, #147651);
+    out property <brush> dock: @linear-gradient(180deg, #273e54f5, #152536f8 32%, #0c1826f5 88%, #162837fa);
+    out property <brush> ruby: @linear-gradient(180deg, #f8ab8c, #c9442d 45%, #9d2015 50%, #c83d24 86%, #e97e47);
+    out property <color> rim: #617c95;
+    out property <color> edge: #071523;
+    out property <color> frost: #dcf4ff77;
+    out property <color> caption: #d3e6fb;
+    out property <color> ice: #b6faff;
+    out property <color> aqua: #34eaff;
+    out property <color> azure: #008cff;
+    out property <color> ember: #ff6131;
+    out property <color> flame: #ffb64f;
+    out property <color> pearl: #fff3cd;
+    out property <color> signal: #95ff90;
+    out property <brush> rail: @linear-gradient(180deg, #2c6795, #72dfff 45%, #0982d2 55%, #54c9ff);
+    out property <brush> thumb: @linear-gradient(90deg, #f4fbff, #b0cee5 30%, #829fb9 70%, #e6f4ff);
+    out property <brush> group: @linear-gradient(180deg, #25394a96, #13233294 26%, #1020316b);
+    out property <brush> attachment: @linear-gradient(180deg, #30475dec, #172b3aee 40%, #101e2bfa);
+    out property <brush> vu: @linear-gradient(90deg, #0dc888, #94ff56 64%, #ffdf43 78%, #ff773c 90%, #ff4d41);
+    out property <brush> standby: @linear-gradient(90deg, #3682b3, #73ddff);
+    out property <brush> welcome-backdrop: @radial-gradient(circle, #17517ae6, #0d2b47da 44%, #051120c9 80%, #020910c4);
+    out property <brush> welcome: @linear-gradient(180deg, #2e5371eb, #132e4bef 42%, #0c1e31f7 43%, #142e45fb);
+    out property <length> brand-size: 28px;
+    out property <length> reaction-radius: 9px;
 }
