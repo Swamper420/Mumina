@@ -8,12 +8,13 @@
 #
 # The source tarball is pinned by SHA-256 (verified against the FFmpeg release signing key,
 # FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8, when it was pinned). Only the LGPL parts
-# are built: no GPL or nonfree components.
+# are built: no GPL or nonfree components. `patches/ffmpeg-*.patch` are applied to it.
 set -euo pipefail
 
 FFMPEG_VERSION=9.1
 FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 MIN_API=26
+PATCHES="$(cd "$(dirname "$0")/patches" && pwd)"
 
 ABI="${1:?ABI (arm64-v8a or x86_64)}"
 OUT="$(mkdir -p "${2:?output directory}" && cd "$2" && pwd)"
@@ -32,7 +33,7 @@ esac
 
 PREFIX="$OUT/$ABI"
 # What was built with other options is built again.
-BUILT_BY="$(sha256sum "$0" | cut -d' ' -f1)"
+BUILT_BY="$(cat "$0" "$PATCHES"/ffmpeg-*.patch | sha256sum | cut -d' ' -f1)"
 if [ "$(cat "$PREFIX/built-by" 2>/dev/null)" = "$BUILT_BY" ]; then
     echo "FFmpeg $FFMPEG_VERSION for $ABI already built in $PREFIX"
     exit 0
@@ -50,6 +51,9 @@ echo "$FFMPEG_SHA256  $TARBALL" | sha256sum -c -
 tar -xf "$TARBALL" -C "$WORK" --strip-components=1
 
 cd "$WORK"
+for patch in "$PATCHES"/ffmpeg-*.patch; do
+    patch -p1 --fuzz=0 < "$patch"
+done
 ./configure \
     --prefix="$WORK/install" \
     --target-os=android \

@@ -13,7 +13,7 @@ A phone video is easily hundreds of MB, and a photo often shows more than it sho
 3. **Hidden data is removed by default** (`remove_hidden_data`): location, camera details and embedded previews of JPEG, PNG, WebP, HEIC, AVIF and MP4/MOV. Picture and sound are copied bit for bit. The setting is under *Photos and videos*. Other kinds of files are sent unchanged.
 4. **The photo editor is a list of steps** (`mumina-photo`): crop, turn, pen, arrow, text, blur, black out. Undo and redo move along the list, and the full-size picture is only painted at the end. Black out replaces the pixels and is the one to use for secrets. Blur is for looks: strong blur can sometimes be guessed back.
 5. **The video editor cuts, resizes and removes the sound.** Sizes are the original, 4K to 480p, or "Fit under … MB". Each size has three qualities. The expected size is shown before converting. Without a new size the video is only cut and its pictures are copied, which is quick and lossless.
-6. **HEVC on the device's own encoder first, then H.264 on it, then software.** What a device claims proves little, so an encoder counts only after it has encoded test pictures. *Plays everywhere* chooses H.264, because some browsers and older computers cannot play HEVC.
+6. **HEVC on the device's own encoder first, then H.264 on it, then software.** What a device claims proves little, so an encoder counts only after it has encoded test pictures and they look the same when decoded. *Plays everywhere* chooses H.264, because some browsers and older computers cannot play HEVC.
 7. **Bitrates grow slower than the number of pixels**, and never exceed what the source is worth. If the result is larger than the original, the original is sent.
 8. **Nothing shrinks by itself.** Large videos get a hint with a button.
 9. **Conversions run in the background**, one at a time, with progress and a stop button. A message sent meanwhile waits for them. Results live in the app's cache folder and are deleted when they are no longer needed, at the latest after a week.
@@ -24,6 +24,7 @@ Left out: filters, stickers, layers and joining several clips.
 ## Consequences
 
 - The Android FFmpeg build now has encoders: MediaCodec for HEVC and H.264, AAC, and the MP4 writer. It stays LGPL, so Android has no x264. A phone without a working encoder can only cut.
+- FFmpeg fills MediaCodec's input buffers without the padding some phones want at the end of each row, which turned videos into stripes. `apps/android/patches` makes it ask the encoder. Before Android 9 encoders can't say, so there the check of the test pictures decides.
 - A cut without converting can only start at a key frame, so it may begin slightly before the handle. The editor says so.
 - HDR videos are converted to ordinary colours.
 - A photo that was taken but not sent is gone after the app restarts.

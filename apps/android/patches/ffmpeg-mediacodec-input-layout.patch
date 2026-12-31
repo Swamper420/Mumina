@@ -1,0 +1,193 @@
+FFmpeg writes every picture packed into MediaCodec's input buffers. Encoders that pad their rows
+(a Pixel 9a uses 512 bytes for 480 pixels) then read each row from the wrong place, and the video
+is garbage. Ask the encoder for its stride and slice height, and use them.
+
+--- a/libavcodec/mediacodec_wrapper.h
++++ b/libavcodec/mediacodec_wrapper.h
+@@ -217,6 +217,8 @@
+ 
+     ssize_t (*dequeueOutputBuffer)(FFAMediaCodec* codec, FFAMediaCodecBufferInfo *info, int64_t timeoutUs);
+     FFAMediaFormat* (*getOutputFormat)(FFAMediaCodec* codec);
++    // Optional: NULL when the backend or the Android version has none.
++    FFAMediaFormat* (*getInputFormat)(FFAMediaCodec* codec);
+ 
+     int (*releaseOutputBuffer)(FFAMediaCodec* codec, size_t idx, int render);
+     int (*releaseOutputBufferAtTime)(FFAMediaCodec *codec, size_t idx, int64_t timestampNs);
+@@ -309,6 +311,11 @@
+     return codec->getOutputFormat(codec);
+ }
+ 
++static inline FFAMediaFormat* ff_AMediaCodec_getInputFormat(FFAMediaCodec* codec)
++{
++    return codec->getInputFormat ? codec->getInputFormat(codec) : NULL;
++}
++
+ static inline int ff_AMediaCodec_releaseOutputBuffer(FFAMediaCodec* codec, size_t idx, int render)
+ {
+     return codec->releaseOutputBuffer(codec, idx, render);
+--- a/libavcodec/mediacodec_wrapper.c
++++ b/libavcodec/mediacodec_wrapper.c
+@@ -1957,6 +1957,7 @@
+     // Available since API level 28.
+     media_status_t (*getName)(AMediaCodec*, char** out_name);
+     void (*releaseName)(AMediaCodec*, char* name);
++    AMediaFormat* (*getInputFormat)(AMediaCodec*);
+ 
+     // Available since API level 26.
+     media_status_t (*setInputSurface)(AMediaCodec*, ANativeWindow *);
+@@ -2197,6 +2198,7 @@
+ 
+     GET_SYMBOL(getName)
+     GET_SYMBOL(releaseName)
++    GET_SYMBOL(getInputFormat)
+ 
+     GET_SYMBOL(setInputSurface)
+     GET_SYMBOL(signalEndOfInputStream)
+@@ -2388,6 +2390,16 @@
+     return mediaformat_ndk_create(format);
+ }
+ 
++static FFAMediaFormat* mediacodec_ndk_getInputFormat(FFAMediaCodec* ctx)
++{
++    FFAMediaCodecNdk *codec = (FFAMediaCodecNdk *)ctx;
++    AMediaFormat *format = codec->getInputFormat ? codec->getInputFormat(codec->impl) : NULL;
++
++    if (!format)
++        return NULL;
++    return mediaformat_ndk_create(format);
++}
++
+ static int mediacodec_ndk_releaseOutputBuffer(FFAMediaCodec* ctx, size_t idx, int render)
+ {
+     FFAMediaCodecNdk *codec = (FFAMediaCodecNdk *)ctx;
+@@ -2610,6 +2622,7 @@
+ 
+     .dequeueOutputBuffer = mediacodec_ndk_dequeueOutputBuffer,
+     .getOutputFormat = mediacodec_ndk_getOutputFormat,
++    .getInputFormat = mediacodec_ndk_getInputFormat,
+ 
+     .releaseOutputBuffer = mediacodec_ndk_releaseOutputBuffer,
+     .releaseOutputBufferAtTime = mediacodec_ndk_releaseOutputBufferAtTime,
+--- a/libavcodec/mediacodecenc.c
++++ b/libavcodec/mediacodecenc.c
+@@ -71,6 +71,9 @@
+     int fps;
+     int width;
+     int height;
++    // Of the input buffers: bytes per luma row, and luma rows before the chroma.
++    int stride;
++    int slice_height;
+ 
+     uint8_t *extradata;
+     int extradata_size;
+@@ -218,35 +221,77 @@
+     return ret;
+ }
+ 
+-static void copy_frame_to_buffer(AVCodecContext *avctx, const AVFrame *frame,
+-                                 uint8_t *dst, size_t size)
++// Encoders may pad the rows and the planes of their input. Without an answer
++// (before Android 9) the picture is taken to be packed.
++static void mediacodec_input_layout(AVCodecContext *avctx)
++{
++    MediaCodecEncContext *s = avctx->priv_data;
++    FFAMediaFormat *format;
++    int32_t value;
++
++    s->stride = s->width;
++    s->slice_height = s->height;
++    if (s->window)
++        return;
++
++    format = ff_AMediaCodec_getInputFormat(s->codec);
++    if (!format)
++        return;
++    if (ff_AMediaFormat_getInt32(format, "stride", &value) && value > s->stride)
++        s->stride = value;
++    if (ff_AMediaFormat_getInt32(format, "slice-height", &value) && value > s->slice_height)
++        s->slice_height = value;
++    ff_AMediaFormat_delete(format);
++    av_log(avctx, AV_LOG_DEBUG, "Input buffers have stride %d and slice height %d\n",
++           s->stride, s->slice_height);
++}
++
++static int copy_frame_to_buffer(AVCodecContext *avctx, const AVFrame *frame,
++                                uint8_t *dst, size_t size)
+ {
+     MediaCodecEncContext *s = avctx->priv_data;
+     uint8_t *dst_data[4] = {};
+     int dst_linesize[4] = {};
++    const size_t luma = (size_t)s->stride * s->slice_height;
++    const int chroma_w = AV_CEIL_RSHIFT(avctx->width, 1);
++    const int chroma_h = AV_CEIL_RSHIFT(avctx->height, 1);
++    size_t needed;
+ 
+     if (avctx->pix_fmt == AV_PIX_FMT_YUV420P) {
+-        dst_data[0] = dst;
+-        dst_data[1] = dst + s->width * s->height;
+-        dst_data[2] = dst_data[1] + s->width * s->height / 4;
++        const int stride = s->stride / 2;
++        const size_t chroma = (size_t)stride * (s->slice_height / 2);
+ 
+-        dst_linesize[0] = s->width;
+-        dst_linesize[1] = dst_linesize[2] = s->width / 2;
++        dst_linesize[0] = s->stride;
++        dst_linesize[1] = dst_linesize[2] = stride;
++        needed = luma + chroma + (size_t)stride * (chroma_h - 1) + chroma_w;
++        if (dst && size >= needed) {
++            dst_data[0] = dst;
++            dst_data[1] = dst + luma;
++            dst_data[2] = dst_data[1] + chroma;
++        }
+     } else if (avctx->pix_fmt == AV_PIX_FMT_NV12) {
+-        dst_data[0] = dst;
+-        dst_data[1] = dst + s->width * s->height;
+-
+-        dst_linesize[0] = s->width;
+-        dst_linesize[1] = s->width;
++        dst_linesize[0] = dst_linesize[1] = s->stride;
++        // The last row may come without its padding.
++        needed = luma + (size_t)s->stride * (chroma_h - 1) + 2 * chroma_w;
++        if (dst && size >= needed) {
++            dst_data[0] = dst;
++            dst_data[1] = dst + luma;
++        }
+     } else {
+         av_assert0(0);
+     }
+ 
++    if (!dst_data[0]) {
++        av_log(avctx, AV_LOG_ERROR, "Input buffer has %zu bytes instead of %zu\n",
++               size, needed);
++        return AVERROR_EXTERNAL;
++    }
++
+     av_image_copy2(dst_data, dst_linesize, frame->data, frame->linesize,
+                    avctx->pix_fmt, avctx->width, avctx->height);
++    return 0;
+ }
+ 
+-
+ static void on_error(FFAMediaCodec *codec, void *userdata, int error,
+                      const char *detail)
+ {
+@@ -616,6 +661,8 @@
+         goto bailout;
+     }
+ 
++    mediacodec_input_layout(avctx);
++
+     ret = mediacodec_generate_extradata(avctx);
+ 
+ bailout:
+@@ -824,7 +871,9 @@
+ 
+     if (frame) {
+         input_buf = ff_AMediaCodec_getInputBuffer(codec, index, &input_size);
+-        copy_frame_to_buffer(avctx, frame, input_buf, input_size);
++        ret = copy_frame_to_buffer(avctx, frame, input_buf, input_size);
++        if (ret < 0)
++            return ret;
+ 
+         pts = av_rescale_q(frame->pts, avctx->time_base, AV_TIME_BASE_Q);
+     } else {
