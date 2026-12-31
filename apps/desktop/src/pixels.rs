@@ -19,7 +19,7 @@ const MIB: u64 = 1024 * 1024;
 struct SourceLimits {
     side: u32,
     alloc: u64,
-    /// Let FFmpeg try formats the Rust decoders don't know (AVIF). It has no such limits.
+    /// Let FFmpeg try what the Rust decoders don't know (animated AVIF). It has no such limits.
     container: bool,
 }
 
@@ -88,7 +88,7 @@ pub fn rgba_from_bytes(data: &[u8], width: u32, height: u32) -> Option<Rgba> {
     ))
 }
 
-/// Decode an image file (PNG/JPEG/GIF first frame/WebP/BMP, plus AVIF via FFmpeg) and fit it
+/// Decode an image file (PNG/JPEG/GIF first frame/WebP/BMP/AVIF, else via FFmpeg) and fit it
 /// into `max_w`x`max_h`.
 pub fn decode_image(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Rgba, String> {
     decode_bounded(bytes, max_w, max_h, VIEWER)
@@ -133,7 +133,7 @@ fn decode_bounded(
         Err(e) => return Err(e.to_string()),
     };
 
-    // Fallback to FFmpeg (handles AVIF and other container-backed still images).
+    // Fallback to FFmpeg (handles animated AVIF without a still, and other container-backed images).
     let mw = u16::try_from(max_w.clamp(16, u32::from(u16::MAX))).unwrap_or(u16::MAX);
     let mh = u16::try_from(max_h.clamp(16, u32::from(u16::MAX))).unwrap_or(u16::MAX);
     if let Ok((w, h, rgba)) = mumina_client_core::decode_still_image_rgba(bytes.to_vec(), mw, mh)
@@ -173,6 +173,15 @@ mod tests {
         photo.splice(2..2, exif.iter().copied());
         let upright = decode_image(&photo, 100, 100).expect("decode");
         assert_eq!((upright.width(), upright.height()), (32, 64));
+    }
+
+    #[test]
+    fn avif_opens_upright_everywhere() {
+        let turned = include_bytes!("../../../crates/mumina-photo/tests/data/turned.avif");
+        for limits in [INLINE, VIEWER] {
+            let picture = decode_bounded(turned, 480, 360, limits).expect("decode");
+            assert_eq!((picture.width(), picture.height()), (32, 48));
+        }
     }
 
     #[test]

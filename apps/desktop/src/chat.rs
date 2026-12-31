@@ -166,13 +166,17 @@ impl ChatState {
             })
     }
 
-    pub(crate) fn thumb_kind(&self, id: &str) -> Option<i32> {
+    /// The kind of an attachment, and whether the original makes the better preview: FFmpeg on
+    /// the server shows AVIF pictures lying on their side, and cannot join their tiles.
+    pub(crate) fn thumb_kind(&self, id: &str) -> Option<(i32, bool)> {
         let index = *self.thumb_rows.get(id)?.first()?;
         let att = self
             .message(*self.row_ids.get(index)?)?
             .attachments
             .first()?;
-        Some(attachment_kind(&att.mime_type, att.byte_len))
+        let kind = attachment_kind(&att.mime_type, att.byte_len);
+        let avif = att.mime_type.eq_ignore_ascii_case("image/avif");
+        Some((kind, kind == 1 && avif))
     }
 
     pub(crate) fn draft_key(&self) -> Option<&DraftKey> {

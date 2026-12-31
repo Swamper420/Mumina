@@ -19,6 +19,8 @@ A phone video is easily hundreds of MB, and a photo often shows more than it sho
 9. **Conversions run in the background**, one at a time, with progress and a stop button. A message sent meanwhile waits for them. Results live in the app's cache folder and are deleted when they are no longer needed, at the latest after a week.
 10. **The camera is a screen inside the Android app** (`CameraActivity`), not the phone's own camera app. It is opened from the attach button, which asks there whether to take a picture or choose files. It takes one photo or one video, which lands above the message box like a picked file. It writes no location and nothing to the gallery. Videos are at most 1080p, in HEVC if the phone can record it and in H.264 otherwise. It is plain Java on Camera2 and `MediaRecorder`: CameraX would need Gradle and many libraries. The screen itself stays upright, and files are marked with how the phone was held.
 
+11. **AVIF is decoded by `mumina-photo` itself** (added after v10.4.0), with `rav1d`, a Rust port of dav1d, and not by FFmpeg. The Android FFmpeg has no AV1 software decoder, and through our player FFmpeg lost transparency and could not join pictures made of tiles. `rav1d` is built without its assembly, which would need NASM; a 11 megapixel picture still opens in well under a second on a PC. An edited AVIF is saved like other photos, as JPEG, or as PNG if parts are see-through. Animated AVIF shows its first picture and cannot be edited.
+
 Left out: filters, stickers, layers and joining several clips.
 
 ## Consequences

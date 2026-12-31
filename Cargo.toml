@@ -146,6 +146,11 @@ opt-level = 2
 [profile.dev.package.sonora-simd]
 opt-level = 2
 
+# Opening an AVIF photo takes seconds without optimization.
+[profile.dev.package.rav1d]
+opt-level = 2
+debug-assertions = false
+
 # Slint regenerates one large Rust module per UI crate. Cache the compiled libraries across
 # desktop edits without retaining gigabytes of compiler state for generated code.
 [profile.dev.package.mumina-desktop-ui]

@@ -186,18 +186,7 @@ pub fn open(app: &Rc<MainPresenter>, id: u64) {
 /// The whole picture at its full size, upright.
 fn read(source: &Source) -> Result<Picture, String> {
     let bytes = source.read()?;
-    match mumina_photo::open(&bytes, pixels::viewer_limits()) {
-        Ok(picture) => Ok(picture),
-        // AVIF: only FFmpeg reads it.
-        Err(e) => {
-            let decoded =
-                mumina_client_core::decode_still_image_rgba(bytes.to_vec(), 8192, 8192).ok();
-            decoded
-                .and_then(|(w, h, rgba)| image::RgbaImage::from_raw(w, h, rgba))
-                .map(Picture::from_pixels)
-                .ok_or_else(|| e.to_string())
-        }
-    }
+    mumina_photo::open(&bytes, pixels::viewer_limits()).map_err(|e| e.to_string())
 }
 
 fn show_soon(app: &Rc<MainPresenter>) {
