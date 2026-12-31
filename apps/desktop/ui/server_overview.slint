@@ -9,8 +9,7 @@ component ProblemView inherits HorizontalLayout {
     in property <ProblemRow> data;
     spacing: 8px;
     Icon {
-        source: @image-url("icons/warn.svg");
-        tone: root.data.severe ? Theme.text-danger : Theme.text-warn;
+        source: root.data.severe ? @image-url("icons/danger.svg") : @image-url("icons/warn.svg");
     }
     VerticalLayout {
         horizontal-stretch: 1;

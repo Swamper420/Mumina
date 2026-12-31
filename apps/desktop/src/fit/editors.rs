@@ -75,6 +75,9 @@ fn photo_editor(name: &str, touch: bool, w: u32, h: u32) {
         slint::Color::from_rgb_u8(255, 255, 255),
         slint::Color::from_rgb_u8(16, 16, 16),
     ]));
+    state.set_used_colors(model([slint::Color::from_rgb_u8(140, 90, 40)]));
+    state.set_has_color(true);
+    state.set_has_size(true);
     let room = Rc::new(Cell::new((0, 0)));
     let told = room.clone();
     state.on_view_sized(move |w, h| told.set((w, h)));
@@ -82,7 +85,7 @@ fn photo_editor(name: &str, touch: bool, w: u32, h: u32) {
     let log = presses.clone();
     state.on_press(move |x, y, _, _| log.borrow_mut().push((x, y)));
     let log = presses.clone();
-    state.on_drag(move |x, y| log.borrow_mut().push((x, y)));
+    state.on_drag(move |x, y, _| log.borrow_mut().push((x, y)));
     state.set_open(true);
     screen.shot(&format!("photo-pen{name}"), w, h);
     let (rw, rh) = room.get();
@@ -93,9 +96,14 @@ fn photo_editor(name: &str, touch: bool, w: u32, h: u32) {
 
     // From the middle of the picture to its corner, in fractions of it.
     let fit = (rw as f32 / 800.0).min(rh as f32 / 600.0);
-    let margin = if touch { 14.0 } else { 10.0 };
-    let bar = if touch { 48.0 } else { 38.0 };
-    let middle = (w as f32 / 2.0, bar + margin + rh as f32 / 2.0);
+    let margin = if touch { 14.0 } else { 12.0 };
+    let bar = if touch { 52.0 } else { 42.0 };
+    // On a desktop the tools are on the left of it.
+    let left = if touch { 0.0 } else { 124.0 };
+    let middle = (
+        left + margin + rw as f32 / 2.0,
+        bar + margin + rh as f32 / 2.0,
+    );
     let quarter = (middle.0 + 200.0 * fit, middle.1 + 150.0 * fit);
     screen.point(middle, quarter);
     let seen = presses.borrow().clone();
@@ -107,10 +115,20 @@ fn photo_editor(name: &str, touch: bool, w: u32, h: u32) {
 
     for (tool, shot) in [
         (PhotoTool::Crop, "crop"),
+        (PhotoTool::Adjust, "adjust"),
         (PhotoTool::Text, "text"),
+        (PhotoTool::Select, "select"),
         (PhotoTool::Blur, "blur"),
     ] {
         state.set_tool(tool);
+        let drawn = matches!(tool, PhotoTool::Text | PhotoTool::Select);
+        state.set_has_color(drawn);
+        state.set_has_size(drawn);
+        state.set_has_fill(tool == PhotoTool::Select);
+        state.set_has_selection(tool == PhotoTool::Select);
+        state.set_handles(model(
+            [(0.2, 0.25), (0.7, 0.25), (0.2, 0.65), (0.7, 0.65)].map(|(x, y)| PhotoPoint { x, y }),
+        ));
         state.set_frame_x(0.2);
         state.set_frame_y(0.25);
         state.set_frame_w(0.5);
@@ -118,15 +136,43 @@ fn photo_editor(name: &str, touch: bool, w: u32, h: u32) {
         state.set_typing(tool == PhotoTool::Text);
         screen.shot(&format!("photo-{shot}{name}"), w, h);
     }
+    state.set_has_selection(false);
     // Every tool can be reached, up to the last one.
     let (last, raise) = flag();
     state.on_pick_tool(move |tool| {
-        if tool == PhotoTool::BlackOut {
+        if tool == PhotoTool::Eraser {
             raise();
         }
     });
     let (w, h) = (w as i32, h as i32);
-    assert!(screen.reaches(&last, (w / 2, w - 4), (h - 50, h - 4)));
+    if touch {
+        // A finger moves the row of tools to its end.
+        for _ in 0..4 {
+            let y = h as f32 - 30.0;
+            screen.point((w as f32 - 20.0, y), (20.0, y));
+        }
+        assert!(screen.reaches(&last, (w / 2, w - 4), (h - 50, h - 4)));
+
+        state.set_tool(PhotoTool::Pen);
+        state.set_has_color(true);
+        state.set_field_open(true);
+        screen.shot(&format!("photo-colour{name}"), w as u32, h as u32);
+        let mixed = Rc::new(RefCell::new(Vec::new()));
+        let log = mixed.clone();
+        state.on_pick_color(move |c| log.borrow_mut().push(c));
+        let (kept, raise) = flag();
+        state.on_keep_color(raise);
+        assert!(screen.reaches(&kept, (30, 300), (h / 3, h - 170)));
+        assert!(!mixed.borrow().is_empty());
+        state.set_field_open(false);
+    } else {
+        assert!(screen.reaches(&last, (4, 120), (h / 2, h - 4)));
+        state.set_keys(crate::photo_editor::rows());
+        state.set_keys_open(true);
+        screen.shot("photo-keys", w as u32, h as u32);
+        state.invoke_step_out();
+        assert!(!state.get_keys_open());
+    }
     let (done, raise) = flag();
     state.on_done(raise);
     assert!(screen.reaches(&done, (w - 70, w - 4), (4, 44)));
@@ -177,6 +223,17 @@ fn video_editor(name: &str, touch: bool, w: u32, h: u32) {
         "720p",
         "Fit under...",
     ]));
+    state.set_size_notes(texts(&[
+        "~110 MiB",
+        "~96 MiB",
+        "~24 MiB",
+        "~11 MiB",
+        "you choose",
+    ]));
+    state.set_start_text("from 0:06.0".into());
+    state.set_end_text("to 0:42.0".into());
+    state.set_length_text("0:36.0 stays".into());
+    state.set_position_text("0:20.0".into());
     state.set_size_index(4);
     state.set_converts(true);
     state.set_limited(true);
@@ -210,18 +267,19 @@ fn video_editor(name: &str, touch: bool, w: u32, h: u32) {
     if h > 400 {
         // The handle at the start follows the pointer, and stops before the other one.
         let y = {
-            // Below the player, whose height is known, comes the timeline.
-            let top = if touch {
-                36.0
+            if touch {
+                // Below the player, whose height is known, comes the timeline.
+                52.0 + state.get_view_height() as f32 + 6.0 + 30.0
             } else {
-                (h as f32 - 476.0) / 2.0 + 28.0
-            };
-            top + 8.0 + state.get_view_height() as f32 + 6.0 + 24.0
+                // Its times are below it.
+                h as f32 - 10.0 - 16.0 - 4.0 - 26.0
+            }
         };
-        let left = if touch { 36.0 } else { 20.0 };
+        let left = if touch { 28.0 } else { 10.0 };
         let grip = if touch { 18.0 } else { 12.0 };
-        let track = w as f32 - 2.0 * (left + grip) - 2.0;
-        let at = |ms: f32| left + 1.0 + grip + ms / 60_000.0 * track;
+        let wide = if touch { w as f32 } else { w as f32 - 244.0 };
+        let track = wide - 2.0 * (left + grip);
+        let at = |ms: f32| left + grip + ms / 60_000.0 * track;
         let sought = Rc::new(Cell::new(0.0));
         let to = sought.clone();
         state.on_seek(move |ms| to.set(ms));
@@ -247,7 +305,12 @@ fn video_editor(name: &str, touch: bool, w: u32, h: u32) {
     let (w, h) = (w as i32, h as i32);
     let (done, raise) = flag();
     state.on_done(raise);
-    assert!(screen.reaches(&done, (w - 90, w - 10), (h - 60, h - 4)));
+    assert!(screen.reaches(&done, (w - 70, w - 4), (4, 44)));
+    if !touch {
+        state.set_keys_open(true);
+        state.set_keys(crate::photo_editor::rows());
+        screen.shot("video-keys", w as u32, h as u32);
+    }
 }
 
 #[test]
@@ -368,4 +431,63 @@ fn the_camera_is_behind_the_attach_button() {
     screen.point(button, button);
     ui.invoke_handle_back();
     assert!(menu.get_kind() == 0 && store.get_mobile_pane() == 1);
+}
+
+/// Letters are shortcuts in an editor. None may land in the message box behind it.
+#[test]
+fn keys_reach_the_editors_and_not_the_message() {
+    let (screen, ui) = open(false, (1000, 660));
+    ui.invoke_focus_composer();
+    let press = |text: SharedString| {
+        for e in [
+            WindowEvent::KeyPressed { text: text.clone() },
+            WindowEvent::KeyReleased { text },
+        ] {
+            screen.0.dispatch_event(e);
+        }
+        screen.settle();
+    };
+    let seen = Rc::new(RefCell::new(String::new()));
+    let photo = ui.global::<PhotoEditState>();
+    let log = seen.clone();
+    photo.on_key(move |text, _, _, _| {
+        log.borrow_mut().push_str(&text);
+        true
+    });
+    photo.set_open(true);
+    screen.shot("keys", 1000, 660);
+    press("b".into());
+    assert_eq!(seen.take(), "b");
+    // While a text is written, they are letters. Afterwards they work again.
+    photo.set_tool(PhotoTool::Text);
+    photo.set_typing(true);
+    screen.shot("keys", 1000, 660);
+    press("b".into());
+    assert_eq!((seen.take().as_str(), photo.get_text().as_str()), ("", "b"));
+    photo.set_typing(false);
+    screen.shot("keys", 1000, 660);
+    press("e".into());
+    assert_eq!(seen.take(), "e");
+    photo.set_open(false);
+    screen.shot("keys", 1000, 660);
+
+    let video = ui.global::<VideoEditState>();
+    let log = seen.clone();
+    video.on_key(move |text, _, _, _| {
+        log.borrow_mut().push_str(&text);
+        true
+    });
+    video.set_open(true);
+    screen.shot("keys", 1000, 660);
+    press("i".into());
+    assert_eq!(seen.take(), "i");
+    video.set_open(false);
+    screen.shot("keys", 1000, 660);
+    let written = Rc::new(RefCell::new(SharedString::new()));
+    let log = written.clone();
+    ui.global::<Store>()
+        .on_composer_edited(move |t| *log.borrow_mut() = t);
+    press("x".into());
+    assert_eq!(seen.take(), "");
+    assert_eq!(*written.borrow(), "x", "nothing else was typed there");
 }

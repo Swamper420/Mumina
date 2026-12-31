@@ -136,7 +136,7 @@ Never block Tokio worker threads with CPU-heavy or synchronous operations:
 - Never hardcode `/` path separators or home paths—use `std::path::PathBuf` and `directories::ProjectDirs`.
 
 ### 4.6 UI Rules (Windows 7 Aero)
-- **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`).
+- **Visual Identity:** Authentic, crisp Windows 7 Aero styling (steel-blue/silver gradients, 1px dark outer border + 1px glossy inner highlight, beveled controls, inset inputs, classic status LEDs, Segoe UI / system sans-serif at `12–13px`). The chat is for reading, so its text and buttons are larger (`Theme.chat-*`, `AeroButton { roomy: true; }`).
 - **Animations:** Allowed, but keep them short and purposeful (hover/press feedback, smooth scrolling). Never let one delay input or slow scrolling down, and keep idle CPU/GPU near zero (no looping animations while nothing changes).
 - **In-house controls only:** Do NOT import `std-widgets.slint`; add any missing control to the in-house kit (`widgets_base/layout/input/window.slint`, re-exported by `widgets.slint`).
 - **Simple Main Screen, Exhaustive Advanced Settings:**
@@ -201,7 +201,7 @@ Every change MUST leave the repository in a **buildable, tested, clean** state.
 
 ## 7. Current Project Status
 
-- **Current release:** `v10.4.1` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.4.1.md](./docs/release-notes/v10.4.1.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), [ADR 0025](./docs/adr/0025-superuser.md), [ADR 0026](./docs/adr/0026-photo-and-video-editor.md), and [ADR 0027](./docs/adr/0027-arcade-plugins.md).
+- **Current release:** `v10.5.0` (`PROTOCOL_VERSION = 10`). See [docs/release-notes/v10.5.0.md](./docs/release-notes/v10.5.0.md), [ADR 0021](./docs/adr/0021-protocol-v10-robust-voice.md), [ADR 0022](./docs/adr/0022-h264-only-measured-screen-sharing.md), [ADR 0023](./docs/adr/0023-folders-in-shared-files.md), [ADR 0025](./docs/adr/0025-superuser.md), [ADR 0026](./docs/adr/0026-photo-and-video-editor.md), and [ADR 0027](./docs/adr/0027-arcade-plugins.md).
 - **Shipping targets:**
   - Linux server & bot bundles (`x86_64` and `aarch64`) with `mumina-update` signed auto-updates.
   - Native Slint desktop client (`apps/desktop`) as Linux `.AppImage` and Windows per-user NSIS `.exe`.

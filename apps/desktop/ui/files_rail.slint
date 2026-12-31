@@ -33,7 +33,6 @@ component RailItem inherits Rectangle {
         Icon {
             source: root.icon;
             size: 14px;
-            tone: root.active ? Theme.text-accent : Theme.text-secondary;
         }
         Text {
             horizontal-stretch: 1;
@@ -72,7 +71,6 @@ component TreeItem inherits Rectangle {
         Icon {
             size: Theme.touch ? 13px : 9px;
             source: root.data.expanded ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
-            tone: Theme.text-secondary;
             opacity: root.data.expandable ? 1 : 0;
         }
         VerticalLayout {

@@ -15,7 +15,6 @@ export component PartyPanel inherits DialogFrame {
     height: body.preferred-height + root.title-height;
     title: "Watch party: " + PartyState.title;
     icon: @image-url("icons/video-file.svg");
-    icon-color: Theme.accent-party;
     draggable: !root.narrow;
     action-icon: PartyState.large ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
     action-tip: PartyState.large ? "Small window" : "Large window";

@@ -71,7 +71,7 @@ export component AeroComboBox inherits Rectangle {
                 source: @image-url("icons/chevron-down.svg");
                 width: Theme.touch ? 12px : 10px;
                 height: self.width;
-                colorize: root.enabled ? Theme.text-secondary : Theme.text-muted;
+                opacity: root.enabled ? 1 : 0.4;
             }
         }
     }

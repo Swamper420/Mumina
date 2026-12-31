@@ -1,1 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.4A6.2 6.2 0 1 1 13 12.4"/><path d="M8 9L10.8 5.8"/><circle cx="8" cy="9" r="0.9" fill="#ffffff" stroke="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 32 32" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.47" stop-color="#ddefff"/>
+      <stop offset="0.49" stop-color="#95b6d3"/>
+      <stop offset="1" stop-color="#eefaff"/>
+    </linearGradient>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe3ce"/>
+      <stop offset="0.47" stop-color="#ff7969"/>
+      <stop offset="0.49" stop-color="#e02a29"/>
+      <stop offset="1" stop-color="#ff6652"/>
+    </linearGradient>
+    <linearGradient id="amber" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffac9"/>
+      <stop offset="0.47" stop-color="#ffe165"/>
+      <stop offset="0.49" stop-color="#f6970b"/>
+      <stop offset="1" stop-color="#ffd759"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop offset="0" stop-color="#7393b1"/>
+      <stop offset="0.47" stop-color="#385877"/>
+      <stop offset="0.49" stop-color="#0b2548"/>
+      <stop offset="1" stop-color="#235182"/>
+    </linearGradient>
+  </defs>
+  <path d="M5 27A15 15 0 1 1 27 27Z" fill="url(#steel)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M7 24A12 12 0 1 1 25 24Z" fill="url(#ink)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M7 18V16M10 10L11 11M16 7V9M24 15L26 16" fill="none" stroke="#91edff" stroke-width="2.5"/>
+  <path d="M13 19L27 6 18 23Z" fill="url(#red)" stroke="#10273e" stroke-width="1.5"/>
+  <circle cx="16" cy="21" r="3.4" fill="url(#amber)" stroke="#10273e" stroke-width="1.5"/>
+</svg>

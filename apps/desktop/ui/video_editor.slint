@@ -1,148 +1,14 @@
 // The video editor: cut a video, choose its size, take its sound away. Converting happens in the
 // background after this closes; `src/video_editor.rs` decides what is on offer.
+//
+// Laid out like the photo editor: on a desktop the choices are on the right, on a phone below.
 
 import { Theme } from "theme.slint";
-import { AeroButton, AeroCheckBox, AeroComboBox, AeroLineEdit, Banner, DialogFrame, FieldRow, Label, ModalBackdrop, ScrollView, SegmentedButtons, VideoSurface } from "widgets.slint";
+import { AeroButton, AeroCheckBox, AeroLineEdit, Banner, ConfirmDialog, Label, ScrollView, SegmentedButtons, TipArea, UiSound, VideoSurface } from "widgets.slint";
+import { Timeline, VideoEditState } from "video_timeline.slint";
+import { Chip, EditorBar, EditorSize, KeysCard, PanelTitle, SideScroll } from "editor_kit.slint";
 
-export global VideoEditState {
-    in-out property <bool> open;
-    in property <string> name;
-    in property <bool> loading;
-    in property <string> error;
-    in property <image> frame;
-    in property <bool> has-frame;
-    in-out property <int> view-width;
-    in-out property <int> view-height;
-    in property <bool> playing;
-    // Milliseconds.
-    in property <float> position;
-    in property <float> duration: 1;
-    in-out property <float> start;
-    in-out property <float> end: 1;
-    // The shortest piece that can stay.
-    in property <float> least: 500;
-    in property <[image]> strip;
-    in property <string> time-text;
-
-    in property <[string]> sizes;
-    in-out property <int> size-index;
-    // The last size is "Fit under": this many MB.
-    in property <bool> limited;
-    in-out property <string> limit-mb;
-    in property <bool> converts;
-    in-out property <int> quality: 1;
-    in property <bool> has-sound: true;
-    in-out property <bool> sound: true;
-    in-out property <bool> compatible;
-    // This device makes HEVC, so there is a choice.
-    in property <bool> can-choose-codec: true;
-    in property <string> estimate;
-    in property <string> note;
-    // Why it can't be done like this.
-    in property <string> problem;
-    out property <bool> typing;
-
-    callback play-pause();
-    callback seek(float);
-    // Something was chosen: show what it comes to.
-    callback changed();
-    callback done();
-    callback cancel();
-
-    public function set-typing(on: bool) { root.typing = on; }
-}
-
-/// Pictures of the whole video, with a handle at each end of the part that stays.
-component Timeline inherits Rectangle {
-    property <length> grip: Theme.touch ? 18px : 12px;
-    property <length> track-w: max(1px, root.width - 2 * root.grip);
-    property <length> start-x: root.grip + VideoEditState.start / VideoEditState.duration * root.track-w;
-    property <length> end-x: root.grip + VideoEditState.end / VideoEditState.duration * root.track-w;
-    // 0 nothing, 1 start, 2 end, 3 position.
-    property <int> held;
-
-    height: Theme.touch ? 56px : 48px;
-    border-radius: Theme.radius-sm;
-    background: Theme.surface-media;
-    clip: true;
-
-    for picture[i] in VideoEditState.strip: Image {
-        x: root.grip + i * self.width;
-        width: root.track-w / VideoEditState.strip.length;
-        height: root.height;
-        source: picture;
-        image-fit: cover;
-    }
-    Rectangle { x: 0; width: root.start-x; background: Theme.backdrop; }
-    Rectangle { x: root.end-x; width: root.width - self.x; background: Theme.backdrop; }
-    // The part that stays.
-    Rectangle {
-        x: root.start-x;
-        width: root.end-x - root.start-x;
-        border-width: 2px;
-        border-color: Theme.border-accent;
-    }
-    for left in [true, false]: Rectangle {
-        x: left ? root.start-x - self.width : root.end-x;
-        width: root.grip;
-        background: Theme.btn-primary;
-        border-width: 1px;
-        border-color: Theme.border-accent;
-        border-top-left-radius: left ? Theme.radius-sm : 0px;
-        border-bottom-left-radius: left ? Theme.radius-sm : 0px;
-        border-top-right-radius: left ? 0px : Theme.radius-sm;
-        border-bottom-right-radius: left ? 0px : Theme.radius-sm;
-        Rectangle {
-            width: 2px;
-            height: 16px;
-            background: Theme.text;
-        }
-    }
-    if !VideoEditState.loading: Rectangle {
-        x: root.grip + VideoEditState.position / VideoEditState.duration * root.track-w - 1px;
-        width: 2px;
-        background: white;
-    }
-    TouchArea {
-        property <length> grab;
-        mouse-cursor: root.near(self.mouse-x) == 3 ? pointer : ew-resize;
-        enabled: !VideoEditState.loading;
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.held = root.near(self.mouse-x);
-                self.grab = root.held == 1 ? self.mouse-x - root.start-x : root.held == 2 ? self.mouse-x - root.end-x : 0px;
-                if root.held == 3 { root.move-to(self.mouse-x); }
-            }
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) || e.kind == PointerEventKind.cancel {
-                root.held = 0;
-            }
-        }
-        moved => {
-            if self.pressed { root.move-to(self.mouse-x - self.grab); }
-        }
-    }
-    pure function near(at: length) -> int {
-        let reach = Theme.touch ? 24px : 10px;
-        // Between two close handles the nearer one wins.
-        let from-start = abs(at - (root.start-x - root.grip / 2));
-        let from-end = abs(at - (root.end-x + root.grip / 2));
-        from-start <= from-end && from-start <= reach ? 1 : from-end <= reach ? 2 : 3
-    }
-    function move-to(at: length) {
-        let ms = clamp((at - root.grip) / root.track-w, 0, 1) * VideoEditState.duration;
-        if root.held == 1 {
-            VideoEditState.start = clamp(ms, 0, max(0, VideoEditState.end - VideoEditState.least));
-            VideoEditState.seek(VideoEditState.start);
-            VideoEditState.changed();
-        } else if root.held == 2 {
-            VideoEditState.end = clamp(ms, min(VideoEditState.duration, VideoEditState.start + VideoEditState.least), VideoEditState.duration);
-            VideoEditState.seek(VideoEditState.end);
-            VideoEditState.changed();
-        } else if root.held == 3 {
-            VideoEditState.seek(clamp(ms, VideoEditState.start, VideoEditState.end));
-        }
-    }
-}
+export { VideoEditState }
 
 component SoundChoice inherits VerticalLayout {
     if VideoEditState.has-sound: AeroCheckBox {
@@ -150,7 +16,7 @@ component SoundChoice inherits VerticalLayout {
         checked: !VideoEditState.sound;
         toggled(v) => {
             VideoEditState.sound = !v;
-            VideoEditState.changed();
+            VideoEditState.choose();
         }
     }
 }
@@ -162,151 +28,330 @@ component CodecChoice inherits VerticalLayout {
         tip: "Uses H.264 instead of HEVC, for people with old devices or browsers that can't play HEVC";
         toggled(v) => {
             VideoEditState.compatible = v;
-            VideoEditState.changed();
+            VideoEditState.choose();
         }
     }
 }
 
-component Choices inherits VerticalLayout {
-    spacing: Theme.touch ? 8px : 6px;
-    FieldRow {
-        label: "Size";
-        label-width: 70px;
-        HorizontalLayout {
-            spacing: 6px;
-            AeroComboBox {
-                model: VideoEditState.sizes;
-                current-index <=> VideoEditState.size-index;
-                selected(i) => { VideoEditState.changed(); }
+/// How many MB it may have.
+component LimitField inherits HorizontalLayout {
+    spacing: 6px;
+    Label { text: "At most"; }
+    VerticalLayout {
+        alignment: center;
+        AeroLineEdit {
+            width: 64px;
+            horizontal-stretch: 0;
+            text <=> VideoEditState.limit-mb;
+            invalid: VideoEditState.problem != "";
+            tip: "The largest size of the file in megabytes";
+            edited(t) => { VideoEditState.changed(); }
+            accepted(t) => { VideoEditState.want-focus(); }
+            focus-changed(on) => {
+                VideoEditState.set-typing(on);
+                if !on { VideoEditState.settle(); }
             }
-            if VideoEditState.limited: AeroLineEdit {
-                width: 64px;
-                horizontal-stretch: 0;
-                text <=> VideoEditState.limit-mb;
-                invalid: VideoEditState.problem != "";
-                tip: "The largest size of the file in megabytes";
-                edited(t) => { VideoEditState.changed(); }
-                focus-changed(on) => { VideoEditState.set-typing(on); }
-            }
-            if VideoEditState.limited: Label { text: "MB"; }
         }
     }
-    if VideoEditState.converts && !VideoEditState.limited: FieldRow {
-        label: "Quality";
-        label-width: 70px;
-        SegmentedButtons {
-            options: ["Best", "Balanced", "Small"];
-            current-index <=> VideoEditState.quality;
-            selected(i) => { VideoEditState.changed(); }
-        }
-    }
-    if !Theme.touch: HorizontalLayout {
-        spacing: 24px;
-        alignment: start;
-        SoundChoice { }
-        CodecChoice { }
-    }
-    if Theme.touch: VerticalLayout {
-        spacing: 8px;
-        SoundChoice { }
-        CodecChoice { }
+    Label { text: "MB"; horizontal-stretch: 1; }
+}
+
+component QualityChoice inherits SegmentedButtons {
+    options: ["Best", "Balanced", "Small"];
+    current-index: VideoEditState.quality;
+    selected(i) => {
+        VideoEditState.quality = i;
+        VideoEditState.choose();
     }
 }
 
-export component VideoEditor inherits ModalBackdrop {
-    background: Theme.backdrop-deep;
-    DialogFrame {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        width: Theme.touch ? parent.width : min(parent.width - 24px, 860px);
-        height: Theme.touch ? parent.height : min(parent.height - 24px, 640px);
-        title: VideoEditState.name;
-        icon: @image-url("icons/video-file.svg");
-        close => { VideoEditState.cancel(); }
-        VerticalLayout {
-            padding: 8px;
-            spacing: 6px;
-            scroll := ScrollView {
-                vertical-stretch: 1;
+/// A size and what the file comes to.
+component SizeRow inherits Rectangle {
+    in property <string> name;
+    in property <string> note;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    height: 27px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.active ? Theme.border-accent : transparent;
+    background: root.active ? Theme.btn-active : ta.has-hover ? Theme.btn-hover : Theme.zebra-row;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        Label { text: root.name; font-weight: root.active ? 600 : 400; horizontal-stretch: 1; overflow: elide; }
+        Label { text: root.note; color: Theme.text-secondary; font-size: Theme.font-size-small; }
+    }
+    ta := TipArea {
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            root.clicked();
+        }
+    }
+}
+
+/// The expected size of the file, and what is good to know.
+component Outcome inherits VerticalLayout {
+    in property <length> note-height;
+    spacing: 4px;
+    Label {
+        text: VideoEditState.problem != "" ? VideoEditState.problem : VideoEditState.estimate;
+        color: VideoEditState.problem != "" ? Theme.text-warn : Theme.text;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+    // Keeps its room where there is enough, or things would move under the finger.
+    Label {
+        min-height: root.note-height;
+        vertical-alignment: top;
+        text: VideoEditState.note;
+        color: Theme.text-secondary;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+}
+
+component VideoPanel inherits Rectangle {
+    width: 244px;
+    background: Theme.panel;
+    Rectangle { x: 0; width: 1px; background: Theme.border-subtle; }
+    VerticalLayout {
+        padding-left: 1px;
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 10px;
+                padding-right: 4px;
+                spacing: 8px;
+                alignment: start;
+                PanelTitle { text: "Size"; }
                 VerticalLayout {
-                    // Fills the window, or scrolls where the window is lower than a phone is wide.
-                    height: max(scroll.height, controls.preferred-height + 150px);
+                    spacing: 2px;
+                    for name[i] in VideoEditState.sizes: SizeRow {
+                        name: name;
+                        note: VideoEditState.size-notes[i];
+                        active: i == VideoEditState.size-index;
+                        clicked => {
+                            VideoEditState.size-index = i;
+                            VideoEditState.choose();
+                        }
+                    }
+                }
+                if VideoEditState.limited: LimitField { }
+                if VideoEditState.converts && !VideoEditState.limited: VerticalLayout {
                     spacing: 6px;
-                    VideoSurface {
-                        vertical-stretch: 1;
-                        sized(w, h) => {
-                            VideoEditState.view-width = w;
-                            VideoEditState.view-height = h;
+                    PanelTitle { text: "Quality"; }
+                    QualityChoice { }
+                }
+                SoundChoice { }
+                CodecChoice { }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border-subtle; }
+        VerticalLayout {
+            padding: 10px;
+            Outcome { note-height: 46px; }
+        }
+    }
+}
+
+/// Play, step picture by picture, and cut at the picture on screen.
+component Transport inherits HorizontalLayout {
+    spacing: Theme.touch ? 8px : 6px;
+    padding-left: Theme.touch ? 10px : 0px;
+    padding-right: self.padding-left;
+    AeroButton {
+        height: EditorSize.button;
+        icon: @image-url("icons/trim-start.svg");
+        text: Theme.touch ? "" : "Start here";
+        min-width: EditorSize.button;
+        tip: "Cut away everything before this picture (I)";
+        enabled: !VideoEditState.loading;
+        clicked => { VideoEditState.start-here(); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    AeroButton {
+        height: EditorSize.button;
+        width: EditorSize.button;
+        icon: @image-url("icons/frame-back.svg");
+        tip: "One picture back (,)";
+        enabled: !VideoEditState.loading;
+        clicked => { VideoEditState.step(-1); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        width: EditorSize.button * 1.6;
+        primary: true;
+        icon: VideoEditState.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        tip: VideoEditState.playing ? "Pause (Space)" : "Play the part that stays (Space)";
+        enabled: !VideoEditState.loading;
+        clicked => { VideoEditState.play-pause(); }
+    }
+    AeroButton {
+        height: EditorSize.button;
+        width: EditorSize.button;
+        icon: @image-url("icons/frame-on.svg");
+        tip: "One picture on (.)";
+        enabled: !VideoEditState.loading;
+        clicked => { VideoEditState.step(1); }
+    }
+    Label {
+        text: VideoEditState.position-text;
+        width: Theme.touch ? 62px : 56px;
+        font-family: Theme.font-mono;
+        color: Theme.text-secondary;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    AeroButton {
+        height: EditorSize.button;
+        icon: @image-url("icons/trim-end.svg");
+        text: Theme.touch ? "" : "End here";
+        min-width: EditorSize.button;
+        tip: "Cut away everything after this picture (O)";
+        enabled: !VideoEditState.loading;
+        clicked => { VideoEditState.end-here(); }
+    }
+}
+
+/// The timeline with its times below.
+component Cutting inherits VerticalLayout {
+    // Android goes back when a finger is dragged in from the very edge.
+    padding-left: Theme.touch ? 28px : 0px;
+    padding-right: self.padding-left;
+    spacing: 4px;
+    Timeline { }
+    HorizontalLayout {
+        height: 16px;
+        Label { text: VideoEditState.start-text; color: Theme.text-secondary; font-size: Theme.font-size-small; width: 70px; }
+        Label { text: VideoEditState.length-text; font-weight: 600; horizontal-stretch: 1; horizontal-alignment: center; }
+        Label { text: VideoEditState.end-text; color: Theme.text-secondary; font-size: Theme.font-size-small; horizontal-alignment: right; width: 70px; }
+    }
+}
+
+component Screen inherits VideoSurface {
+    sized(w, h) => {
+        VideoEditState.view-width = w;
+        VideoEditState.view-height = h;
+    }
+    has-frame: VideoEditState.has-frame;
+    frame: VideoEditState.frame;
+    loading: VideoEditState.loading;
+    clicked => {
+        if VideoEditState.typing { VideoEditState.want-focus(); }
+        VideoEditState.play-pause();
+    }
+}
+
+component Trouble inherits VerticalLayout {
+    if VideoEditState.error != "": Banner {
+        text: VideoEditState.error;
+        tone: Theme.text-danger;
+        closable: false;
+    }
+}
+
+component PhoneBody inherits VerticalLayout {
+    in property <bool> low;
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            // Fills the window, or scrolls where the window is lower than a phone is wide.
+            height: max(scroll.height, controls.preferred-height + 150px);
+            spacing: 6px;
+            Screen { vertical-stretch: 1; }
+            controls := VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 10px;
+                padding-bottom: 8px;
+                Trouble { }
+                Cutting { }
+                Transport { }
+                SideScroll {
+                    height: 50px;
+                    for name[i] in VideoEditState.sizes: Chip {
+                        height: 50px;
+                        text: name;
+                        note: VideoEditState.size-notes[i];
+                        active: i == VideoEditState.size-index;
+                        clicked => {
+                            VideoEditState.size-index = i;
+                            VideoEditState.choose();
                         }
-                        has-frame: VideoEditState.has-frame;
-                        frame: VideoEditState.frame;
-                        loading: VideoEditState.loading;
-                        clicked => { VideoEditState.play-pause(); }
-                    }
-                    controls := VerticalLayout {
-                        vertical-stretch: 0;
-                        spacing: 8px;
-                        if VideoEditState.error != "": Banner {
-                            text: VideoEditState.error;
-                            tone: Theme.text-danger;
-                            closable: false;
-                        }
-                        HorizontalLayout {
-                            // Android goes back when a finger is dragged in from the very edge.
-                            padding-left: Theme.touch ? 28px : 0px;
-                            padding-right: self.padding-left;
-                            Timeline { }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            AeroButton {
-                                icon: VideoEditState.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-                                tip: VideoEditState.playing ? "Pause (Space)" : "Play the part that stays (Space)";
-                                enabled: !VideoEditState.loading;
-                                clicked => { VideoEditState.play-pause(); }
-                            }
-                            Label {
-                                text: VideoEditState.time-text;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                            }
-                        }
-                        Choices { }
                     }
                 }
-            }
-            Label {
-                text: VideoEditState.problem != "" ? VideoEditState.problem : VideoEditState.estimate;
-                color: VideoEditState.problem != "" ? Theme.text-warn : Theme.text;
-                font-weight: 600;
-                wrap: word-wrap;
-                vertical-stretch: 0;
-            }
-            // Keeps its room where there is enough, or the timeline would jump under the finger.
-            if VideoEditState.note != "" || root.height > 480px: Label {
-                min-height: root.height > 480px ? 2.8 * Theme.font-size-small : 0px;
-                vertical-alignment: top;
-                text: VideoEditState.note;
-                color: Theme.text-secondary;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
-                vertical-stretch: 0;
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: end;
-                AeroButton {
-                    text: "Cancel";
-                    sound: 7;
-                    clicked => { VideoEditState.cancel(); }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    height: 36px;
+                    if VideoEditState.limited: LimitField { }
+                    if VideoEditState.converts && !VideoEditState.limited: VerticalLayout {
+                        alignment: center;
+                        QualityChoice { height: 36px; }
+                    }
                 }
-                AeroButton {
-                    text: "Done";
-                    primary: true;
-                    enabled: !VideoEditState.loading && VideoEditState.problem == "";
-                    clicked => { VideoEditState.done(); }
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 4px;
+                    SoundChoice { }
+                    CodecChoice { }
                 }
             }
         }
+    }
+    VerticalLayout {
+        padding: 10px;
+        padding-top: 6px;
+        Outcome { note-height: root.low ? 0px : 34px; }
+    }
+}
+
+export component VideoEditor inherits Rectangle {
+    background: Theme.carbon;
+    // Everything under it is out of reach.
+    TouchArea { scroll-event(e) => { accept } }
+
+    VerticalLayout {
+        EditorBar {
+            name: VideoEditState.name;
+            can-undo: VideoEditState.can-undo;
+            can-redo: VideoEditState.can-redo;
+            ready: !VideoEditState.loading && VideoEditState.problem == "";
+            cancel => { VideoEditState.cancel(); }
+            undo => { VideoEditState.undo(); }
+            redo => { VideoEditState.redo(); }
+            done => { VideoEditState.done(); }
+            show-keys => { VideoEditState.keys-open = true; }
+        }
+        if !Theme.touch: HorizontalLayout {
+            vertical-stretch: 1;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 10px;
+                spacing: 8px;
+                Screen { vertical-stretch: 1; }
+                Trouble { }
+                Transport { }
+                Cutting { }
+            }
+            VideoPanel { }
+        }
+        if Theme.touch: PhoneBody { vertical-stretch: 1; low: root.height < 480px; }
+    }
+    if VideoEditState.keys-open: KeysCard {
+        rows: VideoEditState.keys;
+        close => { VideoEditState.keys-open = false; }
+    }
+    if VideoEditState.confirm-open: ConfirmDialog {
+        title: "Discard your changes?";
+        body: "The video stays attached the way it was.";
+        confirm-text: "Discard";
+        confirm => { VideoEditState.discard(); }
+        cancel => { VideoEditState.confirm-open = false; }
     }
 }

@@ -147,7 +147,7 @@ component ShareView inherits Rectangle {
                     source: @image-url("icons/screen.svg");
                     width: root.compact ? 18px : 34px;
                     height: root.compact ? 18px : 34px;
-                    colorize: Theme.text-muted;
+                    opacity: 0.65;
                 }
             }
             if !root.compact: Text {
@@ -165,7 +165,6 @@ component ShareView inherits Rectangle {
             width: 14px;
             height: 14px;
             source: @image-url("icons/warn.svg");
-            colorize: Theme.text-warn;
         }
         if root.tile.problem != "" && !root.compact: Rectangle {
             width: min(parent.width - 16px, 440px);
@@ -251,7 +250,6 @@ component ShareView inherits Rectangle {
                     source: @image-url("icons/speaker-off.svg");
                     width: 12px;
                     height: 12px;
-                    colorize: Theme.text-danger;
                 }
             }
         }
@@ -350,10 +348,9 @@ component StageToolbar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("icons/screen.svg");
+                source: Store.local-sharing ? @image-url("icons/screen-live.svg") : @image-url("icons/screen.svg");
                 width: 14px;
                 height: 14px;
-                colorize: Store.local-sharing ? Theme.led-danger : Theme.text-secondary;
             }
         }
         Text {
@@ -466,10 +463,9 @@ component StageEmpty inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.led-danger.with-alpha(0.5);
                 Image {
-                    source: @image-url("icons/screen.svg");
+                    source: Store.local-sharing ? @image-url("icons/screen-live.svg") : @image-url("icons/screen.svg");
                     width: 30px;
                     height: 30px;
-                    colorize: Theme.led-danger;
                 }
             }
         }

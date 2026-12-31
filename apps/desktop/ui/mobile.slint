@@ -26,7 +26,7 @@ export component MobileTopBar inherits Rectangle {
         Text {
             text: !root.chat ? Store.status-text : Store.selected-channel >= 0 ? "# " + Store.selected-channel-name : "Chat";
             color: Theme.text;
-            font-size: Theme.font-size-title;
+            font-size: Theme.chat-font-size;
             font-weight: 700;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -92,7 +92,7 @@ component Destination inherits Rectangle {
         width: 20px;
         height: 20px;
         source: root.icon;
-        colorize: !root.available ? Theme.text-muted : root.active ? Theme.text-accent : Theme.text-secondary;
+        opacity: root.available ? 1 : 0.4;
     }
     if root.live: Rectangle {
         x: parent.width / 2 + 10px;

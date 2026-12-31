@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{TensorRef, ValueType};
@@ -29,11 +30,17 @@ const DECIM_48K_TO_16K_TAPS: [f32; 7] = [
     -0.044_642_86,
 ];
 
-static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
+/// ONNX Runtime allows one environment per process, and `ort` frees it with its last owner. This one
+/// stays, so that noise cancellation can be turned off and on again.
+static ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
 
 /// Ensure the ONNX Runtime shared library is loaded once per process.
 pub fn ensure_ort_initialized() -> Result<(), AudioError> {
-    let res = ORT_INIT.get_or_init(|| {
+    ort_environment().map(|_| ())
+}
+
+fn ort_environment() -> Result<&'static Environment, AudioError> {
+    let res = ORT_ENV.get_or_init(|| {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(env_path) = std::env::var_os("ORT_DYLIB_PATH") {
             let p = PathBuf::from(env_path);
@@ -98,21 +105,26 @@ pub fn ensure_ort_initialized() -> Result<(), AudioError> {
             if path.is_absolute() && !path.is_file() {
                 continue;
             }
-            match ort::init_from(&path) {
-                Ok(builder) => {
-                    let _ = builder.with_name("mumina").with_telemetry(false).commit();
-                    return Ok(());
-                }
-                Err(e) => {
-                    last_err = format!("{} ({})", path.display(), e);
-                }
+            let environment =
+                ort::init_from(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|builder| {
+                        builder
+                            .with_name("mumina")
+                            .with_telemetry(false)
+                            .build()
+                            .map_err(|e| e.to_string())
+                    });
+            match environment {
+                Ok(environment) => return Ok(environment),
+                Err(e) => last_err = format!("{} ({e})", path.display()),
             }
         }
         Err(last_err)
     });
 
     match res {
-        Ok(()) => Ok(()),
+        Ok(environment) => Ok(environment),
         Err(e) => Err(AudioError::Denoiser(format!(
             "ONNX Runtime init failed: {e}"
         ))),
@@ -377,10 +389,10 @@ impl DpdfNetDenoiser {
                 config.model_path.display()
             )));
         }
-        ensure_ort_initialized()?;
+        let environment = ort_environment()?;
 
         let threads = config.intra_threads.max(1);
-        let mut builder = Session::builder()
+        let mut builder = Session::builder(environment)
             .map_err(|e| AudioError::Denoiser(format!("create ORT session builder: {e}")))?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| AudioError::Denoiser(format!("set ORT opt level: {e}")))?

@@ -22,6 +22,7 @@ mod clipboard;
 mod clipboard_wayland;
 mod connect;
 mod dialogs;
+mod editors;
 mod files;
 #[cfg(test)]
 mod fit;

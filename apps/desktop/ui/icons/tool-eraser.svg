@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 2.6 13.4 6.4c.4.4.4 1 0 1.4L8 13.2H5.2L2.6 10.6c-.4-.4-.4-1 0-1.4l5.6-6.6c.4-.4 1-.4 1.4 0Z"/><path d="M5.4 6.6 10 11.2"/><path d="M8 13.2h5.5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 32 32" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.47" stop-color="#ddefff"/>
+      <stop offset="0.49" stop-color="#95b6d3"/>
+      <stop offset="1" stop-color="#eefaff"/>
+    </linearGradient>
+    <linearGradient id="pink" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffeefc"/>
+      <stop offset="0.47" stop-color="#ff90d8"/>
+      <stop offset="0.49" stop-color="#e72785"/>
+      <stop offset="1" stop-color="#ff80cc"/>
+    </linearGradient>
+  </defs>
+  <path d="M2 20L19 3 31 15 16 29H11Z" fill="url(#pink)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M2 20L10 12 22 24 16 29H11Z" fill="url(#steel)" stroke="#10273e" stroke-width="1.5"/>
+  <path d="M13 13L21 6" fill="none" stroke="#ffe5fb" stroke-width="1.8"/>
+</svg>

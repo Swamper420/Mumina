@@ -427,7 +427,7 @@ public class MuminaActivity extends NativeActivity {
                 MESSAGES_CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH);
         nm.createNotificationChannel(channel);
         Notification n = new Notification.Builder(this, MESSAGES_CHANNEL)
-                .setSmallIcon(android.R.drawable.sym_action_chat)
+                .setSmallIcon(R.drawable.ic_chat)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))

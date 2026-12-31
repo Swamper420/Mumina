@@ -23,7 +23,7 @@ component Item inherits Rectangle {
         Icon {
             source: root.icon;
             size: Theme.touch ? 17px : 12px;
-            tone: !root.enabled ? Theme.text-muted.with-alpha(0.5) : root.danger ? Theme.text-danger : Theme.text-secondary;
+            enabled: root.enabled;
         }
         Text {
             horizontal-stretch: 1;

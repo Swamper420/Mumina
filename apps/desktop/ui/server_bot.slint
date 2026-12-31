@@ -14,7 +14,7 @@ component DownloadBox inherits GroupBox {
         text: ServerState.ytdlp-text;
     }
     if ServerState.ytdlp-error != "": Note {
-        icon: @image-url("icons/warn.svg");
+        icon: @image-url("icons/danger.svg");
         tone: Theme.text-danger;
         text: ServerState.ytdlp-error;
     }

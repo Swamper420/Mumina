@@ -1,0 +1,133 @@
+// Between the photo editor's window and `src/photo_editor.rs`.
+
+import { KeyRow } from "editor_kit.slint";
+
+export enum PhotoTool { select, crop, adjust, pen, highlighter, arrow, line, box, ellipse, text, blur, black-out, eraser }
+
+export struct PhotoPoint { x: float, y: float }
+
+export global PhotoEditState {
+    in-out property <bool> open;
+    in property <string> name;
+    in property <bool> loading;
+    in property <bool> saving;
+    in property <string> error;
+    in property <image> picture;
+    in property <PhotoTool> tool: PhotoTool.pen;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    // Without a font there is nothing to write with.
+    in property <bool> can-write: true;
+    in property <string> size-text;
+
+    // What can be chosen for the tool, or for the selected mark.
+    in property <bool> has-color;
+    in property <bool> has-size;
+    in property <bool> has-fill;
+    in property <[color]> colors;
+    // Chosen with the colour field before, newest first.
+    in property <[color]> used-colors;
+    in property <color> color: #e81c23;
+    in property <string> hex: "#E81C23";
+    in property <float> size: 0.5;
+    // In fractions of the width of the picture on screen.
+    in property <float> size-on-screen;
+    in-out property <bool> sizing;
+    in property <bool> filled;
+    // The next click takes the colour that is there.
+    in property <bool> picking;
+    // The colour field on a phone.
+    in-out property <bool> field-open;
+
+    in property <[string]> ratios: ["Free", "Original", "1:1", "4:3", "3:4", "16:9", "9:16"];
+    in property <int> ratio;
+    // Brightness, contrast, colour, warmth: -100 to 100.
+    in property <[int]> look: [0, 0, 0, 0];
+    out property <[string]> look-names: ["Brightness", "Contrast", "Colour", "Warmth"];
+    in-out property <int> look-index;
+
+    // Everything below in fractions of the picture on screen.
+    in property <float> frame-x;
+    in property <float> frame-y;
+    in property <float> frame-w: 1;
+    in property <float> frame-h: 1;
+    in property <bool> has-selection;
+    // The selected mark is a text.
+    in property <bool> selected-text;
+    in property <[PhotoPoint]> handles;
+    // 1: all of it is seen.
+    in property <float> zoom: 1;
+
+    in property <bool> typing;
+    in-out property <string> text;
+    // Letters go into the field for the colour's code.
+    in-out property <bool> in-field;
+    in-out property <bool> confirm-open;
+    in-out property <bool> keys-open;
+    in property <[KeyRow]> keys;
+    // Counts up when the keys should reach the editor again instead of a field.
+    out property <int> focus-wanted;
+
+    callback view-sized(int, int);
+    callback press(float, float, float, float);
+    callback double-press(float, float);
+    callback drag(float, float, bool);
+    callback release();
+    callback cancel-gesture();
+    callback zoom-by(float, float, float);
+    callback pan(float, float);
+    callback reset-zoom();
+    callback pick-tool(PhotoTool);
+    callback pick-color(color);
+    // The colour field was let go, so this one is worth keeping.
+    callback keep-color();
+    callback enter-hex(string);
+    callback take-color();
+    callback pick-size(float);
+    callback pick-filled(bool);
+    // A slider was let go.
+    callback settle();
+    callback pick-ratio(int);
+    callback reset-crop();
+    callback turn(bool);
+    callback mirror();
+    callback set-look(int, int);
+    callback reset-look();
+    callback undo();
+    callback redo();
+    callback duplicate();
+    callback remove();
+    callback edit-text();
+    callback text-edited(string);
+    callback end-text();
+    // Text, control, shift, alt. True: it was a shortcut.
+    callback key(string, bool, bool, bool) -> bool;
+    callback done();
+    // Lets go of what is selected. False: nothing was.
+    callback let-go() -> bool;
+    // Asks first if there are changes.
+    callback cancel();
+    callback discard();
+
+    public function want-focus() {
+        root.in-field = false;
+        root.focus-wanted += 1;
+    }
+
+    // Esc, and Back on a phone: one step out.
+    public function step-out() {
+        if root.confirm-open {
+            root.confirm-open = false;
+        } else if root.keys-open {
+            root.keys-open = false;
+        } else if root.in-field {
+            root.want-focus();
+        } else if root.typing {
+            root.end-text();
+        } else if root.field-open {
+            root.field-open = false;
+        } else if !root.let-go() {
+            root.cancel();
+        }
+    }
+}

@@ -35,7 +35,6 @@ component Crumb inherits Rectangle {
         if root.icon.width > 0: Icon {
             source: root.icon;
             size: Theme.touch ? 15px : 13px;
-            tone: root.last ? Theme.text : Theme.text-secondary;
         }
         if root.data.name != "": Text {
             text: root.data.name;
@@ -98,7 +97,6 @@ component AddressBar inherits Rectangle {
             Icon {
                 source: @image-url("icons/chevron-right.svg");
                 size: 8px;
-                tone: Theme.text-muted;
             }
             Crumb {
                 data: FilesState.crumbs[root.skipped + 1 + i];

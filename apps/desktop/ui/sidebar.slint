@@ -65,10 +65,9 @@ component ChannelRowView inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("icons/channel-voice.svg");
+                source: root.data.joined ? @image-url("icons/channel-joined.svg") : @image-url("icons/channel-voice.svg");
                 width: Theme.touch ? 15px : 13px;
                 height: self.width;
-                colorize: root.data.joined ? Theme.led-online : Theme.text-accent;
             }
         }
         Text {

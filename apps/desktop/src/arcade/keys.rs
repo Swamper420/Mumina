@@ -43,9 +43,7 @@ const NAMED: [(Key, &str); 34] = [
 /// A key as Slint reports it, or nothing for one that games don't know.
 pub(super) fn from_slint(text: &str, down: bool, repeat: bool) -> Option<ClientEvent> {
     let code = text.chars().next()?;
-    let named = NAMED
-        .iter()
-        .find(|(key, _)| char::from(*key) == code);
+    let named = NAMED.iter().find(|(key, _)| char::from(*key) == code);
     let types = !code.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&code);
     let key = match named {
         Some((_, name)) => (*name).to_owned(),

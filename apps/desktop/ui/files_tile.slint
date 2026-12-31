@@ -18,13 +18,6 @@ export component KindIcon inherits Image {
         : root.kind == 4 ? @image-url("icons/document.svg")
         : root.kind == 5 ? @image-url("icons/archive.svg")
         : @image-url("icons/file.svg");
-    colorize: root.kind == 0 ? (root.place-kind == 1 ? Theme.text-accent : root.place-kind == 2 ? Theme.text-secondary : #e0b04c)
-        : root.kind == 1 ? #82c4ff
-        : root.kind == 2 ? #c49bff
-        : root.kind == 3 ? #7fd88f
-        : root.kind == 4 ? #f0c060
-        : root.kind == 5 ? #e0a070
-        : Theme.text-secondary;
 }
 
 /// The frame every item shares: selected, under the pointer, or about to take what is dragged.
@@ -140,7 +133,6 @@ export component Tile inherits Item {
                     width: 12px;
                     height: 12px;
                     source: @image-url("icons/play.svg");
-                    colorize: Theme.text-bright;
                 }
             }
             if root.data.in-chat: Rectangle {
@@ -154,7 +146,6 @@ export component Tile inherits Item {
                     width: 10px;
                     height: 10px;
                     source: @image-url("icons/chat.svg");
-                    colorize: Theme.text-secondary;
                 }
             }
         }
@@ -239,7 +230,7 @@ export component ListRow inherits Item {
                 source: @image-url("icons/chat.svg");
                 width: 11px;
                 height: 11px;
-                colorize: Theme.text-muted;
+                opacity: 0.65;
             }
         }
         if Columns.location: Cell {

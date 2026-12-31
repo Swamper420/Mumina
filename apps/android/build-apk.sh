@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a signed Mumina APK without Gradle: cargo (NDK clang) -> libmumina_android.so,
-# javac + d8 -> classes.dex, aapt2 -> resources/manifest, zipalign + apksigner.
+# aapt2 -> resources/manifest + R.java, javac + d8 -> classes.dex, zipalign + apksigner.
 #
 # Usage: apps/android/build-apk.sh [--debug|--release] [--clippy] [--abi arm64-v8a|x86_64]... [--out DIR]
 #   --clippy  Only lint the Android build (mumina-android + mumina-desktop, -D warnings).
@@ -87,7 +87,7 @@ VERSION_CODE=$((MAJ * 1000000 + MIN * 1000 + PAT))
 
 WORK="$OUT/work"
 rm -rf "$WORK"
-mkdir -p "$WORK"/{apk/lib,classes,dex,res}
+mkdir -p "$WORK"/{apk/lib,classes,dex,res,generated}
 
 # libopus (static) for libopus_sys: its own build would find the host's libopus through
 # pkg-config or cannot cross-compile, so build the pinned release with the NDK's CMake toolchain.
@@ -195,15 +195,9 @@ if [ "$CLIPPY" = 1 ]; then
     exit 0
 fi
 
-# ---- Java -> dex -----------------------------------------------------------------------------
-javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR" -d "$WORK/classes" \
-    $(find "$HERE/java" -name '*.java')
-"$BUILD_TOOLS/d8" --min-api "$MIN_API" --lib "$ANDROID_JAR" --output "$WORK/dex" \
-    $( [ "$PROFILE" = release ] && echo --release ) $(find "$WORK/classes" -name '*.class')
-
 # ---- Resources, manifest and assets ------------------------------------------------------------
 "$BUILD_TOOLS/aapt2" compile --dir "$HERE/res" -o "$WORK/res/res.zip"
-LINK_ARGS=(link -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml"
+LINK_ARGS=(link --java "$WORK/generated" -I "$ANDROID_JAR" --manifest "$HERE/AndroidManifest.xml"
     --min-sdk-version "$MIN_API" --target-sdk-version 35
     --version-code "$VERSION_CODE" --version-name "$VERSION"
     -o "$WORK/base.apk" "$WORK/res/res.zip")
@@ -211,6 +205,12 @@ if [ -n "${MUMINA_ANDROID_ASSETS:-}" ] && [ -d "$MUMINA_ANDROID_ASSETS" ]; then
     LINK_ARGS+=(-A "$MUMINA_ANDROID_ASSETS")
 fi
 "$BUILD_TOOLS/aapt2" "${LINK_ARGS[@]}"
+
+# ---- Java -> dex -----------------------------------------------------------------------------
+javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR" -d "$WORK/classes" \
+    $(find "$HERE/java" "$WORK/generated" -name '*.java')
+"$BUILD_TOOLS/d8" --min-api "$MIN_API" --lib "$ANDROID_JAR" --output "$WORK/dex" \
+    $( [ "$PROFILE" = release ] && echo --release ) $(find "$WORK/classes" -name '*.class')
 
 cp "$WORK/base.apk" "$WORK/unaligned.apk"
 cp "$WORK/dex/classes.dex" "$WORK/apk/"

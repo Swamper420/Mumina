@@ -395,7 +395,6 @@ export component SongList inherits Rectangle {
             padding-left: 13px;
             source: @image-url("icons/grip.svg");
             size: 18px;
-            tone: Theme.text-muted;
         }
         grip := TouchArea {
             pointer-event(e) => {
@@ -469,7 +468,6 @@ export component SongList inherits Rectangle {
             Icon {
                 source: root.away < 0 ? @image-url("icons/arrow-up.svg") : @image-url("icons/arrow-down.svg");
                 size: Theme.touch ? 16px : 13px;
-                tone: Theme.text-bright;
             }
             Text {
                 text: "Jump to now playing";

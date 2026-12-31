@@ -45,7 +45,6 @@ export component SongRow inherits Rectangle {
                 width: 12px;
                 height: 12px;
                 source: MusicState.status == 2 ? @image-url("icons/speaker.svg") : @image-url("icons/pause.svg");
-                colorize: Theme.text-accent;
             }
             if !root.playing: Text {
                 width: parent.width;
@@ -134,7 +133,6 @@ export component SongRow inherits Rectangle {
                 width: 10px;
                 height: 10px;
                 source: @image-url("icons/check.svg");
-                colorize: Theme.led-online.with-alpha(0.7);
             }
             if root.data.cached: TipArea {
                 tip: "Saved on the bot: plays at once and can be downloaded";
@@ -350,7 +348,7 @@ export component EmptyText inherits Rectangle {
                     width: 22px;
                     height: 22px;
                     source: root.icon;
-                    colorize: Theme.text-muted;
+                    opacity: 0.65;
                 }
             }
         }

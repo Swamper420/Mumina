@@ -1,0 +1,147 @@
+// Dark Aero widget kit, part 8: choosing any colour.
+
+import { Theme } from "theme.slint";
+import { TipArea, UiSound } from "widgets_base.slint";
+import { AeroLineEdit } from "widgets_input.slint";
+
+/// A colour to click on.
+export component ColorSwatch inherits Rectangle {
+    in property <color> tone;
+    in property <bool> current;
+    in property <string> tip;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: min(root.width, root.height) - (root.current ? 2px : 6px);
+        height: self.width;
+        border-radius: Theme.radius-md;
+        border-width: root.current ? 2px : 1px;
+        border-color: root.current ? Theme.text-bright : ta.has-hover ? Theme.border-accent : Theme.border-control;
+        background: root.tone;
+        animate width { duration: 90ms; easing: ease-out; }
+        // Seen against a white or a blue colour as well.
+        if root.current: Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: Theme.radius-xs;
+            border-width: 1px;
+            border-color: Theme.backdrop;
+        }
+    }
+    ta := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => {
+            UiSound.play(6);
+            root.clicked();
+        }
+    }
+}
+
+/// A field for how strong and how bright a colour is, and a strip for its hue below.
+export component ColorField inherits VerticalLayout {
+    in property <color> value;
+    in property <length> field-height: 110px;
+    // While it is dragged, and once it is let go.
+    callback picked(color);
+    callback settled();
+
+    property <float> hue;
+    property <float> strength;
+    property <float> light: 1;
+    property <color> mine: Colors.hsv(root.hue, root.strength, root.light);
+    property <length> knob: Theme.touch ? 20px : 12px;
+
+    // Chosen somewhere else. Greys have no hue and black has no strength either, so those stay.
+    function follow() {
+        if root.value != root.mine {
+            let hsv = root.value.to-hsv();
+            if hsv.saturation > 0 && hsv.value > 0 { root.hue = hsv.hue; }
+            if hsv.value > 0 { root.strength = hsv.saturation; }
+            root.light = hsv.value;
+        }
+    }
+    init => { root.follow(); }
+    changed value => { root.follow(); }
+
+    spacing: Theme.touch ? 12px : 8px;
+    field := Rectangle {
+        height: root.field-height;
+        border-radius: Theme.radius-sm;
+        clip: true;
+        background: Colors.hsv(root.hue, 1, 1);
+        // Domain colours: from white, and to black.
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.strength * parent.width - self.width / 2;
+            y: (1 - root.light) * parent.height - self.height / 2;
+            width: root.knob;
+            height: root.knob;
+            border-radius: self.width / 2;
+            border-width: 2px;
+            border-color: white;
+            background: root.mine;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: black;
+        }
+        TouchArea {
+            mouse-cursor: crosshair;
+            function take() {
+                root.strength = clamp(self.mouse-x / self.width, 0, 1);
+                root.light = 1 - clamp(self.mouse-y / self.height, 0, 1);
+                root.picked(root.mine);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { self.take(); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.settled(); }
+            }
+            moved => { if self.pressed { self.take(); } }
+        }
+    }
+    Rectangle {
+        height: Theme.touch ? 22px : 14px;
+        border-radius: self.height / 2;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+        Rectangle {
+            x: root.hue / 360 * (parent.width - self.width);
+            width: parent.height;
+            height: parent.height;
+            border-radius: self.height / 2;
+            border-width: 2px;
+            border-color: white;
+            background: Colors.hsv(root.hue, 1, 1);
+            drop-shadow-blur: 3px;
+            drop-shadow-color: black;
+        }
+        TouchArea {
+            mouse-cursor: ew-resize;
+            function take() {
+                root.hue = min(359, clamp(self.mouse-x / self.width, 0, 1) * 360);
+                // From white or black nothing would seem to happen.
+                if root.strength == 0 { root.strength = 1; }
+                if root.light == 0 { root.light = 1; }
+                root.picked(root.mine);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { self.take(); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.settled(); }
+            }
+            moved => { if self.pressed { self.take(); } }
+        }
+    }
+}
+
+/// The colour as text, such as #E81C23.
+export component HexField inherits AeroLineEdit {
+    in property <string> value;
+    callback entered(string);
+    mono: true;
+    text: root.value;
+    changed value => { self.text = self.value; }
+    accepted(t) => { root.entered(t); }
+}

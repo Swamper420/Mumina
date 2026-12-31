@@ -296,33 +296,7 @@ fn sharing_picture() {
     image::save_buffer(site_asset("sharing"), &picture, 2120, 1160, color).unwrap();
 }
 
-#[test]
-#[ignore = "refreshes the site's photo editor, video editor and server screenshots"]
-fn site_pictures_editors_and_server() {
-    let screen = Screen::new();
-    let ui = AppWindow::new().unwrap();
-    ui.show().unwrap();
-    sharpen(&screen);
-    stage(&ui);
-    let capture = |name| {
-        let (w, h) = (1680, 1200);
-        let frame = screen.shot(name, w, h);
-        image::save_buffer(site_asset(name), &frame, w, h, image::ColorType::Rgba8).unwrap();
-    };
-
-    let still = ui.global::<PhotoEditState>();
-    still.set_name("sunset.jpg".into());
-    still.set_picture(photo(4, 219, 792, 320));
-    still.set_tool(PhotoTool::Crop);
-    still.set_frame_x(0.06);
-    still.set_frame_y(0.08);
-    still.set_frame_w(0.84);
-    still.set_frame_h(0.84);
-    still.set_size_text("792 × 320".into());
-    still.set_open(true);
-    capture("photo-editor");
-    still.set_open(false);
-
+fn fill_video(ui: &AppWindow) {
     let video = ui.global::<VideoEditState>();
     video.set_name("first-swim.mp4".into());
     video.set_duration(30_000.);
@@ -339,12 +313,72 @@ fn site_pictures_editors_and_server() {
         "480p",
         "Fit under...",
     ]));
+    video.set_size_notes(texts(&["~43 MiB", "~9 MiB", "~5 MiB", "you choose"]));
+    video.set_start_text("from 0:06.0".into());
+    video.set_end_text("to 0:24.0".into());
+    video.set_length_text("0:18.0 stays".into());
+    video.set_position_text("0:15.0".into());
     video.set_size_index(3);
     video.set_converts(true);
     video.set_limited(true);
     video.set_limit_mb("20".into());
     video.set_estimate("About 18.4 MiB, now 72.0 MiB  ·  1920 × 734".into());
     video.set_open(true);
+}
+
+/// A photo with a few things drawn on it, by the editor itself.
+fn edit_sunset(ui: &AppWindow) {
+    use mumina_photo::{Editor, Point, Tool};
+    let sheet = image::load_from_memory(include_bytes!("readme/weekend.jpg")).unwrap();
+    let pixels = sheet.crop_imm(4, 219, 792, 320).into_rgba8();
+    let mut e = Editor::new(pixels, crate::fonts::bold_sans().to_vec());
+    e.set_view(1100, 1000);
+    let draw = |e: &mut Editor, tool, color, from: (f32, f32), to: (f32, f32)| {
+        e.set_tool(tool);
+        e.set_color(color);
+        e.press(Point::new(from.0, from.1), Point::new(0.02, 0.02));
+        e.drag(Point::new(to.0, to.1), false);
+        e.release();
+    };
+    let (yellow, teal) = ([0xff, 0xd4, 0x00], [0x1f, 0xb8, 0xb0]);
+    draw(&mut e, Tool::Arrow, yellow, (0.36, 0.32), (0.49, 0.62));
+    draw(&mut e, Tool::Text, yellow, (0.25, 0.2), (0.25, 0.2));
+    e.set_text("Look at this!");
+    e.end_text();
+    draw(&mut e, Tool::Ellipse, teal, (0.44, 0.66), (0.67, 0.93));
+    e.set_tool(Tool::Select);
+    e.press(Point::new(0.55, 0.8), Point::new(0.02, 0.02));
+    e.release();
+
+    let state = ui.global::<PhotoEditState>();
+    state.set_colors(crate::photo_editor::palette());
+    state.set_name("sunset.jpg".into());
+    state.set_size_text("792 × 320".into());
+    crate::photo_editor::present(&state, &mut e);
+}
+
+#[test]
+#[ignore = "refreshes the site's photo editor, video editor and server screenshots"]
+fn site_pictures_editors_and_server() {
+    let screen = Screen::new();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    sharpen(&screen);
+    stage(&ui);
+    let capture = |name| {
+        let (w, h) = (1680, 1200);
+        let frame = screen.shot(name, w, h);
+        image::save_buffer(site_asset(name), &frame, w, h, image::ColorType::Rgba8).unwrap();
+    };
+
+    let still = ui.global::<PhotoEditState>();
+    edit_sunset(&ui);
+    still.set_open(true);
+    capture("photo-editor");
+    still.set_open(false);
+
+    let video = ui.global::<VideoEditState>();
+    fill_video(&ui);
     capture("video-editor");
     video.set_open(false);
 

@@ -1,14 +1,54 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
   <title>Mumina</title>
   <defs>
-    <pattern id="weave" width="24" height="24" patternUnits="userSpaceOnUse">
-      <rect width="24" height="24" fill="#d20975"/>
-      <path d="M0 0h12v12H0zM12 12h12v12H12z" fill="#ff238c"/>
-    </pattern>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".32" stop-color="#bbebff"/>
+      <stop offset=".51" stop-color="#4c7da5"/>
+      <stop offset=".74" stop-color="#e4faff"/>
+      <stop offset="1" stop-color="#689fcd"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".49" cy=".98" r=".96">
+      <stop stop-color="#a1fff5"/>
+      <stop offset=".23" stop-color="#13e5fe"/>
+      <stop offset=".56" stop-color="#0079db"/>
+      <stop offset=".82" stop-color="#02399c"/>
+      <stop offset="1" stop-color="#087acd"/>
+    </radialGradient>
+    <linearGradient id="sky" x2=".12" y2="1">
+      <stop stop-color="#f8ffff"/>
+      <stop offset=".28" stop-color="#8ae5ff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#55baff" stop-opacity=".36"/>
+    </linearGradient>
+    <linearGradient id="pearl" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".51" stop-color="#effaff"/>
+      <stop offset=".52" stop-color="#bfdef8"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="signal" x2="0" y2="1">
+      <stop stop-color="#faffb8"/>
+      <stop offset=".5" stop-color="#c5ff3a"/>
+      <stop offset="1" stop-color="#5aee4e"/>
+    </linearGradient>
+    <path id="bubble" d="M151 30H361Q488 30 488 157V274Q488 402 361 402H236L116 479Q100 488 104 467L120 400Q24 386 24 274V157Q24 30 151 30Z"/>
+    <path id="voice" d="M161 309V123L256 249 351 123V309"/>
   </defs>
-  <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#weave)"/>
-  <path fill="#65f6c2" stroke="#291024" stroke-width="14" paint-order="stroke" d="
-    M124 144 A22 22 0 0 1 163.2 130.3 L256 246.8 348.8 130.3
-    A22 22 0 0 1 388 144 V368 A22 22 0 0 1 344 368 V206.8
-    L273.2 295.7 A22 22 0 0 1 238.8 295.7 L168 206.8 V368 A22 22 0 0 1 124 368 Z"/>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <use xlink:href="#bubble" fill="#051d4d" stroke="#041b3a" stroke-width="24" transform="translate(0 5)"/>
+    <use xlink:href="#bubble" fill="url(#glass)" stroke="url(#rim)" stroke-width="15"/>
+    <use xlink:href="#bubble" fill="none" stroke="#003478" stroke-width="4" transform="translate(11 10) scale(.957)"/>
+    <path fill="url(#sky)" d="M43 213V157Q43 48 151 48H361Q469 48 469 157V185Q298 163 43 244Z"/>
+    <path fill="#fff" opacity=".8" d="M58 141Q60 57 155 56H301L159 64Q78 69 58 141Z"/>
+    <path fill="#baffff" opacity=".68" d="M178 377H358Q460 377 467 275Q470 385 360 385H193L126 446Z"/>
+    <path d="M77 207V236M110 176V267M402 176V267M435 207V236" stroke="#003775" stroke-width="24"/>
+    <path d="M77 204V233M110 173V264M402 173V264M435 204V233" stroke="url(#signal)" stroke-width="19"/>
+    <g fill="none">
+      <use xlink:href="#voice" transform="translate(0 9)" stroke="#00337d" stroke-width="65"/>
+      <use xlink:href="#voice" stroke="#1473aa" stroke-width="63"/>
+      <use xlink:href="#voice" stroke="#fff" stroke-width="56"/>
+      <use xlink:href="#voice" stroke="url(#pearl)" stroke-width="49"/>
+      <path d="M142 301V124Q144 96 165 106M332 124Q341 93 365 112" stroke="#fff" stroke-width="5"/>
+    </g>
+  </g>
 </svg>
