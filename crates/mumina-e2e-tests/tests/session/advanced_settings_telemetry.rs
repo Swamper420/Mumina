@@ -342,7 +342,12 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let new_pin = format_cert_fingerprint(&new_cert.fingerprint_sha256);
     let mut cfg3 = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg3.listen_addr = addr;
-    let server3 = MuminaServer::bind(cfg3, new_cert.cert_der.clone(), new_cert.key_pkcs8_der.clone()).unwrap();
+    let server3 = MuminaServer::bind(
+        cfg3,
+        new_cert.cert_der.clone(),
+        new_cert.key_pkcs8_der.clone(),
+    )
+    .unwrap();
     let (shutdown3_tx, shutdown3_rx) = watch::channel(false);
     let handle3 = tokio::spawn(server3.run(shutdown3_rx));
     tokio::time::timeout(Duration::from_secs(8), async {

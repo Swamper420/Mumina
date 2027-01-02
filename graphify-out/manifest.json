@@ -12,10 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1798724734.5243368,
-    "seen": 1798908120.332989,
-    "ast_hash": "9fe3923887217ad2035f2a9b2a417df2",
-    "semantic_hash": "9fe3923887217ad2035f2a9b2a417df2",
+    "mtime": 1798909858.0027146,
+    "seen": 1798909976.6206336,
+    "ast_hash": "176daaf4294c8b4f22c364fb130d4228",
+    "semantic_hash": "176daaf4294c8b4f22c364fb130d4228",
     "ast_empty": true
   },
   "crates/mumina-audio/Cargo.toml": {
@@ -943,10 +943,10 @@
     "semantic_hash": "2200b4522a9046c4e259c36cb06dfbde"
   },
   "apps/desktop/src/window.rs": {
-    "mtime": 1798704156.767856,
-    "seen": 1798704323.8792303,
-    "ast_hash": "816e2649fcc069b9038801d0e2602151",
-    "semantic_hash": "816e2649fcc069b9038801d0e2602151"
+    "mtime": 1798909832.123299,
+    "seen": 1798909976.6297805,
+    "ast_hash": "26268058e1c217ba3e83d1018f26b961",
+    "semantic_hash": "26268058e1c217ba3e83d1018f26b961"
   },
   "docs/adr/0009-slint-desktop.md": {
     "mtime": 1798500232.3825111,
@@ -1441,10 +1441,10 @@
     "semantic_hash": "6af70020ef0393aadfcc8ce7e832b379"
   },
   "apps/desktop/src/files/mod.rs": {
-    "mtime": 1798593915.2340457,
-    "seen": 1798636424.8827717,
-    "ast_hash": "3d0419207bc0ea70e2e4e6496282bee7",
-    "semantic_hash": "3d0419207bc0ea70e2e4e6496282bee7"
+    "mtime": 1798909839.294414,
+    "seen": 1798909976.6236584,
+    "ast_hash": "591f8bf89cd15a820d32ad4048187412",
+    "semantic_hash": "591f8bf89cd15a820d32ad4048187412"
   },
   "apps/desktop/src/files/view.rs": {
     "mtime": 1798576073.762761,
@@ -3013,10 +3013,10 @@
     "semantic_hash": "3cc10d70dce8204c5c5a9bcb5a60adbb"
   },
   "crates/mumina-e2e-tests/tests/session/advanced_settings_telemetry.rs": {
-    "mtime": 1798909127.5094578,
-    "seen": 1798909342.1906173,
-    "ast_hash": "5bd7f8c4cf1d20ab42fa202b9619670d",
-    "semantic_hash": "5bd7f8c4cf1d20ab42fa202b9619670d"
+    "mtime": 1798909969.0404904,
+    "seen": 1798909976.6458192,
+    "ast_hash": "76bff454da6bea30b7c2f757831d9147",
+    "semantic_hash": "76bff454da6bea30b7c2f757831d9147"
   },
   "crates/mumina-e2e-tests/tests/session/connect_cancel.rs": {
     "mtime": 1798500232.3734624,
