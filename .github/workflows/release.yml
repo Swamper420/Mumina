@@ -17,6 +17,9 @@ on:
     - cron: "23 3 * * 1,4"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   # Per event, so a push to main and the scheduled run don't cancel each other.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -24,9 +27,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Only used as the Minisign signing tool (`tauri signer sign`): the key and `.sig` formats
-  # are what `mumina-update` and the desktop updater verify.
-  TAURI_CLI_VERSION: "2.13.0"
   # AppImage tooling for the Slint desktop client, pinned by SHA-256.
   APPIMAGETOOL_VERSION: "1.9.1"
   APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -57,6 +57,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux build dependencies
         run: |
@@ -101,6 +103,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux build and test dependencies
         run: |
@@ -157,6 +161,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -219,6 +225,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install fast Linux linker (x86_64)
         if: matrix.arch == 'x86_64'
@@ -295,6 +303,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install audio codec build dependencies
         run: |
@@ -374,6 +384,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux desktop packaging dependencies
         if: matrix.os == 'ubuntu-latest'
@@ -524,7 +536,12 @@ jobs:
             "-DOUTFILE=$(cygpath -w "$PWD/dist")\\Mumina_${VERSION}_x64-setup.exe" \
             apps/desktop/packaging/windows/installer.nsi
 
-      # Updater signatures: the in-app updater (and earlier Tauri-based builds) verify these.
+      - name: Build release signer
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: cargo build --release --locked -p mumina-delta --features sign --bin mumina-delta
+
+      # Updater signatures: pure-Rust Minisign signer (`mumina-delta sign`), matching the
+      # `.sig` format `mumina-update` and earlier Tauri-based builds verify.
       - name: Sign desktop bundles
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
@@ -537,7 +554,7 @@ jobs:
           fi
           for f in dist/*.AppImage dist/*.exe; do
             [ -e "$f" ] || continue
-            npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} signer sign "$f"
+            ./target/release/mumina-delta sign "$f"
             test -s "$f.sig"
           done
 
@@ -559,6 +576,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v6
         with:
@@ -643,6 +662,14 @@ jobs:
           CARGO_BUILD_JOBS=4 apps/android/build-apk.sh --abi arm64-v8a --out dist
           rm -rf dist/work dist/opus
 
+      - name: Remove temporary Android keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Build release signer
+        if: steps.apk.outputs.publish == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        run: cargo build --release --locked -p mumina-delta --features sign --bin mumina-delta
+
       # Same Minisign signature as the desktop bundles: the in-app updater verifies it.
       - name: Sign APK for the in-app updater
         if: steps.apk.outputs.publish == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
@@ -655,7 +682,7 @@ jobs:
             exit 0
           fi
           for f in dist/*.apk; do
-            npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} signer sign "$f"
+            ./target/release/mumina-delta sign "$f"
             test -s "$f.sig"
           done
 
@@ -678,6 +705,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -688,6 +717,18 @@ jobs:
       # Small patches from recent releases for the in-app updater, in the rolling `deltas`
       # pre-release (docs/adr/0024-delta-updates.md). They are optional: without deltas.json the
       # clients download the full file, so a failure here does not hold up the release.
+      - name: Build delta & signer tool
+        run: cargo build --release --locked -p mumina-delta --features sign --bin mumina-delta
+
+      - name: Collect client bundles
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          command -v 7z > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq p7zip-full; }
+          mkdir -p clients
+          find artifacts -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} clients/ \;
+
       - name: Create & upload client patches
         if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
@@ -703,10 +744,6 @@ jobs:
             echo "TAURI_SIGNING_PRIVATE_KEY not set; no client patches."
             exit 0
           fi
-          command -v 7z > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq p7zip-full; }
-          cargo build --release --locked -p mumina-delta
-          mkdir -p clients
-          find artifacts -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} clients/ \;
           python3 scripts/make_deltas.py create --version "$TAG" --assets clients
 
       - name: Collect assets, updater manifest & checksums
@@ -723,7 +760,7 @@ jobs:
           # Sign the server & bot bundles with the desktop updater key for mumina-update.
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             (cd release && for f in mumina-*.tar.gz; do
-              npx --yes @tauri-apps/cli@${TAURI_CLI_VERSION} signer sign "$f"
+              ../target/release/mumina-delta sign "$f"
               test -s "$f.sig"
             done)
           else
@@ -773,6 +810,10 @@ jobs:
             fs.writeFileSync("release/latest.json", JSON.stringify(manifest, null, 2) + "\n");
             console.log("Generated release/latest.json for platforms:", Object.keys(platforms).join(", "));
           '
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -f release/latest.json ]; then
+            ./target/release/mumina-delta sign release/latest.json
+            test -s release/latest.json.sig
+          fi
           ls -la release
           cat release/SHA256SUMS.txt
 

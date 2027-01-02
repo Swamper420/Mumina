@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mumina_arcade_client::mumina_arcade::Manifest;
 use mumina_arcade_client::mumina_arcade::abi::{Button, ClientEvent, PointerKind, Screen};
@@ -45,6 +45,9 @@ enum Surface {
     Main(AppWindow),
 }
 
+const PASTE_GESTURE_TTL: Duration = Duration::from_secs(2);
+const COPY_MIN_INTERVAL: Duration = Duration::from_millis(250);
+
 pub(super) struct GameUi {
     pub(super) id: String,
     pub(super) number: u64,
@@ -58,6 +61,10 @@ pub(super) struct GameUi {
     screen: Cell<Option<Screen>>,
     /// How long the game wants to record.
     record_ms: Cell<u32>,
+    /// Short-lived gesture token set on Ctrl/Cmd+V while focused; consumed on `Request::Paste`.
+    paste_gesture: Cell<Option<Instant>>,
+    /// Rate-limit timestamp for `Request::Copy`.
+    last_copy: Cell<Option<Instant>>,
 }
 
 impl GameUi {
@@ -88,6 +95,8 @@ impl GameUi {
             choice: RefCell::new(choice),
             screen: Cell::default(),
             record_ms: Cell::default(),
+            paste_gesture: Cell::default(),
+            last_copy: Cell::default(),
         });
         GAMES.with_borrow_mut(|games| games.push(Rc::downgrade(&game)));
         game.wire(app);
@@ -176,6 +185,9 @@ impl GameUi {
     }
 
     pub(super) fn focus(&self, focused: bool) {
+        if !focused {
+            self.paste_gesture.set(None);
+        }
         self.state().set_focused(focused);
         self.event(ClientEvent::Focus(focused));
     }
@@ -272,9 +284,27 @@ impl GameUi {
                 let touch = matches!(self.surface, Surface::Main(_));
                 self.state().set_typing(on && touch);
             }
-            Request::Copy(text) => crate::clipboard::copy_text(&app, text.into()),
+            Request::Copy(text) => {
+                let allowed = self.state().get_focused()
+                    && self
+                        .last_copy
+                        .get()
+                        .is_none_or(|last| last.elapsed() >= COPY_MIN_INTERVAL);
+                if allowed {
+                    self.last_copy.set(Some(Instant::now()));
+                    crate::clipboard::copy_text(&app, text.into());
+                }
+            }
             Request::Paste => {
-                let text = app.ui.invoke_paste_from_clipboard();
+                let recent = self
+                    .paste_gesture
+                    .take()
+                    .is_some_and(|at| at.elapsed() <= PASTE_GESTURE_TTL);
+                let text = if self.state().get_focused() && recent {
+                    app.ui.invoke_paste_from_clipboard()
+                } else {
+                    slint::SharedString::new()
+                };
                 self.event(ClientEvent::Pasted(text.into()));
             }
             Request::Record { ms } => {
@@ -454,15 +484,18 @@ impl GameUi {
 
     #[cfg(not(target_os = "android"))]
     fn hear_window(self: &Rc<Self>, window: &GameWindow) {
-        use slint::winit_030::winit::event::{TouchPhase, WindowEvent};
+        use slint::winit_030::winit::event::{ElementState, TouchPhase, WindowEvent};
+        use slint::winit_030::winit::keyboard::ModifiersState;
         use slint::winit_030::{EventResult, WinitWindowAccessor as _};
         let weak = Rc::downgrade(self);
+        let modifiers = Cell::new(ModifiersState::empty());
         window.window().on_winit_window_event(move |window, event| {
             let Some(game) = weak.upgrade() else {
                 return EventResult::Propagate;
             };
             match event {
                 WindowEvent::Focused(focused) => game.focus(*focused),
+                WindowEvent::ModifiersChanged(new_mods) => modifiers.set(new_mods.state()),
                 WindowEvent::Resized(_) => {
                     game.state().set_maximized(window.is_maximized());
                 }
@@ -498,6 +531,14 @@ impl GameUi {
                     let Some(key) = keys::from_winit(event).filter(|_| running) else {
                         return EventResult::Propagate;
                     };
+                    if event.state == ElementState::Pressed
+                        && !event.repeat
+                        && game.state().get_focused()
+                        && (modifiers.get().control_key() || modifiers.get().super_key())
+                        && matches!(&key, ClientEvent::Key { key, .. } if key == "v")
+                    {
+                        game.paste_gesture.set(Some(Instant::now()));
+                    }
                     // F11 is the window's.
                     if !matches!(&key, ClientEvent::Key { key, .. } if key == "F11") {
                         game.event(key);

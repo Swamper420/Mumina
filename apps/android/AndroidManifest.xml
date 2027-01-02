@@ -30,6 +30,7 @@
     <application
         android:label="Mumina"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
         android:hasCode="true"
         android:extractNativeLibs="false"
         android:requestLegacyExternalStorage="true"

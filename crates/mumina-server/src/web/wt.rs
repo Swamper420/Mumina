@@ -88,6 +88,15 @@ async fn handle_wt_incoming(
         req.forbidden().await;
         return Ok(());
     }
+    let cfg = app.shared.config.get();
+    if !super::is_allowed_origin(
+        req.origin(),
+        Some(req.authority()),
+        cfg.web.public_url.as_deref(),
+    ) {
+        req.forbidden().await;
+        return Ok(());
+    }
     let conn = tokio::time::timeout(AUTH_HANDSHAKE_TIMEOUT, req.accept())
         .await
         .map_err(|_| "webtransport accept timed out".to_string())?

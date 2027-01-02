@@ -323,6 +323,7 @@ export function chatUi({ state, $, mkBtn, esc, wasm, showGlobalError, admin }) {
           a.className = 'btn small';
           a.textContent = `📎 ${att.filename}`;
           a.target = '_blank';
+          a.rel = 'noopener noreferrer';
           attWrap.append(a);
         }
       }

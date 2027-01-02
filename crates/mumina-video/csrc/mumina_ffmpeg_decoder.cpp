@@ -270,7 +270,8 @@ extern "C" int mff_decoder_convert(MffDecoder *d, uint8_t *out, int out_cap, int
     const bool on_gpu = d->hw_fmt != AV_PIX_FMT_NONE && d->frame->format == d->hw_fmt;
     int ret = 0;
     if (on_gpu && dst->format == AV_PIX_FMT_NV12 && dst->width == d->frame->width &&
-        dst->height == d->frame->height &&
+        dst->height == d->frame->height && d->frame->hw_frames_ctx &&
+        d->frame->hw_frames_ctx->data &&
         reinterpret_cast<AVHWFramesContext *>(d->frame->hw_frames_ctx->data)->sw_format ==
             AV_PIX_FMT_NV12) {
         // What the decoder has is what the viewer wants: one copy, no conversion.

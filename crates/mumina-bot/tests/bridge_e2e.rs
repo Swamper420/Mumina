@@ -101,7 +101,8 @@ async fn bridge_relays_chat_voice_and_commands() {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     cfg.allow_bots = true;
     let store = support::open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let server =
+        MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone()).expect("bind");
     let port = server.local_addr().expect("addr").port();
     let (shutdown, shutdown_rx) = watch::channel(false);
     let server_task = tokio::spawn(async move { server.run(shutdown_rx).await });

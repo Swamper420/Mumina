@@ -17,6 +17,8 @@ use super::{
 use crate::ClientError;
 use crate::chat::DownloadedMedia;
 
+const MAX_DOWNLOAD_CHUNK_BYTES: u32 = 4 * 1024 * 1024;
+
 /// Download an attachment into memory using `StreamKind::MediaDownloadChunked` (verified
 /// per-chunk and full-file SHA-256).
 pub(crate) async fn download_bytes_chunked(
@@ -78,6 +80,7 @@ pub(crate) async fn download_bytes_chunked(
         let written = bytes.len() as u64;
         if header.offset != written
             || header.len == 0
+            || header.len > MAX_DOWNLOAD_CHUNK_BYTES
             || written.saturating_add(u64::from(header.len)) > meta.byte_len
         {
             return Err(ClientError::MediaError(
@@ -137,6 +140,8 @@ pub(crate) async fn download_to_path_chunked(
     let mut file = tokio::fs::File::from_std(file);
     let mut hasher = Sha256::new();
     let mut written: u64 = 0;
+    let mut expected_sha: Option<[u8; 32]> = None;
+    let mut expected_total: Option<u64> = None;
     let mut limiter = RateLimiter::new();
     let mut meter = SpeedMeter::new();
 
@@ -194,6 +199,24 @@ pub(crate) async fn download_to_path_chunked(
             ));
         }
         let total_len = meta.byte_len;
+        match expected_sha {
+            None => expected_sha = Some(sha),
+            Some(prev) if prev != sha => {
+                return Err(ClientError::MediaError(
+                    "server changed media SHA-256 during resume".into(),
+                ));
+            }
+            Some(_) => {}
+        }
+        match expected_total {
+            None => expected_total = Some(total_len),
+            Some(prev) if prev != total_len => {
+                return Err(ClientError::MediaError(
+                    "server changed media size during resume".into(),
+                ));
+            }
+            Some(_) => {}
+        }
         observer.report(TransferPhase::Downloading, written, total_len, 0);
 
         let target_end = written + length;
@@ -220,6 +243,7 @@ pub(crate) async fn download_to_path_chunked(
             };
             if header.offset != written
                 || header.len == 0
+                || header.len > MAX_DOWNLOAD_CHUNK_BYTES
                 || written.saturating_add(u64::from(header.len)) > target_end
             {
                 return Err(ClientError::MediaError(
@@ -262,7 +286,7 @@ pub(crate) async fn download_to_path_chunked(
 
         if stream_ok && written == total_len {
             let actual_sha: [u8; 32] = hasher.finalize().into();
-            if actual_sha != sha {
+            if Some(actual_sha) != expected_sha {
                 return Err(ClientError::MediaError(
                     "downloaded media SHA-256 verification failed".into(),
                 ));

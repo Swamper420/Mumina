@@ -20,6 +20,7 @@ import argparse
 import concurrent.futures as futures
 import dataclasses
 import filecmp
+import hashlib
 import json
 import os
 import re
@@ -106,7 +107,9 @@ def installed_files(root: Path) -> dict[str, Path]:
     return {
         str(p.relative_to(root)): p
         for p in root.rglob("*")
-        if p.is_file() and p.relative_to(root).parts[0] not in INSTALLER_NOISE
+        if not p.is_symlink()
+        and p.is_file()
+        and p.relative_to(root).parts[0] not in INSTALLER_NOISE
     }
 
 
@@ -146,12 +149,50 @@ def windows_programs(repo: str, old: str, before: Path, after: Path, work: Path)
     return old_files["Mumina.exe"], new_files["Mumina.exe"]
 
 
+def verify_downloaded_asset(asset: Path, sums_file: Path) -> None:
+    expected = None
+    for line in sums_file.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
+        if fname == asset.name:
+            expected = digest
+            break
+    if not expected:
+        raise Skip(f"no checksum entry for {asset.name} in {sums_file.name}")
+    hasher = hashlib.sha256()
+    with asset.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    actual = hasher.hexdigest()
+    if actual != expected:
+        raise Skip(f"SHA-256 mismatch for {asset.name}: {actual} != {expected}")
+
+
 def make_patch(args: argparse.Namespace, platform: str, old: str, new_asset: Path) -> Patch:
     with tempfile.TemporaryDirectory(dir=args.work) as tmp:
         work = Path(tmp)
         name = f"Mumina_{old}{PLATFORMS[platform]}"
-        run("gh", "release", "download", f"v{old}", "-R", args.repo, "-p", name, "-D", work)
+        run(
+            "gh",
+            "release",
+            "download",
+            f"v{old}",
+            "-R",
+            args.repo,
+            "-p",
+            name,
+            "-p",
+            "SHA256SUMS.txt",
+            "-D",
+            work,
+        )
         before, after = work / name, new_asset
+        sums = work / "SHA256SUMS.txt"
+        if not sums.is_file():
+            raise Skip(f"missing SHA256SUMS.txt for v{old}")
+        verify_downloaded_asset(before, sums)
         if platform.startswith("windows"):
             before, after = windows_programs(args.repo, old, before, after, work)
         # The name the client expects (`patch_file_name` in crates/mumina-delta/src/lib.rs).
@@ -163,9 +204,8 @@ def make_patch(args: argparse.Namespace, platform: str, old: str, new_asset: Pat
         return Patch(platform, old, patch, size)
 
 
-def sign(patch: Patch) -> None:
-    cli = os.environ.get("TAURI_CLI_VERSION", "2")
-    run("npx", "--yes", f"@tauri-apps/cli@{cli}", "signer", "sign", patch.path)
+def sign(args: argparse.Namespace, patch: Patch) -> None:
+    run(args.tool, "sign", patch.path)
     signature = Path(f"{patch.path}.sig")
     patch.signature = signature.read_text(encoding="utf-8").strip()
     signature.unlink()
@@ -185,6 +225,8 @@ def upload(repo: str, patches: list[Patch]) -> None:
 
 
 def create(args: argparse.Namespace) -> None:
+    if parse_stable(args.version) is None:
+        raise Skip(f"invalid release version: {args.version}")
     args.json.unlink(missing_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
     after = (0, 0, 0) if args.any_source else LAST_WITHOUT_DELTAS
@@ -209,7 +251,7 @@ def create(args: argparse.Namespace) -> None:
             try:
                 patch = done.result()
                 if not args.dry_run:
-                    sign(patch)
+                    sign(args, patch)
                 patches.append(patch)
                 print(f"  {platform} {old}: {patch.size / 1e6:.1f} MB", flush=True)
             except (Skip, OSError, ValueError) as e:

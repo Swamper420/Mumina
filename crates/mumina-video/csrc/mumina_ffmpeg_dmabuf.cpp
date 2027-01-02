@@ -23,7 +23,8 @@ extern "C" void mff_dmabuf_release(AVFrame *owner) { p_av_frame_free(&owner); }
 // Returns 1 on success, 0 when `picture` is no NV12 memory that can be shared, negative on error.
 static int share_picture(const AVFrame *picture, int access, MffDmaBuf *out, char *err,
                          int errlen) {
-    if (!picture->buf[0] || picture->format != AV_PIX_FMT_VAAPI ||
+    if (!picture->buf[0] || picture->format != AV_PIX_FMT_VAAPI || !picture->hw_frames_ctx ||
+        !picture->hw_frames_ctx->data ||
         reinterpret_cast<const AVHWFramesContext *>(picture->hw_frames_ctx->data)->sw_format !=
             AV_PIX_FMT_NV12) {
         return 0;
@@ -42,12 +43,16 @@ static int share_picture(const AVFrame *picture, int access, MffDmaBuf *out, cha
     }
     const AVDRMFrameDescriptor *desc =
         reinterpret_cast<const AVDRMFrameDescriptor *>(mapped->data[0]);
+    if (!desc || desc->nb_objects < 1 || desc->nb_objects > 4) {
+        p_av_frame_free(&mapped);
+        return 0;
+    }
     std::memset(out, 0, sizeof(*out));
     out->owner = mapped;
     out->width = picture->width;
     out->height = picture->height;
     out->modifier = desc->objects[0].format_modifier;
-    bool usable = desc->nb_objects >= 1 && desc->nb_objects <= 4;
+    bool usable = true;
     for (int i = 0; usable && i < desc->nb_objects; ++i) {
         out->fds[i] = desc->objects[i].fd;
         out->fd_count = i + 1;
@@ -55,9 +60,13 @@ static int share_picture(const AVFrame *picture, int access, MffDmaBuf *out, cha
         usable = desc->objects[i].format_modifier == out->modifier;
     }
     // Drivers describe NV12 as one layer or as an R8 and a GR88 one; the memory is the same.
-    for (int l = 0; l < desc->nb_layers; ++l) {
+    for (int l = 0; usable && l < desc->nb_layers; ++l) {
         for (int p = 0; p < desc->layers[l].nb_planes && out->plane_count < 4; ++p) {
             const AVDRMPlaneDescriptor *plane = &desc->layers[l].planes[p];
+            if (plane->object_index < 0 || plane->object_index >= desc->nb_objects) {
+                usable = false;
+                break;
+            }
             out->plane_fd[out->plane_count] = plane->object_index;
             out->plane_offset[out->plane_count] = static_cast<uint32_t>(plane->offset);
             out->plane_stride[out->plane_count] = static_cast<uint32_t>(plane->pitch);

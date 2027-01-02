@@ -73,11 +73,16 @@ static LibHandle open_lib(const char *raw_path) {
     return h;
 }
 static LibHandle open_lib_plain(const char *name) {
-    HMODULE h = LoadLibraryA(name);
+    HMODULE h = LoadLibraryExA(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!h && g_load_err[0] == 0) {
         note_load_error(name);
     }
     return h;
+}
+static void close_lib(LibHandle h) {
+    if (h) {
+        FreeLibrary(h);
+    }
 }
 static void *lib_sym(LibHandle h, const char *name) {
     return reinterpret_cast<void *>(GetProcAddress(h, name));
@@ -109,6 +114,11 @@ static LibHandle open_lib_plain(const char *name) {
         note_dl_error();
     }
     return h;
+}
+static void close_lib(LibHandle h) {
+    if (h) {
+        dlclose(h);
+    }
 }
 static void *lib_sym(LibHandle h, const char *name) { return dlsym(h, name); }
 static const char PATH_SEP = '/';
@@ -193,16 +203,19 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
         copy_err(err, errlen, msg);
         return -1;
     }
+    LibHandle swr = nullptr;
 #ifdef MFF_SWRESAMPLE_MAJOR
     // Prebuilt FFmpeg bundles (no RPATH) link libavcodec against libswresample: preload it from
     // the bundle directory so the dynamic loader does not go looking on the system path.
-    (void)load_one(dirs, "swresample", MFF_SWRESAMPLE_MAJOR);
+    swr = load_one(dirs, "swresample", MFF_SWRESAMPLE_MAJOR);
 #endif
     LibHandle codec = load_one(dirs, "avcodec", LIBAVCODEC_VERSION_MAJOR);
     if (!codec) {
         std::snprintf(msg, sizeof(msg), "FFmpeg libavcodec major %d not found (%s)",
                       LIBAVCODEC_VERSION_MAJOR, g_load_err[0] ? g_load_err : "not on search path");
         copy_err(err, errlen, msg);
+        close_lib(swr);
+        close_lib(util);
         return -1;
     }
     LibHandle scale = load_one(dirs, "swscale", LIBSWSCALE_VERSION_MAJOR);
@@ -210,6 +223,9 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
         std::snprintf(msg, sizeof(msg), "FFmpeg libswscale major %d not found (%s)",
                       LIBSWSCALE_VERSION_MAJOR, g_load_err[0] ? g_load_err : "not on search path");
         copy_err(err, errlen, msg);
+        close_lib(codec);
+        close_lib(swr);
+        close_lib(util);
         return -1;
     }
 
@@ -218,6 +234,10 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
     if (!p_##name) {                                                                     \
         std::snprintf(msg, sizeof(msg), "FFmpeg symbol %s missing", #name);              \
         copy_err(err, errlen, msg);                                                      \
+        close_lib(scale);                                                                \
+        close_lib(codec);                                                                \
+        close_lib(swr);                                                                  \
+        close_lib(util);                                                                 \
         return -2;                                                                       \
     }
 #define MFF_RESOLVE_UTIL(name) MFF_RESOLVE(util, name)
@@ -238,6 +258,10 @@ extern "C" int mff_load(const char *dirs, int log_level, char *err, int errlen) 
         AV_VERSION_MAJOR(uv) != LIBAVUTIL_VERSION_MAJOR ||
         AV_VERSION_MAJOR(sv) != LIBSWSCALE_VERSION_MAJOR) {
         copy_err(err, errlen, "FFmpeg runtime major version does not match build headers");
+        close_lib(scale);
+        close_lib(codec);
+        close_lib(swr);
+        close_lib(util);
         return -3;
     }
     std::snprintf(g_versions, sizeof(g_versions), "avcodec %u.%u.%u, avutil %u.%u.%u, swscale %u.%u.%u",

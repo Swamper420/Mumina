@@ -10,8 +10,9 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
+use zeroize::{Zeroize, Zeroizing};
 
-use crate::{CryptoError, random_bytes, write_secret_file};
+use crate::{CryptoError, random_bytes, write_secret_file_new};
 
 const MESSAGE_AAD_PREFIX: &[u8] = b"mumina-msg-v1";
 const MEDIA_AAD_PREFIX: &[u8] = b"mumina-media-v1";
@@ -30,6 +31,12 @@ pub struct StorageKey {
     bytes: [u8; 32],
 }
 
+impl Drop for StorageKey {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+    }
+}
+
 impl StorageKey {
     #[must_use]
     pub fn generate() -> Self {
@@ -44,19 +51,26 @@ impl StorageKey {
     }
 
     pub fn load_or_create(path: &Path) -> Result<Self, CryptoError> {
-        if path.exists() {
-            let raw = fs::read(path)?;
-            let bytes: [u8; 32] = raw
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKey("storage.key must be 32 bytes".into()))?;
-            return Ok(Self::from_bytes(bytes));
-        }
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
         }
         let key = Self::generate();
-        write_secret_file(path, &key.bytes)?;
-        Ok(key)
+        match write_secret_file_new(path, &key.bytes) {
+            Ok(()) => Ok(key),
+            Err(CryptoError::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let raw = Zeroizing::new(fs::read(path)?);
+                let mut bytes: [u8; 32] = raw
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| CryptoError::InvalidKey("storage.key must be 32 bytes".into()))?;
+                let loaded = Self::from_bytes(bytes);
+                bytes.zeroize();
+                Ok(loaded)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Encrypt a chat message body with random 192-bit nonce and bound AAD.

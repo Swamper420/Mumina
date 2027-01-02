@@ -489,7 +489,8 @@ mod tests {
     async fn closed_listing_reports_stream_failure() {
         let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("cert");
         let fingerprint = cert.fingerprint_sha256;
-        let server_cfg = build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("cfg");
+        let server_cfg =
+            build_server_config(cert.cert_der.clone(), cert.key_pkcs8_der.clone()).expect("cfg");
         let server_ep =
             bind_server_endpoint(SocketAddr::from(([127, 0, 0, 1], 0)), server_cfg).expect("bind");
         let addr = server_ep.local_addr().expect("addr");

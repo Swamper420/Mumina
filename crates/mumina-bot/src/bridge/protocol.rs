@@ -209,8 +209,16 @@ pub enum BridgeCommand {
     Quit,
 }
 
+/// Maximum base64 PCM payload accepted by [`decode_pcm_s16le_b64`] (2 MiB).
+const MAX_PCM_B64_BYTES: usize = 2 * 1024 * 1024;
+
 /// Decode base64 s16le PCM into `f32` samples in `[-1, 1)`.
 pub fn decode_pcm_s16le_b64(encoded: &str) -> Result<Vec<f32>, String> {
+    if encoded.len() > MAX_PCM_B64_BYTES {
+        return Err(format!(
+            "pcm payload exceeds {MAX_PCM_B64_BYTES} bytes limit"
+        ));
+    }
     let bytes = B64
         .decode(encoded.as_bytes())
         .map_err(|e| format!("pcm is not valid base64: {e}"))?;

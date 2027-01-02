@@ -10,6 +10,7 @@ mod identity;
 mod tofu;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use rand::TryRng;
@@ -55,13 +56,40 @@ pub fn new_message_id() -> [u8; 16] {
     random_bytes()
 }
 
-/// Write key material with restricted permissions (`0600` on Unix).
-fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), CryptoError> {
-    fs::write(path, data)?;
+/// Create a new file with key material and restricted permissions (`0600` on Unix).
+/// Fails with `io::ErrorKind::AlreadyExists` if `path` already exists.
+fn write_secret_file_new(path: &Path, data: &[u8]) -> Result<(), CryptoError> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    if let Err(err) = file.write_all(data).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(path);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Write key material atomically with restricted permissions (`0600` on Unix).
+fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), CryptoError> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("secret");
+    let suffix = hex::encode(random_bytes::<8>());
+    let tmp_path = parent.join(format!(".{stem}.{suffix}.tmp"));
+    write_secret_file_new(&tmp_path, data)?;
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
     Ok(())
 }

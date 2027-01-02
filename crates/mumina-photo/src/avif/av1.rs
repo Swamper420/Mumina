@@ -157,7 +157,7 @@ impl Frame {
 
     fn new(picture: Dav1dPicture) -> Result<Self> {
         let p = &picture.p;
-        let (w, h) = (p.w, p.h);
+        let (w, h, bpc) = (p.w, p.h, p.bpc);
         let chroma = match p.layout {
             DAV1D_PIXEL_LAYOUT_I400 => Some(None),
             DAV1D_PIXEL_LAYOUT_I420 => Some(Some((1, 1))),
@@ -179,6 +179,9 @@ impl Frame {
         };
         if w < 1 || h < 1 {
             return Err("an empty picture".into());
+        }
+        if !(8..=16).contains(&bpc) {
+            return Err("unsupported bit depth".into());
         }
         frame.chroma = chroma.ok_or("unknown kind of picture")?;
         frame.matrix = match matrix {
@@ -236,7 +239,7 @@ impl Frame {
 
     /// Black and the distance to white, for brightness, and the same distance for colours.
     fn scale(&self) -> (f32, f32, f32) {
-        let bits = self.picture.p.bpc as u32;
+        let bits = self.picture.p.bpc.clamp(8, 16) as u32;
         let unit = (1u32 << (bits - 8)) as f32;
         if self.full_range {
             let max = ((1u32 << bits) - 1) as f32;

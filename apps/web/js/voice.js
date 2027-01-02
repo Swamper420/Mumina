@@ -321,7 +321,6 @@ export class VoiceEngine {
 
   _encode(pcm, wireFlags) {
     if (this.opusEncoder && this.opusEncoder.state === 'configured') {
-      this.pendingEncodedFlags.push({ flags: wireFlags, epoch: this.captureEpoch });
       const audioData = new AudioData({
         format: 'f32-planar',
         sampleRate: 48000,
@@ -330,8 +329,15 @@ export class VoiceEngine {
         timestamp: Math.round(performance.now() * 1000),
         data: pcm,
       });
-      this.opusEncoder.encode(audioData);
-      audioData.close();
+      this.pendingEncodedFlags.push({ flags: wireFlags, epoch: this.captureEpoch });
+      try {
+        this.opusEncoder.encode(audioData);
+      } catch (err) {
+        this.pendingEncodedFlags.pop();
+        console.warn('Opus AudioEncoder encode failed:', err);
+      } finally {
+        audioData.close();
+      }
     }
   }
 
@@ -381,8 +387,9 @@ export class VoiceEngine {
   _decodePeerOpus(senderId, opusBytes) {
     if (typeof globalThis.AudioDecoder !== 'function') return;
     let entry = this.opusDecoders.get(senderId);
-    if (!entry) {
-      entry = { queue: new PcmQueue(), dec: null };
+    if (!entry || entry.dec.state === 'closed') {
+      const queue = entry?.queue ?? new PcmQueue();
+      entry = { queue, dec: null };
       entry.dec = new AudioDecoder({
         output: (audioData) => {
           const pcm = new Float32Array(audioData.numberOfFrames);

@@ -33,7 +33,8 @@ async fn controller_tofu_lifecycle_channel_roster_and_controls() {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let server_addr = server.local_addr().expect("local_addr");
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -339,7 +340,8 @@ async fn reconnecting_with_approved_replacement_certificate_updates_saved_pin() 
     let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
@@ -423,7 +425,8 @@ async fn connect_via_localhost_domain_name_falls_back_across_resolved_addrs() {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -471,7 +474,8 @@ async fn channel_crud_broadcasts_and_evicts_on_delete() {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -573,7 +577,8 @@ async fn peer_audio_preferences_persist_across_restarts_and_reconnects() {
     let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let server =
+        MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone()).expect("bind");
     let addr = server.local_addr().expect("local_addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
@@ -687,7 +692,8 @@ async fn joining_again_at_once_is_not_taken_for_a_move_by_an_admin() {
     let mut cfg = ServerConfig::default_with_data_dir(dir.join("server"));
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let server_handle = tokio::spawn(server.run(shutdown_rx));

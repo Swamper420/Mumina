@@ -94,6 +94,8 @@ fn flush(app: &Rc<SettingsPresenter>) {
             ss.set_saving(false);
             if close {
                 calibration::stop(app, 0);
+                ss.set_identity_export(slint::SharedString::new());
+                ss.set_identity_import(slint::SharedString::new());
                 ss.set_open(false);
                 app.account_open(false);
                 if quit {

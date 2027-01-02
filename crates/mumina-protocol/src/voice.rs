@@ -89,22 +89,34 @@ pub struct RedEntry {
 /// is empty.
 #[must_use]
 pub fn encode_red_payload(primary: &Bytes, red_entries: &[RedEntry]) -> Bytes {
-    let count = red_entries.len().min(MAX_RED_ENTRIES);
+    let mut valid = [None; MAX_RED_ENTRIES];
+    let mut count = 0usize;
+    for entry in red_entries {
+        if count >= MAX_RED_ENTRIES {
+            break;
+        }
+        if entry.seq_offset == 0 || entry.payload.len() > usize::from(u16::MAX) {
+            continue;
+        }
+        valid[count] = Some(entry);
+        count += 1;
+    }
     if count == 0 {
         return primary.clone();
     }
-    let extra: usize = 1 + red_entries[..count]
+    let extra: usize = 1 + valid[..count]
         .iter()
+        .flatten()
         .map(|e| 4 + e.payload.len())
         .sum::<usize>();
     let mut buf = BytesMut::with_capacity(extra + primary.len());
     buf.put_u8(count as u8);
-    for entry in &red_entries[..count] {
-        let len = u16::try_from(entry.payload.len()).unwrap_or(u16::MAX);
-        buf.put_u8(entry.seq_offset.max(1));
+    for entry in valid[..count].iter().flatten() {
+        let len = entry.payload.len() as u16;
+        buf.put_u8(entry.seq_offset);
         buf.put_u8(entry.flags.bits() & !VoiceFlags::HAS_RED.bits());
         buf.put_u16(len);
-        buf.put_slice(&entry.payload[..usize::from(len)]);
+        buf.put_slice(&entry.payload);
     }
     buf.put_slice(primary);
     buf.freeze()
@@ -184,7 +196,7 @@ impl RedBundler {
         let mut red_entries = Vec::with_capacity(want);
         if want > 0 && primary_payload.len() < max_payload_bytes {
             // 1 byte for `red_count` + primary length; each entry adds 4 + payload.len().
-            let mut used = 1 + primary_payload.len();
+            let mut used = 1usize.saturating_add(primary_payload.len());
             for slot in self.history.iter().flatten() {
                 if red_entries.len() >= want {
                     break;
@@ -192,9 +204,9 @@ impl RedBundler {
                 let (prev_seq, prev_flags, prev_payload) = slot;
                 let offset = frame.seq.wrapping_sub(*prev_seq);
                 if (1..=8).contains(&offset) {
-                    let entry_cost = 4 + prev_payload.len();
-                    if used + entry_cost <= max_payload_bytes {
-                        used += entry_cost;
+                    let entry_cost = 4usize.saturating_add(prev_payload.len());
+                    if used.saturating_add(entry_cost) <= max_payload_bytes {
+                        used = used.saturating_add(entry_cost);
                         red_entries.push(RedEntry {
                             seq_offset: offset as u8,
                             flags: *prev_flags,
@@ -305,5 +317,40 @@ impl VoiceDatagram {
         if raw.len() >= VOICE_DATAGRAM_HEADER_LEN {
             raw[4..6].copy_from_slice(&sender_id.to_be_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_red_skips_zero_offset_and_oversized_entries() {
+        let huge = vec![0xAAu8; usize::from(u16::MAX) + 1];
+        let entries = [
+            RedEntry {
+                seq_offset: 0,
+                flags: VoiceFlags::from_bits(0),
+                payload: Bytes::from_static(b"bad-offset"),
+            },
+            RedEntry {
+                seq_offset: 1,
+                flags: VoiceFlags::from_bits(0),
+                payload: Bytes::from(huge),
+            },
+            RedEntry {
+                seq_offset: 2,
+                flags: VoiceFlags::from_bits(0),
+                payload: Bytes::from_static(b"ok"),
+            },
+        ];
+        let primary_in = Bytes::from_static(b"primary");
+        let encoded = encode_red_payload(&primary_in, &entries);
+        let (primary, decoded) =
+            decode_red_payload(VoiceFlags::HAS_RED, encoded).expect("decode red");
+        assert_eq!(primary.as_ref(), b"primary");
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].seq_offset, 2);
+        assert_eq!(decoded[0].payload.as_ref(), b"ok");
     }
 }

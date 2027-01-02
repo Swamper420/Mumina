@@ -49,20 +49,7 @@ impl Verifier {
     /// The signature's trusted comment must also name `expected_file`, so a validly signed
     /// tarball of another bundle or architecture cannot stand in for this one.
     pub fn verify_file(&self, path: &Path, signature: &str, expected_file: &str) -> Result<()> {
-        let text = decode_base64_text(signature.trim(), "signature")?;
-        let sig = Signature::decode(&text)
-            .map_err(|e| UpdateError::Signature(format!("bad signature: {e}")))?;
-        let names_file = sig
-            .trusted_comment()
-            .split('\t')
-            .any(|field| field.trim() == format!("file:{expected_file}"));
-        if !names_file {
-            return Err(UpdateError::Signature(format!(
-                "signature is for a different file (trusted comment: '{}')",
-                sig.trusted_comment()
-            )));
-        }
-
+        let sig = decode_and_check_signature(signature, expected_file)?;
         let mut verifier = self
             .key
             .verify_stream(&sig)
@@ -80,6 +67,37 @@ impl Verifier {
             .finalize()
             .map_err(|e| UpdateError::Signature(format!("{expected_file}: {e}")))
     }
+
+    /// Verify in-memory `data` against a Minisign `.sig` whose trusted comment names
+    /// `expected_file`.
+    pub fn verify_bytes(&self, data: &[u8], signature: &str, expected_file: &str) -> Result<()> {
+        let sig = decode_and_check_signature(signature, expected_file)?;
+        let mut verifier = self
+            .key
+            .verify_stream(&sig)
+            .map_err(|e| UpdateError::Signature(e.to_string()))?;
+        verifier.update(data);
+        verifier
+            .finalize()
+            .map_err(|e| UpdateError::Signature(format!("{expected_file}: {e}")))
+    }
+}
+
+fn decode_and_check_signature(signature: &str, expected_file: &str) -> Result<Signature> {
+    let text = decode_base64_text(signature.trim(), "signature")?;
+    let sig = Signature::decode(&text)
+        .map_err(|e| UpdateError::Signature(format!("bad signature: {e}")))?;
+    let names_file = sig
+        .trusted_comment()
+        .split('\t')
+        .any(|field| field.trim() == format!("file:{expected_file}"));
+    if !names_file {
+        return Err(UpdateError::Signature(format!(
+            "signature is for a different file (trusted comment: '{}')",
+            sig.trusted_comment()
+        )));
+    }
+    Ok(sig)
 }
 
 fn decode_base64_text(encoded: &str, what: &str) -> Result<String> {

@@ -124,6 +124,7 @@ impl LiveConfig {
 
 /// Write `new` in one step, and keep `old` next to it as `<name>.bak`.
 fn replace_file(path: &Path, old: &str, new: &str) -> Result<(), ServerError> {
+    use std::io::Write;
     // Through a symlink, the file it points to is the one to replace.
     let path = fs::canonicalize(path)?;
     let permissions = fs::metadata(&path)?.permissions();
@@ -132,11 +133,24 @@ fn replace_file(path: &Path, old: &str, new: &str) -> Result<(), ServerError> {
         name.push(suffix);
         PathBuf::from(name)
     };
-    fs::write(beside(".bak"), old)?;
+    let open_with_mode = |dest: &Path| -> std::io::Result<fs::File> {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            opts.mode(permissions.mode() & 0o777);
+        }
+        opts.open(dest)
+    };
+    let bak = beside(".bak");
+    open_with_mode(&bak)?.write_all(old.as_bytes())?;
     let staged = beside(".new");
-    fs::write(&staged, new)?;
+    let mut staged_file = open_with_mode(&staged)?;
+    staged_file.write_all(new.as_bytes())?;
+    staged_file.sync_all()?;
+    drop(staged_file);
     fs::set_permissions(&staged, permissions)?;
-    fs::File::open(&staged)?.sync_all()?;
     fs::rename(&staged, &path)?;
     Ok(())
 }
@@ -224,7 +238,7 @@ fn check(s: &ServerSettings) -> Result<(), ServerError> {
         .as_deref()
         .is_some_and(|u| odd(u) || !(u.starts_with("https://") || u.starts_with("http://")))
     {
-        return refuse("The web address has to begin with https://.");
+        return refuse("The web address has to begin with https:// or http://.");
     }
     check_memory(&s.memory)?;
     if s.backups.keep == 0 || s.backups.keep > 365 || s.backups.every_days > 365 {

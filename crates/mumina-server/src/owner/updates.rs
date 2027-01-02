@@ -109,7 +109,7 @@ impl Updates {
         let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
         let now = u64::try_from(unix_now_ms()).unwrap_or(0);
         let next = Request {
-            id: now.max(request.id + 1),
+            id: now.max(request.id.saturating_add(1)),
             action,
         };
         if let Some(dir) = self.file.parent() {

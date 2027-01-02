@@ -15,6 +15,8 @@ use crate::media_transfer::{SpeedMeter, TransferObserver, TransferPhase};
 
 /// Message of the error a cancelled song download ends with.
 pub const SONG_DOWNLOAD_CANCELLED: &str = "Download cancelled";
+/// Hard upper bound on a downloaded song file (256 MiB).
+const MAX_SONG_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 
 /// A song file read from a music bot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +81,11 @@ impl BotPanels {
                     "the bot gave an unexpected answer".into(),
                 ));
             };
+            if total_bytes > MAX_SONG_DOWNLOAD_BYTES {
+                return Err(ClientError::BotPanel(
+                    "the song file exceeds the 256 MiB safety limit".into(),
+                ));
+            }
             match &expected {
                 None => expected = Some((total_bytes, file_name)),
                 Some((total, _)) if *total != total_bytes => {

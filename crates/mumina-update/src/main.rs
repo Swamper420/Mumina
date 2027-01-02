@@ -151,12 +151,14 @@ fn run(cli: &Cli) -> Result<(), UpdateError> {
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
     let mut state = UpdateState::load(&state_dir);
     let request = server_request(cli, &targets);
-    let asked = request.is_some_and(|r| r.action != Action::None && r.id > state.handled_request);
+    let asked_install = request.is_some_and(|r| {
+        r.action == Action::Install && r.id != u64::MAX && r.id > state.handled_request
+    });
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let since = now.saturating_sub(state.last_check_unix);
-    if !cli.force && !cli.check && !asked && since < MIN_CHECK_INTERVAL_SECS {
+    if !cli.force && !cli.check && !asked_install && since < MIN_CHECK_INTERVAL_SECS {
         info!("last checked {since} s ago; skipping (use --force to check now)");
         return Ok(());
     }
@@ -166,7 +168,11 @@ fn run(cli: &Cli) -> Result<(), UpdateError> {
     if cli.check {
         return result;
     }
-    if let Some(request) = request {
+    if result.is_ok()
+        && let Some(request) = request
+        && request.id != u64::MAX
+        && request.id > state.handled_request
+    {
         state.handled_request = request.id;
     }
     save_state(&state, &state_dir);
@@ -347,7 +353,7 @@ fn update_bundle(
             "{unhealthy:?} did not stay up on {latest}; rolling back"
         );
         layout.activate(&prev)?;
-        systemd::try_restart(&running)?;
+        systemd::reset_failed_and_restart(&running)?;
         return Err(UpdateError::Systemd(format!(
             "rolled back to {} because {unhealthy:?} failed on {latest}",
             prev.display()

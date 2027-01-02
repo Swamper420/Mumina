@@ -104,27 +104,34 @@ pub(super) fn build_denoiser(cfg: &DenoiserEngineConfig) -> (Box<dyn Denoiser>, 
             },
         );
     }
-    if let Some(expected_sha) = cfg.expected_sha256.as_deref() {
-        match verify_model_sha256(path, expected_sha) {
-            Ok(true) => {}
-            Ok(false) => {
-                return (
-                    Box::new(BypassDenoiser),
-                    DenoiserStatus::LoadError {
-                        model: cfg.model_id.clone(),
-                        reason: "SHA-256 verification failed".to_string(),
-                    },
-                );
-            }
-            Err(err) => {
-                return (
-                    Box::new(BypassDenoiser),
-                    DenoiserStatus::LoadError {
-                        model: cfg.model_id.clone(),
-                        reason: err.to_string(),
-                    },
-                );
-            }
+    let Some(expected_sha) = cfg.expected_sha256.as_deref() else {
+        return (
+            Box::new(BypassDenoiser),
+            DenoiserStatus::LoadError {
+                model: cfg.model_id.clone(),
+                reason: "missing expected SHA-256 checksum".to_string(),
+            },
+        );
+    };
+    match verify_model_sha256(path, expected_sha) {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                Box::new(BypassDenoiser),
+                DenoiserStatus::LoadError {
+                    model: cfg.model_id.clone(),
+                    reason: "SHA-256 verification failed".to_string(),
+                },
+            );
+        }
+        Err(err) => {
+            return (
+                Box::new(BypassDenoiser),
+                DenoiserStatus::LoadError {
+                    model: cfg.model_id.clone(),
+                    reason: err.to_string(),
+                },
+            );
         }
     }
 

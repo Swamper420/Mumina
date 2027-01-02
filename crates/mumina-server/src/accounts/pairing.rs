@@ -43,7 +43,7 @@ impl Pairings {
         loop {
             let code = random_code();
             let digest = Sha256::digest(&code).into();
-            if self.live.values().any(|p| p.digest == digest) {
+            if self.live.values().any(|p| ct_eq_32(&p.digest, &digest)) {
                 continue;
             }
             self.live.insert(
@@ -67,11 +67,12 @@ impl Pairings {
     pub(super) fn redeem(&mut self, typed: &str, now: Instant) -> Option<AccountId> {
         self.live.retain(|_, p| p.expires > now);
         let digest: [u8; 32] = Sha256::digest(normalize_pairing_code(typed)?).into();
-        let account = self
-            .live
-            .iter()
-            .find(|(_, p)| p.digest == digest)
-            .map(|(account, _)| *account);
+        let mut account = None;
+        for (id, pairing) in &self.live {
+            if ct_eq_32(&pairing.digest, &digest) {
+                account = Some(*id);
+            }
+        }
         match account {
             Some(account) => {
                 self.live.remove(&account);
@@ -83,6 +84,14 @@ impl Pairings {
         }
         account
     }
+}
+
+fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
 }
 
 fn random_code() -> String {

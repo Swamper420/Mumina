@@ -20,6 +20,7 @@ case "$(uname -m)" in
 esac
 
 appdir="$(mktemp -d)/Mumina.AppDir"
+trap 'rm -rf "$(dirname "$appdir")"' EXIT
 mkdir -p "$appdir/usr/bin" "$appdir/usr/lib/Mumina" \
   "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/128x128/apps"
 
@@ -43,4 +44,3 @@ ln -s mumina.png "$appdir/.DirIcon"
 mkdir -p "$out"
 ARCH=$arch appimagetool --no-appstream --runtime-file "$APPIMAGE_RUNTIME" \
   "$appdir" "$out/Mumina_${version}_${suffix}.AppImage"
-rm -rf "$(dirname "$appdir")"

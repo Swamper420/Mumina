@@ -11,8 +11,12 @@ use mumina_protocol::{
 };
 use rustls::pki_types::CertificateDer;
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroize;
 
 use crate::NetError;
+
+const CBOR_INITIAL_CAP: usize = 16 * 1024;
+const VIDEO_INITIAL_CAP: usize = 64 * 1024;
 
 /// Extract the SHA-256 fingerprint of the peer's leaf X.509 certificate from a `quinn::Connection`.
 pub fn peer_cert_fingerprint(conn: &quinn::Connection) -> Result<[u8; 32], NetError> {
@@ -78,8 +82,11 @@ pub async fn read_cbor_frame_within<T: DeserializeOwned>(
         }));
     }
 
-    let mut payload = vec![0u8; len];
-    recv.read_exact(&mut payload).await?;
+    let mut payload = Vec::with_capacity(len.min(CBOR_INITIAL_CAP));
+    drain_payload(recv, len, |piece| {
+        payload.extend_from_slice(piece);
+    })
+    .await?;
     let value = decode_cbor_payload(&payload)?;
     Ok(Some(value))
 }
@@ -107,6 +114,7 @@ pub async fn read_voice_bind(
     let session_id = u16::from_be_bytes([buf[0], buf[1]]);
     let mut token = [0u8; 16];
     token.copy_from_slice(&buf[2..18]);
+    buf.zeroize();
     Ok((session_id, token))
 }
 
@@ -143,8 +151,12 @@ pub async fn read_video_frame(
     let Some(header) = read_video_header(recv).await? else {
         return Ok(None);
     };
-    let mut payload = vec![0u8; header.payload_len as usize];
-    recv.read_exact(&mut payload).await?;
+    let len = header.payload_len as usize;
+    let mut payload = Vec::with_capacity(len.min(VIDEO_INITIAL_CAP));
+    drain_payload(recv, len, |piece| {
+        payload.extend_from_slice(piece);
+    })
+    .await?;
 
     Ok(Some(VideoFrame::from_parts(header, Bytes::from(payload))))
 }
@@ -170,7 +182,11 @@ pub async fn read_video_payload(
     mut arrived: impl FnMut(usize),
 ) -> Result<Bytes, NetError> {
     let len = header.payload_len as usize;
-    let mut frame = BytesMut::with_capacity(VIDEO_FRAME_HEADER_LEN + len);
+    let mut frame = BytesMut::with_capacity(
+        VIDEO_FRAME_HEADER_LEN
+            .saturating_add(len)
+            .min(VIDEO_INITIAL_CAP),
+    );
     frame.extend_from_slice(&header.encode());
     drain_payload(recv, len, |piece| {
         frame.extend_from_slice(piece);

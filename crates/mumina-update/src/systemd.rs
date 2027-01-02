@@ -43,6 +43,30 @@ pub fn try_restart(units: &[String]) -> Result<()> {
     }
 }
 
+/// Reset failed state (best effort) and restart `units` so crashed units can recover on rollback.
+pub fn reset_failed_and_restart(units: &[String]) -> Result<()> {
+    if units.is_empty() {
+        return Ok(());
+    }
+    let _ = Command::new("systemctl")
+        .arg("reset-failed")
+        .args(units)
+        .status();
+    let status = Command::new("systemctl")
+        .arg("restart")
+        .args(units)
+        .status()
+        .map_err(|e| UpdateError::Systemd(format!("cannot run systemctl: {e}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(UpdateError::Systemd(format!(
+            "restart {} exited with {status}",
+            units.join(" ")
+        )))
+    }
+}
+
 /// Units from `units` that are not running, or that systemd had to restart since our restart.
 #[must_use]
 pub fn unhealthy(units: &[String]) -> Vec<String> {

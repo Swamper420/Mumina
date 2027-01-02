@@ -252,9 +252,23 @@ impl ServerConfig {
 
     pub fn save(&self, path: &Path) -> Result<(), ServerError> {
         let rendered = toml::to_string_pretty(self)?;
-        fs::write(path, rendered)?;
+        write_private_file(path, rendered.as_bytes())?;
         Ok(())
     }
+}
+
+pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(data)?;
+    Ok(())
 }
 
 /// What [`init_data_dir`] set up.
@@ -292,12 +306,7 @@ pub fn init_data_dir(data_dir: &Path, sans: Vec<String>) -> Result<InitOutcome, 
 
     fs::write(data_dir.join("server.crt.der"), &cert.cert_der)?;
     let key_path = data_dir.join("server.key.der");
-    fs::write(&key_path, &cert.key_pkcs8_der)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))?;
-    }
+    write_private_file(&key_path, &cert.key_pkcs8_der)?;
 
     let mut cfg = ServerConfig::default_with_data_dir(data_dir.to_path_buf());
     cfg.public_host = public_host;
@@ -308,7 +317,7 @@ pub fn init_data_dir(data_dir: &Path, sans: Vec<String>) -> Result<InitOutcome, 
     // Last, so that a failed attempt can be repeated.
     cfg.save(&config_path)?;
     Ok(InitOutcome {
-        fingerprint: cert.fingerprint_display,
+        fingerprint: cert.fingerprint_display.clone(),
         admin_invite_token,
     })
 }

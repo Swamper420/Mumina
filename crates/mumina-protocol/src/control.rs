@@ -44,7 +44,7 @@ pub struct PeerInfo {
 }
 
 /// Control messages exchanged on `StreamKind::Control`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlMessage {
     ServerHello {
         protocol_version: u8,
@@ -258,4 +258,291 @@ pub enum ControlMessage {
         max_loss_pct_x10: u16,
         recommended_red_depth: u8,
     },
+}
+
+impl std::fmt::Debug for ControlMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ServerHello {
+                protocol_version,
+                server_name,
+                nonce,
+                max_upload_bytes,
+            } => f
+                .debug_struct("ServerHello")
+                .field("protocol_version", protocol_version)
+                .field("server_name", server_name)
+                .field("nonce", nonce)
+                .field("max_upload_bytes", max_upload_bytes)
+                .finish(),
+            Self::ClientAuth {
+                device_pubkey,
+                signature,
+                credential,
+            } => f
+                .debug_struct("ClientAuth")
+                .field("device_pubkey", device_pubkey)
+                .field("signature", signature)
+                .field("credential", credential)
+                .finish(),
+            Self::AuthOk {
+                session_id,
+                account_id,
+                username,
+                display_name,
+                role,
+                channels,
+                peers,
+                active_screen_shares,
+                active_watch_parties,
+                capabilities,
+                voice_token: _,
+            } => f
+                .debug_struct("AuthOk")
+                .field("session_id", session_id)
+                .field("account_id", account_id)
+                .field("username", username)
+                .field("display_name", display_name)
+                .field("role", role)
+                .field("channels", channels)
+                .field("peers", peers)
+                .field("active_screen_shares", active_screen_shares)
+                .field("active_watch_parties", active_watch_parties)
+                .field("capabilities", capabilities)
+                .field("voice_token", &format_args!("[redacted]"))
+                .finish(),
+            Self::AuthErr { reason, code } => f
+                .debug_struct("AuthErr")
+                .field("reason", reason)
+                .field("code", code)
+                .finish(),
+            Self::JoinChannel { channel_id } => f
+                .debug_struct("JoinChannel")
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::CreateChannel { name, description } => f
+                .debug_struct("CreateChannel")
+                .field("name", name)
+                .field("description", description)
+                .finish(),
+            Self::UpdateChannel {
+                channel_id,
+                name,
+                description,
+            } => f
+                .debug_struct("UpdateChannel")
+                .field("channel_id", channel_id)
+                .field("name", name)
+                .field("description", description)
+                .finish(),
+            Self::DeleteChannel { channel_id } => f
+                .debug_struct("DeleteChannel")
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::ReorderChannels { channel_ids } => f
+                .debug_struct("ReorderChannels")
+                .field("channel_ids", channel_ids)
+                .finish(),
+            Self::ChannelCreated(v) => f.debug_tuple("ChannelCreated").field(v).finish(),
+            Self::ChannelUpdated(v) => f.debug_tuple("ChannelUpdated").field(v).finish(),
+            Self::ChannelDeleted { channel_id } => f
+                .debug_struct("ChannelDeleted")
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::ChannelsReordered { channels } => f
+                .debug_struct("ChannelsReordered")
+                .field("channels", channels)
+                .finish(),
+            Self::ServerMutePeer { session_id, muted } => f
+                .debug_struct("ServerMutePeer")
+                .field("session_id", session_id)
+                .field("muted", muted)
+                .finish(),
+            Self::KickPeer { session_id, reason } => f
+                .debug_struct("KickPeer")
+                .field("session_id", session_id)
+                .field("reason", reason)
+                .finish(),
+            Self::MovePeer {
+                session_id,
+                channel_id,
+            } => f
+                .debug_struct("MovePeer")
+                .field("session_id", session_id)
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::StopPeerScreenShare { session_id } => f
+                .debug_struct("StopPeerScreenShare")
+                .field("session_id", session_id)
+                .finish(),
+            Self::Kicked { reason } => f.debug_struct("Kicked").field("reason", reason).finish(),
+            Self::ControlError { message } => f
+                .debug_struct("ControlError")
+                .field("message", message)
+                .finish(),
+            Self::VoiceStateUpdate {
+                self_muted,
+                self_deafened,
+            } => f
+                .debug_struct("VoiceStateUpdate")
+                .field("self_muted", self_muted)
+                .field("self_deafened", self_deafened)
+                .finish(),
+            Self::StartScreenShare {
+                generation,
+                format_rev,
+                width,
+                height,
+                fps,
+                codec,
+                source_name,
+                encoder_name,
+                bitrate_kbps,
+                has_audio,
+                codec_profile,
+            } => f
+                .debug_struct("StartScreenShare")
+                .field("generation", generation)
+                .field("format_rev", format_rev)
+                .field("width", width)
+                .field("height", height)
+                .field("fps", fps)
+                .field("codec", codec)
+                .field("source_name", source_name)
+                .field("encoder_name", encoder_name)
+                .field("bitrate_kbps", bitrate_kbps)
+                .field("has_audio", has_audio)
+                .field("codec_profile", codec_profile)
+                .finish(),
+            Self::StopScreenShare => f.write_str("StopScreenShare"),
+            Self::WatchScreenShare {
+                presenter_session_id,
+                watch,
+            } => f
+                .debug_struct("WatchScreenShare")
+                .field("presenter_session_id", presenter_session_id)
+                .field("watch", watch)
+                .finish(),
+            Self::RequestScreenShareKeyframe {
+                presenter_session_id,
+            } => f
+                .debug_struct("RequestScreenShareKeyframe")
+                .field("presenter_session_id", presenter_session_id)
+                .finish(),
+            Self::ResyncScreenShare {
+                presenter_session_id,
+            } => f
+                .debug_struct("ResyncScreenShare")
+                .field("presenter_session_id", presenter_session_id)
+                .finish(),
+            Self::VideoUplinkReport {
+                generation,
+                queue_delay_ms,
+                delivered_bytes,
+                sample_ms,
+            } => f
+                .debug_struct("VideoUplinkReport")
+                .field("generation", generation)
+                .field("queue_delay_ms", queue_delay_ms)
+                .field("delivered_bytes", delivered_bytes)
+                .field("sample_ms", sample_ms)
+                .finish(),
+            Self::ScreenShareStarted(v) => f.debug_tuple("ScreenShareStarted").field(v).finish(),
+            Self::ScreenShareUpdated(v) => f.debug_tuple("ScreenShareUpdated").field(v).finish(),
+            Self::ScreenShareStopped {
+                session_id,
+                channel_id,
+            } => f
+                .debug_struct("ScreenShareStopped")
+                .field("session_id", session_id)
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::RequestVideoKeyframe => f.write_str("RequestVideoKeyframe"),
+            Self::StartWatchParty {
+                media_id,
+                duration_ms,
+            } => f
+                .debug_struct("StartWatchParty")
+                .field("media_id", media_id)
+                .field("duration_ms", duration_ms)
+                .finish(),
+            Self::WatchPartyControl { entry_id, action } => f
+                .debug_struct("WatchPartyControl")
+                .field("entry_id", entry_id)
+                .field("action", action)
+                .finish(),
+            Self::StopWatchParty { entry_id } => f
+                .debug_struct("StopWatchParty")
+                .field("entry_id", entry_id)
+                .finish(),
+            Self::WatchPartyQueue(v) => f.debug_tuple("WatchPartyQueue").field(v).finish(),
+            Self::WatchPartyUpdated(v) => f.debug_tuple("WatchPartyUpdated").field(v).finish(),
+            Self::WatchPartyEnded { channel_id } => f
+                .debug_struct("WatchPartyEnded")
+                .field("channel_id", channel_id)
+                .finish(),
+            Self::Account(v) => f.debug_tuple("Account").field(v).finish(),
+            Self::AccountEvent(v) => f.debug_tuple("AccountEvent").field(v).finish(),
+            Self::CapabilitiesUpdated(v) => f.debug_tuple("CapabilitiesUpdated").field(v).finish(),
+            Self::PeerJoined(v) => f.debug_tuple("PeerJoined").field(v).finish(),
+            Self::PeerUpdated(v) => f.debug_tuple("PeerUpdated").field(v).finish(),
+            Self::PeerLeft { session_id } => f
+                .debug_struct("PeerLeft")
+                .field("session_id", session_id)
+                .finish(),
+            Self::Ping { nonce } => f.debug_struct("Ping").field("nonce", nonce).finish(),
+            Self::Pong { nonce } => f.debug_struct("Pong").field("nonce", nonce).finish(),
+            Self::RequestVoiceToken => f.write_str("RequestVoiceToken"),
+            Self::VoiceToken { token: _ } => f
+                .debug_struct("VoiceToken")
+                .field("token", &format_args!("[redacted]"))
+                .finish(),
+            Self::VoiceQualityReport {
+                loss_pct_x10,
+                late_per_min,
+            } => f
+                .debug_struct("VoiceQualityReport")
+                .field("loss_pct_x10", loss_pct_x10)
+                .field("late_per_min", late_per_min)
+                .finish(),
+            Self::ChannelVoiceAdvice {
+                max_loss_pct_x10,
+                recommended_red_depth,
+            } => f
+                .debug_struct("ChannelVoiceAdvice")
+                .field("max_loss_pct_x10", max_loss_pct_x10)
+                .field("recommended_red_depth", recommended_red_depth)
+                .finish(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_voice_tokens() {
+        let auth_ok = ControlMessage::AuthOk {
+            session_id: 1,
+            account_id: [2; 32],
+            username: "alice".into(),
+            display_name: "Alice".into(),
+            role: Role::Member,
+            channels: vec![],
+            peers: vec![],
+            active_screen_shares: vec![],
+            active_watch_parties: vec![],
+            capabilities: ServerCapabilities::default(),
+            voice_token: [0xAB; 16],
+        };
+        let auth_dbg = format!("{auth_ok:?}");
+        assert!(auth_dbg.contains("[redacted]"));
+        assert!(!auth_dbg.contains("171")); // 0xAB in decimal
+
+        let token = ControlMessage::VoiceToken { token: [0xCD; 16] };
+        let token_dbg = format!("{token:?}");
+        assert!(token_dbg.contains("[redacted]"));
+        assert!(!token_dbg.contains("205")); // 0xCD in decimal
+    }
 }

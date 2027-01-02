@@ -183,7 +183,7 @@ fn immediate(conn: &Connection) -> rusqlite::Result<Transaction<'_>> {
 }
 
 /// Characters that hide, or reorder the text around them.
-const fn is_deceptive(c: char) -> bool {
+pub(crate) const fn is_deceptive(c: char) -> bool {
     // Not the joiners U+200C and U+200D: emoji and some scripts need them.
     matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
         | '\u{2060}'..='\u{2069}' | '\u{FEFF}')

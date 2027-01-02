@@ -38,7 +38,8 @@ async fn the_server_never_sees_where_a_photo_was_taken() {
     let mut config = ServerConfig::default_with_data_dir(root.join("server"));
     config.listen_addr = ([127, 0, 0, 1], 0).into();
     let store = open_store(&config);
-    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).unwrap();
+    let server =
+        MuminaServer::bind(config, cert.cert_der.clone(), cert.key_pkcs8_der.clone()).unwrap();
     let addr = server.local_addr().unwrap();
     let (shutdown, shutdown_rx) = watch::channel(false);
     let task = tokio::spawn(server.run(shutdown_rx));

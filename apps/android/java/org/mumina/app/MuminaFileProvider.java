@@ -41,9 +41,11 @@ public class MuminaFileProvider extends ContentProvider {
         }
         Context c = getContext();
         File[] roots = {
-            c.getFilesDir(),
-            c.getCacheDir(),
-            c.getExternalFilesDir(null),
+            new File(c.getCacheDir(), "mumina-update"),
+            new File(c.getCacheDir(), "exports"),
+            new File(c.getFilesDir(), "cache/mumina-update"),
+            new File(c.getFilesDir(), "cache/exports"),
+            new File(c.getFilesDir(), "logs"),
             new File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS), "Mumina"),
             new File(Environment.getExternalStoragePublicDirectory(

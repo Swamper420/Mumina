@@ -157,6 +157,9 @@ async fn download(
         DownloadReply::Sending { bytes } => bytes,
         DownloadReply::Refused(reason) => return Err(reason),
     };
+    if bytes != game.download_bytes {
+        return Err("The game size did not match what the server listed.".into());
+    }
     let size = usize::try_from(bytes).unwrap_or(usize::MAX);
     if size > MAX_PACKED_BYTES {
         return Err("The game is too large.".into());
@@ -165,7 +168,11 @@ async fn download(
     while file.len() < size {
         let chunk = read_cbor_frame::<ByteBuf>(&mut recv).await;
         let chunk = chunk.ok().flatten().filter(|chunk| !chunk.is_empty());
-        file.extend_from_slice(&chunk.ok_or(LOST)?);
+        let chunk = chunk.ok_or(LOST)?;
+        if chunk.len() > size.saturating_sub(file.len()) {
+            return Err("The download sent more data than expected.".into());
+        }
+        file.extend_from_slice(&chunk);
         #[allow(clippy::cast_precision_loss)] // Only for a progress bar.
         shared.set(Status::Downloading(file.len() as f32 / size as f32));
     }
@@ -207,6 +214,11 @@ async fn play(
     received: Receiver<Input>,
 ) -> Result<(), String> {
     let ready = get_ready(&at, shared).await?;
+    if ready.part.manifest.id != at.game.manifest.id
+        || ready.part.manifest.permissions != at.game.manifest.permissions
+    {
+        return Err("The downloaded game did not match what the server listed.".into());
+    }
     let open = Open::Play {
         game: at.game.manifest.id.clone(),
         digest: at.game.digest,
@@ -224,7 +236,7 @@ async fn play(
     let setup = {
         let files = at.files.clone();
         let server = at.session.server_cert_fingerprint();
-        let id = at.game.manifest.id.clone();
+        let id = ready.part.manifest.id.clone();
         let saves = blocking(move || Ok(files.saves(Some(server), &id))).await?;
         Setup {
             ready,

@@ -56,7 +56,8 @@ async fn start_server(tag: &str, allow_bots: bool) -> TestServer {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     cfg.allow_bots = allow_bots;
     let store = support::open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let server =
+        MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone()).expect("bind");
     let port = server.local_addr().expect("addr").port();
     let (shutdown, rx) = watch::channel(false);
     let handle = tokio::spawn(async move { server.run(rx).await });

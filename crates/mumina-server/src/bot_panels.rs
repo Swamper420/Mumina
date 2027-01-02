@@ -183,12 +183,19 @@ pub async fn handle_bot_panel_stream(
     });
 
     while let Ok(Some(frame)) = recv.read_cbor_frame::<BotPanelFrame>().await {
-        if matches!(frame, BotPanelFrame::Request { .. }) {
+        if matches!(
+            frame,
+            BotPanelFrame::Publish(_)
+                | BotPanelFrame::Retract
+                | BotPanelFrame::Request { .. }
+                | BotPanelFrame::Respond { .. }
+        ) {
             let guard = state.read().await;
             let Some(session) = guard.sessions.get(&peer.session_id) else {
                 break;
             };
             peer.nickname.clone_from(&session.peer.display_name);
+            peer.is_bot = session.peer.is_bot;
         }
         on_frame(frame, stream, &peer, &hub, &tx).await;
     }

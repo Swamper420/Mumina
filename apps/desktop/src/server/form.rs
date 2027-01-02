@@ -148,10 +148,10 @@ pub fn read(d: &ServerData, old: &ServerSettings) -> Result<ServerSettings, Stri
         return Err("Public address: only a name or an IP address, like chat.example.org.".into());
     }
     let web_public_url = text(&d.web_url);
-    if web_public_url
-        .as_deref()
-        .is_some_and(|u| !(u.starts_with("https://") || u.starts_with("http://")))
-    {
+    if web_public_url.as_deref().is_some_and(|u| {
+        u.chars().any(|c| c.is_whitespace() || c.is_control())
+            || !(u.starts_with("https://") || u.starts_with("http://"))
+    }) {
         return Err("Web address: it has to begin with https://.".into());
     }
     let every_days = usize::try_from(d.backup_period)

@@ -243,7 +243,7 @@ impl ClientEngine {
         ClientSession::connect(&self.identity, &self.settings, params).await
     }
 
-    /// Explicitly report denoiser availability (never claim DPDFNet is active without loaded weights).
+    /// Explicitly report denoiser availability (never claim DPDFNet is active without verified weights).
     #[must_use]
     pub fn denoiser_status(&self) -> DenoiserStatus {
         if !self.settings.noise_suppression_enabled
@@ -251,16 +251,25 @@ impl ClientEngine {
         {
             return DenoiserStatus::Bypassed;
         }
-        let (expected, _) = self
-            .model_manager()
-            .resolve_model(&self.settings.dpdfnet_model);
-        if expected.is_file() {
+        let manager = self.model_manager();
+        let Some(entry) = mumina_audio::find_model(&self.settings.dpdfnet_model) else {
+            return DenoiserStatus::ModelMissing {
+                expected_path: String::new(),
+            };
+        };
+        let status = manager.status_for_entry(entry);
+        if status.verified {
             DenoiserStatus::DpdfNetActive {
-                model: self.settings.dpdfnet_model.clone(),
+                model: entry.id.clone(),
+            }
+        } else if status.installed {
+            DenoiserStatus::LoadError {
+                model: entry.id.clone(),
+                reason: "SHA-256 verification failed".to_string(),
             }
         } else {
             DenoiserStatus::ModelMissing {
-                expected_path: expected.display().to_string(),
+                expected_path: status.file_path,
             }
         }
     }

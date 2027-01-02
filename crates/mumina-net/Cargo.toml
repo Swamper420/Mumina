@@ -18,3 +18,4 @@ rustls.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+zeroize = "1.9.2"

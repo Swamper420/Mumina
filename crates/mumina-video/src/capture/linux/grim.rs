@@ -133,9 +133,15 @@ fn parse_ppm_p6(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), VideoError> {
         .ok()
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| VideoError::InvalidFrame("invalid PPM height".into()))?;
-    let expected = (w as usize) * (h as usize) * 3;
-    if bytes.len() < i + expected {
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(3))
+        .ok_or_else(|| VideoError::InvalidFrame("PPM dimensions overflow".into()))?;
+    let end = i
+        .checked_add(expected)
+        .ok_or_else(|| VideoError::InvalidFrame("PPM payload length overflow".into()))?;
+    if bytes.len() < end {
         return Err(VideoError::InvalidFrame("truncated PPM payload".into()));
     }
-    Ok((w, h, bytes[i..i + expected].to_vec()))
+    Ok((w, h, bytes[i..end].to_vec()))
 }

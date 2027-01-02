@@ -246,5 +246,33 @@ pub fn decode_cbor_payload<T: DeserializeOwned>(payload: &[u8]) -> Result<T, Pro
             size: payload.len(),
         });
     }
-    ciborium::from_reader(payload).map_err(|e| ProtocolError::CborDecode(e.to_string()))
+    let mut cursor = std::io::Cursor::new(payload);
+    let value = ciborium::de::from_reader_with_recursion_limit(&mut cursor, 32)
+        .map_err(|e| ProtocolError::CborDecode(e.to_string()))?;
+    let consumed = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
+    if consumed != payload.len() {
+        return Err(ProtocolError::CborDecode(format!(
+            "trailing bytes after CBOR value: {} unread",
+            payload.len().saturating_sub(consumed)
+        )));
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod cbor_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn cbor_decode_rejects_trailing_bytes_and_deep_nesting() {
+        let mut buf = Vec::new();
+        ciborium::into_writer(&42u32, &mut buf).expect("encode");
+        buf.push(0x00);
+        assert!(decode_cbor_payload::<u32>(&buf).is_err());
+
+        // 40 nested single-element CBOR arrays exceeds recursion limit 32.
+        let mut nested = vec![0x81u8; 40];
+        nested.push(0x00);
+        assert!(decode_cbor_payload::<ciborium::Value>(&nested).is_err());
+    }
 }

@@ -42,7 +42,7 @@ impl Server {
         std::fs::create_dir_all(&dir).expect("data dir");
         let config_path = dir.join("mumina-server.toml");
         cfg.save(&config_path).expect("config");
-        let (cert_der, key) = (cert.cert_der, cert.key_pkcs8_der);
+        let (cert_der, key) = (cert.cert_der.clone(), cert.key_pkcs8_der.clone());
         let server = MuminaServer::bind_with_file(cfg, Some(config_path), cert_der, key);
         let server = server.expect("bind");
         let store = ServerStore::open(&dir, 1 << 20, 1 << 24).expect("store");

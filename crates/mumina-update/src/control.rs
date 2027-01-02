@@ -8,7 +8,7 @@
 //!
 //! The other half is `crates/mumina-server/src/owner/updates.rs`.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::Path;
 
@@ -39,16 +39,29 @@ impl Request {
     /// `None` when there is no server that wants to decide, or the file is not what it should be.
     #[must_use]
     pub fn read(path: &Path) -> Option<Self> {
-        // A pipe would block this program for ever.
-        if !fs::symlink_metadata(path).ok()?.is_file() {
-            return None;
-        }
+        #[cfg(unix)]
+        let file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)
+                .ok()?;
+            // Validate on the open descriptor to avoid TOCTOU races and blocking on FIFOs.
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            file
+        };
+        #[cfg(not(unix))]
+        let file = {
+            if !fs::symlink_metadata(path).ok()?.is_file() {
+                return None;
+            }
+            File::open(path).ok()?
+        };
         let mut line = String::new();
-        File::open(path)
-            .ok()?
-            .take(MAX_LINE_BYTES)
-            .read_to_string(&mut line)
-            .ok()?;
+        file.take(MAX_LINE_BYTES).read_to_string(&mut line).ok()?;
         Self::parse(&line)
     }
 
@@ -83,7 +96,7 @@ pub fn may_install(
     let Some(request) = request else {
         return true;
     };
-    if request.action == Action::Install && request.id > handled {
+    if request.action == Action::Install && request.id != u64::MAX && request.id > handled {
         return true;
     }
     // After a protocol change, the bots cannot connect until they are as new as the server.

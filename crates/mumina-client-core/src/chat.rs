@@ -145,13 +145,51 @@ pub fn sanitize_download_filename(raw: &str) -> String {
     let tail = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = tail
         .chars()
-        .filter(|c| !c.is_control() && *c != '\0')
+        .filter(|c| {
+            !c.is_control() && *c != '\0' && !matches!(*c, ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
         .collect();
-    let trimmed = cleaned.trim().trim_start_matches('.');
+    let trimmed = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
     let truncated: String = trimmed.chars().take(180).collect();
-    let final_name = truncated.trim();
+    let final_name = truncated.trim_end_matches(['.', ' ']).trim();
     if final_name.is_empty() {
-        "attachment.bin".to_string()
+        return "attachment.bin".to_string();
+    }
+    let stem = final_name
+        .split('.')
+        .next()
+        .unwrap_or(final_name)
+        .to_ascii_uppercase();
+    let is_reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_reserved {
+        format!("_{final_name}")
     } else {
         final_name.to_string()
     }

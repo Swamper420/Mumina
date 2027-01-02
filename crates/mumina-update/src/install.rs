@@ -88,17 +88,19 @@ impl Layout {
 
     /// A fresh scratch directory inside the releases directory (same filesystem, root-only).
     pub fn scratch_dir(&self, name: &str) -> Result<PathBuf> {
+        create_private_dir(&self.releases_dir)?;
         let dir = self.releases_dir.join(format!(".{name}"));
         remove_any(&dir)?;
-        fs::create_dir_all(&dir).map_err(|e| UpdateError::io(&dir, e))?;
+        create_private_dir(&dir)?;
         Ok(dir)
     }
 
     /// Unpack a **verified** bundle tarball into `<releases>/<version>` and check it.
     pub fn stage(&self, bundle: Bundle, tarball: &Path, expected: &Version) -> Result<PathBuf> {
+        create_private_dir(&self.releases_dir)?;
         let staging = self.releases_dir.join(format!(".staging-{expected}"));
         remove_any(&staging)?;
-        fs::create_dir_all(&staging).map_err(|e| UpdateError::io(&staging, e))?;
+        create_private_dir(&staging)?;
         if let Err(err) =
             extract(bundle, tarball, &staging).and_then(|()| validate(bundle, &staging, expected))
         {
@@ -128,8 +130,7 @@ impl Layout {
                 // First auto-update of a manual install: keep it as a release for rollback.
                 let name = read_version(&self.install_dir)
                     .map_or_else(|_| "previous".to_owned(), |v| v.to_string());
-                fs::create_dir_all(&self.releases_dir)
-                    .map_err(|e| UpdateError::io(&self.releases_dir, e))?;
+                create_private_dir(&self.releases_dir)?;
                 let dest = unique_path(&self.releases_dir.join(name));
                 fs::rename(&self.install_dir, &dest).map_err(|e| UpdateError::io(&dest, e))?;
                 migrated = Some(dest.clone());
@@ -173,11 +174,14 @@ impl Layout {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(UpdateError::io(&self.releases_dir, e)),
         };
+        let normalize = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let keep_norm: Vec<PathBuf> = keep.iter().map(|k| normalize(k)).collect();
         for entry in entries {
             let path = entry
                 .map_err(|e| UpdateError::io(&self.releases_dir, e))?
                 .path();
-            if keep.iter().any(|k| *k == path) {
+            let norm = normalize(&path);
+            if keep_norm.iter().any(|k| k == &norm) {
                 continue;
             }
             remove_any(&path)?;
@@ -227,7 +231,9 @@ fn extract(bundle: Bundle, tarball: &Path, dest: &Path) -> Result<()> {
                 fs::create_dir_all(&target).map_err(|e| UpdateError::io(&target, e))?;
             }
             tar::EntryType::Regular | tar::EntryType::Continuous => {
-                unpacked += entry.header().size().map_err(tar_err)?;
+                unpacked = unpacked
+                    .checked_add(entry.header().size().map_err(tar_err)?)
+                    .ok_or_else(|| UpdateError::Bundle("unpacks to more than 4 GiB".into()))?;
                 if unpacked > MAX_UNPACKED_BYTES {
                     return Err(UpdateError::Bundle("unpacks to more than 4 GiB".into()));
                 }
@@ -334,6 +340,17 @@ fn unique_path(base: &Path) -> PathBuf {
         .map(|n| base.with_file_name(format!("{name}-{n}")))
         .find(|p| fs::symlink_metadata(p).is_err())
         .expect("an unused suffix exists")
+}
+
+fn create_private_dir(path: &Path) -> Result<()> {
+    fs::create_dir_all(path).map_err(|e| UpdateError::io(path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|e| UpdateError::io(path, e))?;
+    }
+    Ok(())
 }
 
 fn remove_any(path: &Path) -> Result<()> {

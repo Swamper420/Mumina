@@ -93,15 +93,30 @@ fn wipe(b: &BoxAt, patches: &mut Vec<Patch>) {
     }
 }
 
-/// Phones write the location as `©xyz`, `loci` or a key with "location" in its name.
+/// Phones write the location as `©xyz`, `loci` or a key with "location" in its name,
+/// and camera/device/software/creation-date metadata in `©mak`, `©mod`, `com.apple.quicktime.`,
+/// `com.android.`, or nested XMP `uuid` boxes.
 fn wipe_places<R: Read + Seek>(
     file: &mut R,
     b: &BoxAt,
     patches: &mut Vec<Patch>,
 ) -> io::Result<()> {
-    let data = read(file, b.body, b.end)?.to_ascii_lowercase();
+    let raw = read(file, b.body, b.end)?;
+    if raw.windows(XMP_UUID.len()).any(|w| w == XMP_UUID) {
+        wipe(b, patches);
+        return Ok(());
+    }
+    let data = raw.to_ascii_lowercase();
     let has = |what: &[u8]| data.windows(what.len()).any(|w| w == what);
-    if has(b"\xa9xyz") || has(b"loci") || has(b"location") || has(b"gps") {
+    if has(b"\xa9xyz")
+        || has(b"\xa9mak")
+        || has(b"\xa9mod")
+        || has(b"loci")
+        || has(b"location")
+        || has(b"gps")
+        || has(b"com.apple.quicktime.")
+        || has(b"com.android.")
+    {
         wipe(b, patches);
     }
     Ok(())
@@ -257,13 +272,22 @@ fn picture_items<R: Read + Seek>(
     if hidden.is_empty() {
         return Ok(());
     }
+    let file_end = file.seek(SeekFrom::End(0))?;
     for (id, extents) in item_extents(file, &inner)? {
         if hidden.contains(&id) {
-            let used = extents.into_iter().filter(|&(_, len)| len > 0);
-            patches.extend(used.map(|(from, len)| Patch::Zero(from, len)));
+            for (from, raw_len) in extents {
+                // In ISO BMFF `iloc`, length 0 means the extent runs to the end of the file.
+                let len = if raw_len == 0 {
+                    file_end.saturating_sub(from)
+                } else {
+                    raw_len
+                };
+                if len > 0 {
+                    patches.push(Patch::Zero(from, len));
+                }
+            }
         }
     }
-    let file_end = file.seek(SeekFrom::End(0))?;
     for patch in patches.iter() {
         if let Patch::Zero(from, len) = patch
             && from.saturating_add(*len) > file_end

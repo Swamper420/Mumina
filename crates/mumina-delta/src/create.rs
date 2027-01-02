@@ -2,12 +2,16 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use qbsdiff::Bsdiff;
 
 use crate::format::{encode, map};
 use crate::layout::Layout;
 use crate::{DeltaError, FORMAT, FileId, Header, Release, Result, apply};
+
+static CHECK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write a patch from `old` to `new` to `out` and return its size.
 ///
@@ -33,7 +37,16 @@ pub fn create(old_path: &Path, new_path: &Path, out: &Path, release: &Release) -
     std::fs::write(out, &patch).map_err(|e| DeltaError::io(out, e))?;
 
     // `apply` compares the SHA-256 of the result with that of `new`.
-    let check = out.with_extension("check");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = CHECK_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let check_name = format!(
+        "{}.check-{}-{nanos}-{seq}",
+        out.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    );
+    let check = out.with_file_name(check_name);
     let checked = apply(out, old_path, &check, release);
     let _ = std::fs::remove_file(&check);
     if let Err(e) = checked {

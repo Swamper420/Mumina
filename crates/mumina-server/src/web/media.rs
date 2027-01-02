@@ -96,12 +96,12 @@ pub(crate) async fn get_media(
     };
     let total_len = blob.meta.byte_len;
     let mime = blob.meta.mime_type.clone();
-    let filename = sanitize_header_filename(&blob.meta.filename);
     let disposition = if shows_inline(&mime) {
         "inline"
     } else {
         "attachment"
     };
+    let content_disposition = format_content_disposition(disposition, &blob.meta.filename);
 
     let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (status, start, length) = match range_header {
@@ -137,10 +137,7 @@ pub(crate) async fn get_media(
         .header(header::CACHE_CONTROL, "private, max-age=3600")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CONTENT_SECURITY_POLICY, MEDIA_CSP)
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("{disposition}; filename=\"{filename}\""),
-        );
+        .header(header::CONTENT_DISPOSITION, content_disposition);
 
     if status == StatusCode::PARTIAL_CONTENT && actual_len > 0 {
         let end = start + actual_len - 1;
@@ -174,6 +171,8 @@ pub(crate) async fn get_thumbnail(
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "image/jpeg")
             .header(header::CACHE_CONTROL, "private, max-age=86400")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, MEDIA_CSP)
             .body(Body::from(jpeg))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         _ => (StatusCode::NOT_FOUND, "thumbnail unavailable").into_response(),
@@ -221,9 +220,53 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
 
 fn sanitize_header_filename(name: &str) -> String {
     name.chars()
-        .filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n'))
+        .filter(|c| !c.is_ascii_control() && !matches!(c, '"' | '\\' | '\r' | '\n'))
         .take(128)
         .collect()
+}
+
+fn format_content_disposition(disposition: &str, raw_name: &str) -> String {
+    let cleaned = sanitize_header_filename(raw_name);
+    let cleaned = if cleaned.is_empty() {
+        "download".to_string()
+    } else {
+        cleaned
+    };
+    if cleaned.is_ascii() {
+        return format!("{disposition}; filename=\"{cleaned}\"");
+    }
+    let fallback: String = cleaned
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '_' })
+        .collect();
+    let encoded = percent_encode_rfc5987(&cleaned);
+    format!("{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+fn percent_encode_rfc5987(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for byte in input.bytes() {
+        let is_attr_char = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if is_attr_char {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(hex_upper(byte >> 4));
+            out.push(hex_upper(byte & 0x0f));
+        }
+    }
+    out
+}
+
+const fn hex_upper(nibble: u8) -> char {
+    match nibble {
+        0..=9 => (b'0' + nibble) as char,
+        _ => (b'A' + (nibble - 10)) as char,
+    }
 }
 
 #[cfg(test)]

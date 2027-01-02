@@ -9,7 +9,7 @@ use mumina_client_core::{
     android_screen::{Grant, Projection, ScreenBridge},
 };
 use std::sync::{
-    Mutex,
+    Mutex, PoisonError,
     atomic::{AtomicI32, Ordering},
     mpsc::{self, SyncSender},
 };
@@ -22,7 +22,7 @@ static NEXT: AtomicI32 = AtomicI32::new(1);
 static ACTIVE: Projection = Projection::empty();
 
 pub(super) fn result(id: i32, size: i32, hz: i32, error: String) {
-    let mut pending = PICK.lock().unwrap();
+    let mut pending = PICK.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((_, tx)) = pending.take_if(|(session, _)| *session == id) else {
         return;
     };
@@ -62,7 +62,7 @@ impl ScreenBridge for Bridge {
     fn request(&self) -> Reply {
         let (tx, rx) = mpsc::sync_channel(1);
         let id = {
-            let mut pending = PICK.lock().unwrap();
+            let mut pending = PICK.lock().unwrap_or_else(PoisonError::into_inner);
             if pending.is_some() {
                 return Err(VideoError::CaptureUnavailable(
                     "Screen picker already open".into(),
@@ -83,7 +83,9 @@ impl ScreenBridge for Bridge {
                 .map_err(|_| VideoError::Cancelled)?
         });
         if answer.is_err() {
-            PICK.lock().unwrap().take_if(|(session, _)| *session == id);
+            PICK.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take_if(|(session, _)| *session == id);
             ScreenBridge::stop(self, id);
         }
         answer
@@ -171,7 +173,7 @@ impl ShareAudioBridge for Bridge {
             .i()
         })
         .map_err(|e| e.to_string())?;
-        if n < 0 || n % 8 != 0 {
+        if n < 0 || n % 8 != 0 || n as usize > std::mem::size_of_val(dst) {
             return Err(format!("Android playback capture read failed ({n})"));
         }
         Ok(n as usize / 4)

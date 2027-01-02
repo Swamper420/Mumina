@@ -32,8 +32,8 @@ while [ $# -gt 0 ]; do
         --debug) PROFILE=debug ;;
         --release) PROFILE=release ;;
         --clippy) CLIPPY=1 ;;
-        --abi) ABIS+=("$2"); shift ;;
-        --out) OUT="$2"; shift ;;
+        --abi) [ $# -ge 2 ] || { echo "missing value for --abi" >&2; exit 2; }; ABIS+=("$2"); shift ;;
+        --out) [ $# -ge 2 ] || { echo "missing value for --out" >&2; exit 2; }; OUT="$2"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -247,8 +247,10 @@ fi
 SUFFIX=""
 [ "$PROFILE" = debug ] && SUFFIX="-debug"
 APK="$OUT/Mumina_${VERSION}_android${SUFFIX}.apk"
+export ANDROID_KEYSTORE_PASS="$PASS"
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ALIAS" \
-    --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$APK" "$WORK/aligned.apk"
+    --ks-pass env:ANDROID_KEYSTORE_PASS --key-pass env:ANDROID_KEYSTORE_PASS \
+    --out "$APK" "$WORK/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify "$APK"
 rm -f "$APK.idsig"
 echo "$APK"

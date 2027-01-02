@@ -2,7 +2,7 @@
 //! stay on the thread that opened it.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ struct Playing {
 }
 
 pub(crate) struct Sound {
-    samples: Option<Sender<Vec<f32>>>,
+    samples: Option<SyncSender<Vec<f32>>>,
     playing: Arc<OnceLock<Option<Playing>>>,
     volume: Arc<Volume>,
     device: Option<DeviceChoice>,
@@ -86,7 +86,7 @@ impl Sound {
     pub(crate) fn play(&mut self, stereo: &[f32]) -> usize {
         if !stereo.is_empty() {
             let samples = self.samples.get_or_insert_with(|| {
-                let (tx, rx) = channel();
+                let (tx, rx) = sync_channel(16);
                 let playing = Arc::clone(&self.playing);
                 let volume = Arc::clone(&self.volume);
                 let device = self.device.clone();
@@ -96,10 +96,18 @@ impl Sound {
                 }
                 tx
             });
-            self.queued += stereo.len() as u64 / 2;
-            if samples.send(stereo.to_vec()).is_err() {
-                // The thread is gone. The silent clock takes over.
-                self.playing = Arc::new(OnceLock::from(None));
+            match samples.try_send(stereo.to_vec()) {
+                Ok(()) => {
+                    self.queued += stereo.len() as u64 / 2;
+                }
+                Err(TrySendError::Full(_)) => {
+                    // Drop excess frames so queued audio stays bounded.
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    // The thread is gone. The silent clock takes over.
+                    self.samples = None;
+                    self.playing = Arc::new(OnceLock::from(None));
+                }
             }
         }
         let played = match self.playing.get() {

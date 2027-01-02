@@ -103,7 +103,12 @@ impl Arcade {
         screen: mumina_arcade::abi::Screen,
         shell: Arc<dyn Shell>,
     ) -> Play {
-        let game = self.lobby().borrow().game(&choice.game).cloned();
+        let game = self
+            .lobby()
+            .borrow()
+            .game(&choice.game)
+            .filter(|g| g.manifest.check().is_ok())
+            .cloned();
         let at = match (self.inner.session(), game) {
             (Some(session), Some(game)) => Ok(play::At {
                 controller: Arc::clone(&self.inner.controller),

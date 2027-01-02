@@ -191,12 +191,7 @@ fn load_or_create_local_ca(config: &ServerConfig) -> Result<WebTlsMaterial, Serv
 
         fs::create_dir_all(&config.data_dir)?;
         fs::write(&ca_cert_path, &ca_pem)?;
-        fs::write(&ca_key_path, ca_key.serialize_pem())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&ca_key_path, fs::Permissions::from_mode(0o600))?;
-        }
+        crate::config::write_private_file(&ca_key_path, ca_key.serialize_pem().as_bytes())?;
         (ca_pem, ca_der, ca_key)
     };
 

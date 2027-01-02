@@ -109,7 +109,7 @@ pub struct YtDlpStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MusicSettingsRequest {
     Get,
     Save(Box<MusicBotSettings>),
@@ -120,6 +120,21 @@ pub enum MusicSettingsRequest {
     CheckYtDlp,
     /// Download the newest `yt-dlp` and use it.
     UpdateYtDlp,
+}
+
+impl std::fmt::Debug for MusicSettingsRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Get => f.write_str("Get"),
+            Self::Save(settings) => f.debug_tuple("Save").field(settings).finish(),
+            Self::SetCookies(cookies) => f
+                .debug_tuple("SetCookies")
+                .field(&cookies.as_ref().map(|_| format_args!("[redacted]")))
+                .finish(),
+            Self::CheckYtDlp => f.write_str("CheckYtDlp"),
+            Self::UpdateYtDlp => f.write_str("UpdateYtDlp"),
+        }
+    }
 }
 
 /// A bot's answer to every [`MusicSettingsRequest`] it carried out: how things are now.
@@ -154,5 +169,16 @@ mod tests {
         assert!(changed(|s| s.bitrate_kbps = 512).is_err());
         assert!(changed(|s| s.max_playlist_items = 0).is_err());
         assert!(changed(|s| s.prefix = "m!".into()).is_ok());
+    }
+
+    #[test]
+    fn debug_redacts_cookies() {
+        let req = MusicSettingsRequest::SetCookies(Some("SECRET_COOKIE_VALUE".into()));
+        let dbg = format!("{req:?}");
+        assert!(dbg.contains("[redacted]"));
+        assert!(!dbg.contains("SECRET_COOKIE_VALUE"));
+
+        let cleared = MusicSettingsRequest::SetCookies(None);
+        assert_eq!(format!("{cleared:?}"), "SetCookies(None)");
     }
 }

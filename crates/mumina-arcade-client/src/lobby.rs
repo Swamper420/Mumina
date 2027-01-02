@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use mumina_arcade::ARCADE_API;
-use mumina_arcade::wire::{Activity, Game, Open, WatchEvent};
+use mumina_arcade::package::MAX_ICON_BYTES;
+use mumina_arcade::wire::{Activity, Game, MAX_GAMES, Open, WatchEvent};
 use mumina_client_core::ClientSession;
 use mumina_net::read_cbor_frame;
 
@@ -51,14 +52,20 @@ impl Lobby {
 
     fn apply(&mut self, event: WatchEvent) {
         match event {
-            WatchEvent::Games(games) => {
+            WatchEvent::Games(mut games) => {
+                games.retain(|g| g.manifest.check().is_ok());
+                games.truncate(MAX_GAMES);
                 self.known = true;
                 self.icons
                     .retain(|id, _| games.iter().any(|g| g.manifest.id == *id));
                 self.games = games;
             }
             WatchEvent::Icon { game, png } => {
-                self.icons.insert(game, png.into_vec().into());
+                if png.len() <= MAX_ICON_BYTES
+                    && (self.icons.contains_key(&game) || self.icons.len() < MAX_GAMES)
+                {
+                    self.icons.insert(game, png.into_vec().into());
+                }
             }
             WatchEvent::Activities(activities) => self.activities = activities,
             WatchEvent::Waiting(waiting) => self.waiting = waiting,

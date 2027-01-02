@@ -139,6 +139,7 @@ export function sharesUi({ state, $, mkBtn, esc, wasm, sendControl }) {
       $('btn-share-stop').onclick = close;
       $('btn-share-sound').onclick = () => sound.toggle();
       $('btn-share-retry').onclick = () => {
+        if (!shown) return;
         // The presenter may have changed the share since.
         watch(state.shares.find((s) => s.session_id === shown.session_id) ?? shown);
       };

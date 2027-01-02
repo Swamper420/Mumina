@@ -139,8 +139,11 @@ pub trait MediaResolver: Send + Sync {
     }
 }
 
+/// Maximum stdout or stderr captured from a single `yt-dlp` invocation (1 MiB).
+const MAX_YTDLP_OUTPUT_BYTES: usize = 1024 * 1024;
+
 /// Validate that a user-supplied URL is a safe `http://` or `https://` URL before passing it to
-/// `yt-dlp`.
+/// `yt-dlp`. Rejects `localhost` and loopback/private/link-local/unspecified/multicast IPs.
 pub fn validate_media_url(raw: &str) -> Result<String, String> {
     let url = raw.trim();
     if url.is_empty() {
@@ -156,11 +159,89 @@ pub fn validate_media_url(raw: &str) -> Result<String, String> {
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .ok_or_else(|| "only http:// and https:// URLs are allowed".to_string())?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() || !host.contains('.') && host != "localhost" && !host.starts_with('[') {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    let host = if let Some(inner) = host_port.strip_prefix('[') {
+        let Some((addr, _)) = inner.split_once(']') else {
+            return Err("URL has an invalid IPv6 host".into());
+        };
+        addr
+    } else {
+        host_port.split_once(':').map_or(host_port, |(h, _)| h)
+    };
+    if host.is_empty() {
+        return Err("URL has no valid host".into());
+    }
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower == "localhost" || host_lower.ends_with(".localhost") {
+        return Err("URL host is not allowed".into());
+    }
+    if let Ok(ip) = host_lower.parse::<std::net::IpAddr>() {
+        if is_disallowed_ip(ip) {
+            return Err("URL IP address is not allowed".into());
+        }
+    } else if !host_lower.contains('.') {
         return Err("URL has no valid host".into());
     }
     Ok(url.to_string())
+}
+
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_unique_local
+                || is_link_local
+        }
+    }
+}
+
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    cap: usize,
+    drain_excess: bool,
+) -> Result<(Vec<u8>, bool), std::io::Error> {
+    use tokio::io::AsyncReadExt;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        if out.len() < cap {
+            let take = (cap - out.len()).min(n);
+            out.extend_from_slice(&buf[..take]);
+            if take < n {
+                truncated = true;
+                if !drain_excess {
+                    break;
+                }
+            }
+        } else {
+            truncated = true;
+            if !drain_excess {
+                break;
+            }
+        }
+    }
+    Ok((out, truncated))
 }
 
 /// How often `yt-dlp` tries a failed download, or a piece of one, again.
@@ -225,8 +306,13 @@ impl YtDlpResolver {
 
     fn base_args(&self) -> Vec<String> {
         let mut args = vec![
+            "--ignore-config".to_string(),
             "--no-warnings".to_string(),
             "--no-progress".to_string(),
+            "--max-filesize".to_string(),
+            "256M".to_string(),
+            "--proto".to_string(),
+            "http,https".to_string(),
             // A song that fails is skipped soon instead of holding up the queue (default: 10).
             "--retries".to_string(),
             RETRIES.to_string(),
@@ -249,24 +335,52 @@ impl YtDlpResolver {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
-        let child = cmd.spawn().map_err(|e| {
+        let mut child = cmd.spawn().map_err(|e| {
             format!(
                 "failed to launch '{}': {e} (is yt-dlp installed and in PATH?)",
                 binary.display()
             )
         })?;
 
-        let output = tokio::time::timeout(timeout, child.wait_with_output())
-            .await
-            .map_err(|_| format!("yt-dlp timed out after {}s", timeout.as_secs()))?
-            .map_err(|e| format!("yt-dlp process error: {e}"))?;
+        let stdout_pipe = child
+            .stdout
+            .take()
+            .ok_or_else(|| "yt-dlp stdout pipe unavailable".to_string())?;
+        let stderr_pipe = child
+            .stderr
+            .take()
+            .ok_or_else(|| "yt-dlp stderr pipe unavailable".to_string())?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        let result = tokio::time::timeout(timeout, async {
+            let stdout_fut = read_capped(stdout_pipe, MAX_YTDLP_OUTPUT_BYTES, false);
+            let stderr_fut = read_capped(stderr_pipe, MAX_YTDLP_OUTPUT_BYTES, true);
+            let (stdout_res, stderr_res, status_res) =
+                tokio::join!(stdout_fut, stderr_fut, child.wait());
+            (stdout_res, stderr_res, status_res)
+        })
+        .await
+        .map_err(|_| format!("yt-dlp timed out after {}s", timeout.as_secs()))?;
+
+        let (stdout, stdout_truncated) = result
+            .0
+            .map_err(|e| format!("yt-dlp stdout read error: {e}"))?;
+        let (stderr, _) = result
+            .1
+            .map_err(|e| format!("yt-dlp stderr read error: {e}"))?;
+        let status = result.2.map_err(|e| format!("yt-dlp process error: {e}"))?;
+
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr);
             let msg = summarize_stderr(&stderr);
             return Err(format!("yt-dlp failed: {msg}"));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        if stdout_truncated {
+            return Err(format!(
+                "yt-dlp output exceeded {} bytes limit",
+                MAX_YTDLP_OUTPUT_BYTES
+            ));
+        }
+        Ok(String::from_utf8_lossy(&stdout).into_owned())
     }
 }
 
@@ -447,9 +561,18 @@ impl MediaResolver for YtDlpResolver {
                     audio_path.display()
                 ));
             }
-            let thumbnail_path = find_downloaded_thumbnail(tmp_dir, stem, Some(&audio_path));
+            let canon_dir = tmp_dir
+                .canonicalize()
+                .map_err(|e| format!("cannot canonicalize download dir: {e}"))?;
+            let canon_audio = audio_path
+                .canonicalize()
+                .map_err(|e| format!("cannot canonicalize downloaded file: {e}"))?;
+            if !canon_audio.starts_with(&canon_dir) {
+                return Err("yt-dlp returned a path outside the download directory".to_string());
+            }
+            let thumbnail_path = find_downloaded_thumbnail(tmp_dir, stem, Some(&canon_audio));
             Ok(DownloadedMedia {
-                audio_path,
+                audio_path: canon_audio,
                 thumbnail_path,
             })
         })
@@ -697,11 +820,40 @@ mod tests {
     fn validates_media_urls_safely() {
         assert!(validate_media_url("https://youtu.be/dQw4w9WgXcQ").is_ok());
         assert!(validate_media_url("http://soundcloud.com/a/b").is_ok());
+        assert!(validate_media_url("https://93.184.216.34/audio.mp3").is_ok());
         assert!(validate_media_url("file:///etc/passwd").is_err());
         assert!(validate_media_url("--exec=evil").is_err());
         assert!(validate_media_url("https://example.com/a b").is_err());
         assert!(validate_media_url("javascript:alert(1)").is_err());
         assert!(validate_media_url("").is_err());
+        // SSRF rejections: localhost, loopback, private, link-local, unspecified, multicast.
+        for bad in [
+            "http://localhost/audio",
+            "http://localhost:8080/audio",
+            "http://LOCALHOST./audio",
+            "http://sub.localhost/audio",
+            "http://127.0.0.1/audio",
+            "http://127.0.0.1:9000/audio",
+            "http://10.0.0.1/audio",
+            "http://172.16.0.1/audio",
+            "http://192.168.1.1/audio",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://0.0.0.0/audio",
+            "http://224.0.0.1/audio",
+            "http://[::1]/audio",
+            "http://[::1]:8080/audio",
+            "http://[::]/audio",
+            "http://[fc00::1]/audio",
+            "http://[fe80::1]/audio",
+            "http://[ff02::1]/audio",
+            "http://[::ffff:127.0.0.1]/audio",
+            "http://user:pass@127.0.0.1/audio",
+        ] {
+            assert!(
+                validate_media_url(bad).is_err(),
+                "expected SSRF reject for {bad}"
+            );
+        }
     }
 
     #[test]

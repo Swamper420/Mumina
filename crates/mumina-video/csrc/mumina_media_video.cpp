@@ -96,6 +96,7 @@ AVCodecContext *open_stream_decoder(AVStream *st, MffDecoder *video, char *err, 
         if (video) {
             p_avcodec_free_context(&ctx);
             video->ctx = nullptr;
+            video->hw_fmt = AV_PIX_FMT_NONE;
             p_av_buffer_unref(&video->hw_device);
             return open_stream_decoder(st, nullptr, err, errlen);
         }
@@ -193,7 +194,8 @@ int emit_video(MfmPlayer *p, MfmItem *item) {
     item->height = f->height;
     // The Rust exporter can retain this frame without a download. Skip exotic
     // formats, non-square pixels and ranges the NV12 shader cannot represent.
-    if (p->allow_gpu && !p->turn.any() && f->hw_frames_ctx && f->width == p->display_w && f->height == p->display_h &&
+    if (p->allow_gpu && !p->turn.any() && f->hw_frames_ctx && f->hw_frames_ctx->data &&
+        f->width == p->display_w && f->height == p->display_h &&
         f->color_range != AVCOL_RANGE_JPEG &&
         (f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_UNSPECIFIED) &&
         reinterpret_cast<AVHWFramesContext *>(f->hw_frames_ctx->data)->sw_format == AV_PIX_FMT_NV12)

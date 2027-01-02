@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use mumina_protocol::{AccountId, ChannelId, ChatMessageDto, PeerInfo, SessionId};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tracing::{debug, warn};
 
 pub use protocol::{
@@ -31,6 +31,10 @@ use crate::{Bot, BotError, BotEvent};
 const EVENT_QUEUE: usize = 512;
 /// Ordered chat / channel commands waiting for the server.
 const COMMAND_QUEUE: usize = 256;
+/// Maximum length of a single command line read from stdin (2 MiB).
+const MAX_COMMAND_LINE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum concurrent `SendFile` upload tasks.
+const MAX_CONCURRENT_UPLOADS: usize = 4;
 
 /// Why [`run_bridge`] returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,14 +134,63 @@ where
     Ok(exit)
 }
 
+async fn read_line_capped<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<Result<String, String>>> {
+    let mut buf = Vec::new();
+    let mut too_long = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() && !too_long {
+                return Ok(None);
+            }
+            break;
+        }
+        let (consume_len, found_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        if !too_long {
+            let payload_len = if found_newline {
+                consume_len - 1
+            } else {
+                consume_len
+            };
+            if buf.len().saturating_add(payload_len) > max_bytes {
+                too_long = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&available[..payload_len]);
+            }
+        }
+        reader.consume(consume_len);
+        if found_newline {
+            break;
+        }
+    }
+    if too_long {
+        return Ok(Some(Err(format!(
+            "command line exceeds {max_bytes} bytes limit"
+        ))));
+    }
+    if buf.ends_with(b"\r") {
+        buf.pop();
+    }
+    Ok(Some(String::from_utf8(buf).map_err(|e| {
+        format!("command line is not valid UTF-8: {e}")
+    })))
+}
+
 async fn serve<R: AsyncBufRead + Unpin>(
     bot: &Arc<Bot>,
-    input: R,
+    mut input: R,
     events: &mpsc::Sender<BridgeEvent>,
     commands: &mpsc::Sender<BridgeCommand>,
     roster: &mut Roster,
 ) -> Result<BridgeExit, BotError> {
-    let mut lines = input.lines();
+    let upload_slots = Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS));
     loop {
         tokio::select! {
             event = bot.next_event() => {
@@ -166,9 +219,18 @@ async fn serve<R: AsyncBufRead + Unpin>(
                     return Ok(BridgeExit::OutputClosed);
                 }
             }
-            line = lines.next_line() => {
+            line = read_line_capped(&mut input, MAX_COMMAND_LINE_BYTES) => {
                 let Some(line) = line? else {
                     return Ok(BridgeExit::InputClosed);
+                };
+                let line = match line {
+                    Ok(line) => line,
+                    Err(message) => {
+                        if events.send(BridgeEvent::Error { message }).await.is_err() {
+                            return Ok(BridgeExit::OutputClosed);
+                        }
+                        continue;
+                    }
                 };
                 if line.trim().is_empty() {
                     continue;
@@ -193,11 +255,23 @@ async fn serve<R: AsyncBufRead + Unpin>(
                         }
                     },
                     BridgeCommand::StopSpeaking => bot.stop_speaking(),
-                    // Uploads can take seconds; run them beside the ordered queue.
+                    // Uploads can take seconds; run them beside the ordered queue, bounded.
                     cmd @ BridgeCommand::SendFile { .. } => {
+                        let Ok(permit) = Arc::clone(&upload_slots).try_acquire_owned() else {
+                            let message = format!(
+                                "too many concurrent file uploads (max {MAX_CONCURRENT_UPLOADS})"
+                            );
+                            if events.send(BridgeEvent::Error { message }).await.is_err() {
+                                return Ok(BridgeExit::OutputClosed);
+                            }
+                            continue;
+                        };
                         let bot = Arc::clone(bot);
                         let events = events.clone();
-                        tokio::spawn(async move { execute(&bot, cmd, &events).await });
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            execute(&bot, cmd, &events).await;
+                        });
                     }
                     cmd => {
                         if commands.send(cmd).await.is_err() {

@@ -105,6 +105,13 @@ FunctionEnd
 Section "Install"
   SetOutPath "$INSTDIR"
   Call WaitForExit
+  ${If} ${FileExists} "$INSTDIR\${EXE}"
+    ${IfNot} ${Silent}
+      MessageBox MB_ICONSTOP|MB_OK "${PRODUCT} is still running and could not be updated. Close ${PRODUCT} and run the installer again."
+    ${EndIf}
+    SetErrorLevel 2
+    Abort "${EXE} is still running."
+  ${EndIf}
 
   ; Leftovers of the Tauri-based builds and of the previous version's bundled libraries.
   Delete "$INSTDIR\mumina-desktop.exe"

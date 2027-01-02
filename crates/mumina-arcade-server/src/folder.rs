@@ -185,11 +185,26 @@ fn files_of(dir: &Path, id: &str) -> Vec<PathBuf> {
 pub fn install(dir: &Path, bytes: &[u8]) -> Result<Manifest, String> {
     let package = Package::from_file(bytes).map_err(|e| e.to_string())?;
     // Better to hear it now than when somebody wants to play.
-    load(package.clone())?;
-    let manifest = package.manifest;
+    let manifest = load(package)?.manifest;
+    let old = files_of(dir, &manifest.id);
+    if old.is_empty() {
+        let existing_ids: std::collections::BTreeSet<String> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| is_on(path) == Some(true))
+            .filter_map(|path| read(&path).ok().map(|p| p.manifest.id))
+            .collect();
+        if existing_ids.len() >= mumina_arcade::wire::MAX_GAMES {
+            return Err(format!(
+                "there are already {} games installed",
+                mumina_arcade::wire::MAX_GAMES
+            ));
+        }
+    }
     let write = || -> io::Result<()> {
         fs::create_dir_all(dir)?;
-        let old = files_of(dir, &manifest.id);
         let path = dir.join(format!("{}.{EXTENSION}", manifest.id));
         let staged = dir.join(format!(".{}.{EXTENSION}", manifest.id));
         fs::write(&staged, bytes)?;

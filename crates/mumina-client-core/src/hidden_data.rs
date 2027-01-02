@@ -33,14 +33,9 @@ pub(crate) async fn clean_bytes(bytes: Vec<u8>, enabled: bool) -> Result<Vec<u8>
         if is_song(&bytes) {
             return Ok(bytes);
         }
-        Ok(match metadata::clean_picture(&bytes) {
-            Ok(Some(clean)) => clean,
-            Ok(None) => bytes,
-            Err(e) => {
-                tracing::warn!("sending a picture as it is: {e}");
-                bytes
-            }
-        })
+        metadata::clean_picture(&bytes)
+            .map(|opt| opt.unwrap_or(bytes))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
     })
     .await
 }
@@ -89,10 +84,7 @@ fn clean_copy(path: &Path) -> io::Result<Option<(TempDir, PathBuf)>> {
         let patches = match metadata::hidden_ranges(&mut file) {
             Ok(patches) if !patches.is_empty() => patches,
             Ok(_) => return Ok(None),
-            Err(e) => {
-                tracing::warn!("sending a video as it is: {e}");
-                return Ok(None);
-            }
+            Err(e) => return Err(e),
         };
         let dir = scratch::folder()?;
         let copy = dir.path().join(name);
@@ -119,10 +111,7 @@ fn clean_copy(path: &Path) -> io::Result<Option<(TempDir, PathBuf)>> {
     let clean = match metadata::clean_picture(&bytes) {
         Ok(Some(clean)) => clean,
         Ok(None) => return Ok(None),
-        Err(e) => {
-            tracing::warn!("sending a picture as it is: {e}");
-            return Ok(None);
-        }
+        Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
     };
     let dir = scratch::folder()?;
     let copy = dir.path().join(name);
@@ -200,15 +189,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let song =
             b"\0\0\0\x14ftypM4A \0\0\0\0mp42\0\0\0\x20moov\0\0\0\x18udta\0\0\0\x10\xa9xyzsomewher";
-        for (name, bytes) in [
-            ("a.txt", &b"text"[..]),
-            ("b.m4a", song),
-            ("c.jpg", b"\xff\xd8\xff"),
-        ] {
+        for (name, bytes) in [("a.txt", &b"text"[..]), ("b.m4a", song)] {
             let path = dir.path().join(name);
             fs::write(&path, bytes).unwrap();
             assert_eq!(clean_file(&path, true).await.unwrap().path(), path);
         }
+        // A truncated/damaged recognized image fails closed instead of uploading unstripped bytes.
+        let bad_jpg = dir.path().join("c.jpg");
+        fs::write(&bad_jpg, b"\xff\xd8\xff").unwrap();
+        assert!(clean_file(&bad_jpg, true).await.is_err());
+        assert!(clean_bytes(b"\xff\xd8\xff".to_vec(), true).await.is_err());
         // The same boxes in a video name a place.
         let video = [&song[..8], b"isom", &song[12..]].concat();
         let path = dir.path().join("d.mp4");

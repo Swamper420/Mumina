@@ -14,6 +14,8 @@ const NOT_SUPPORTED: i32 = 58;
 
 /// Longest log line kept.
 const MAX_LINE: usize = 2000;
+/// Most bytes read per `fd_write` call.
+const MAX_LOG_WRITE: usize = 64 * 1024;
 /// Most random bytes at once.
 const MAX_RANDOM: usize = 64 * 1024;
 
@@ -102,8 +104,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 let part = after(parts, i * 8)?;
                 let ptr = read_u32(memory, part)?;
                 let len = read_u32(memory, after(part, 4)?)?;
-                log(state, slice(memory, ptr, len as usize)?);
+                let remaining = MAX_LOG_WRITE.saturating_sub(total as usize);
+                let take = (len as usize).min(remaining);
+                log(state, slice(memory, ptr, take)?);
                 total = total.saturating_add(len);
+                if len as usize >= remaining {
+                    break;
+                }
             }
             write(memory, written, &total.to_le_bytes())?;
             Ok(OK)

@@ -4383,15 +4383,18 @@ dependencies = [
  "rand 0.10.5",
  "sha2 0.11.3",
  "thiserror 2.0.27",
+ "zeroize",
 ]
 
 [[package]]
 name = "mumina-delta"
 version = "10.6.1"
 dependencies = [
+ "base64 0.23.1",
  "flate2",
  "hex",
  "memmap2",
+ "minisign",
  "qbsdiff",
  "serde",
  "serde_json",
@@ -4481,6 +4484,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.27",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -4568,6 +4572,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "flate2",
+ "libc",
  "minisign",
  "minisign-verify",
  "mumina-delta",

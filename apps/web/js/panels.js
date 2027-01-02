@@ -80,6 +80,7 @@ export function panelsUi({ state, $, mkBtn, esc, wasm, showGlobalError }) {
       a.textContent = 'Open';
       a.href = `/api/media/${encodeURIComponent(f.media_id)}?token=${encodeURIComponent(state.mediaToken)}`;
       a.target = '_blank';
+      a.rel = 'noopener noreferrer';
       row.append(a);
     }
     return row;

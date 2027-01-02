@@ -170,6 +170,10 @@ pub fn styled(text: &str) -> StyledText {
 
 /// Open a clicked chat link: web links in the browser, `mumina://` invites in the Connect dialog.
 pub fn open(app: &Rc<MainPresenter>, href: &str) {
+    if href.chars().any(|c| c.is_ascii_control()) {
+        tracing::warn!("ignoring a link with control characters");
+        return;
+    }
     let lower = href.to_ascii_lowercase();
     if lower.starts_with("mumina://") {
         crate::connect::open_with_address(app, href);

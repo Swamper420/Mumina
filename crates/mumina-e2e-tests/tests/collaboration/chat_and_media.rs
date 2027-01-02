@@ -40,7 +40,8 @@ async fn server_generates_jpeg_for_an_uploaded_video() {
     let mut config = ServerConfig::default_with_data_dir(root.join("server"));
     config.listen_addr = ([127, 0, 0, 1], 0).into();
     let store = open_store(&config);
-    let server = MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).expect("server");
+    let server = MuminaServer::bind(config, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("server");
     let addr = server.local_addr().expect("address");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let task = tokio::spawn(server.run(shutdown_rx));
@@ -628,8 +629,8 @@ async fn encrypted_chat_media_streaming_and_server_restart_persistence() {
     let _ = server_handle.await;
 
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
-    let server2 =
-        MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("rebind server");
+    let server2 = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("rebind server");
     let addr2 = server2.local_addr().expect("local_addr 2");
     let (shutdown_tx2, shutdown_rx2) = watch::channel(false);
     let server_handle2 = tokio::spawn(async move { server2.run(shutdown_rx2).await });
@@ -781,7 +782,8 @@ async fn admin_moderation_mute_move_and_kick() {
     let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+    let server =
+        MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone()).expect("bind");
     let addr = server.local_addr().expect("addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let handle = tokio::spawn(server.run(shutdown_rx));
@@ -912,7 +914,8 @@ async fn an_upload_batch_never_continues_on_another_server() {
         let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
         cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         let store = open_store(&cfg);
-        let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind");
+        let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+            .expect("bind");
         let addr = server.local_addr().expect("addr");
         requests.push(ConnectRequest {
             expected_fingerprint: Some(format_cert_fingerprint(&cert.fingerprint_sha256)),

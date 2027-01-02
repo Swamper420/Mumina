@@ -80,6 +80,13 @@ pub struct GeneratedServerCert {
     pub fingerprint_display: String,
 }
 
+impl Drop for GeneratedServerCert {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.key_pkcs8_der.zeroize();
+    }
+}
+
 /// Generate a self-signed certificate suitable for raw-IP TOFU self-hosting.
 pub fn generate_self_signed_cert(
     subject_alt_names: Vec<String>,
@@ -337,6 +344,8 @@ fn server_transport_config() -> quinn::TransportConfig {
     transport.stream_receive_window((4 * 1024 * 1024u32).into());
     transport.receive_window((16 * 1024 * 1024u32).into());
     transport.send_window(8 * 1024 * 1024);
+    transport.max_concurrent_bidi_streams(64u32.into());
+    transport.max_concurrent_uni_streams(64u32.into());
     transport
 }
 
@@ -397,8 +406,8 @@ mod tests {
         let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("gen cert");
         assert!(cert.fingerprint_display.starts_with("sha256:"));
 
-        let _server =
-            build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("server config");
+        let _server = build_server_config(cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+            .expect("server config");
         let policy = Arc::new(PinnedFingerprintPolicy {
             expected_sha256: cert.fingerprint_sha256,
         });
@@ -409,8 +418,8 @@ mod tests {
     async fn quic_tofu_cbor_and_datagram_round_trip() {
         let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("gen cert");
         let expected_fp = cert.fingerprint_sha256;
-        let server_cfg =
-            build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("server cfg");
+        let server_cfg = build_server_config(cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+            .expect("server cfg");
         let server_ep =
             bind_server_endpoint(SocketAddr::from(([127, 0, 0, 1], 0)), server_cfg).expect("bind");
         let server_addr = server_ep.local_addr().expect("local_addr");
@@ -550,8 +559,8 @@ mod tests {
 
         let cert = generate_self_signed_cert(vec!["localhost".to_string()]).expect("gen cert");
         let expected_fp = cert.fingerprint_sha256;
-        let server_cfg =
-            build_server_config(cert.cert_der, cert.key_pkcs8_der).expect("server cfg");
+        let server_cfg = build_server_config(cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+            .expect("server cfg");
         let server_ep =
             bind_server_endpoint(SocketAddr::from(([127, 0, 0, 1], 0)), server_cfg).expect("bind");
         let server_addr = server_ep.local_addr().expect("local_addr");

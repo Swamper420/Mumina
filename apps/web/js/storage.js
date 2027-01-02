@@ -74,7 +74,7 @@ export function exportSeedDownload(seed, fingerprint) {
 export async function parseImportedSeedFile(file) {
   const text = await file.text();
   const obj = JSON.parse(text);
-  if (!obj || typeof obj.seed_hex !== 'string' || obj.seed_hex.length !== 64) {
+  if (!obj || typeof obj.seed_hex !== 'string' || !/^[0-9a-fA-F]{64}$/.test(obj.seed_hex)) {
     throw new Error('Invalid Mumina device key file');
   }
   return hexToBytes(obj.seed_hex);

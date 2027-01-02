@@ -66,11 +66,19 @@ fn add(app: &Rc<ServerPresenter>) {
 }
 
 async fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let size = tokio::fs::metadata(path).await.map_err(|e| e.to_string())?;
-    if size.len() > MOST_BYTES {
+    use tokio::io::AsyncReadExt as _;
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MOST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MOST_BYTES {
         return Err("This file is too large for a game.".into());
     }
-    tokio::fs::read(path).await.map_err(|e| e.to_string())
+    Ok(bytes)
 }
 
 fn upload(app: &Rc<ServerPresenter>, file: Vec<u8>) {

@@ -91,6 +91,34 @@ pub enum ManifestError {
     TooMuch,
 }
 
+fn is_windows_reserved(id: &str) -> bool {
+    matches!(
+        id,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
 /// Whether `id` can name a game. Such a name is safe as a file name too.
 #[must_use]
 pub fn is_valid_id(id: &str) -> bool {
@@ -100,6 +128,7 @@ pub fn is_valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !is_windows_reserved(id)
 }
 
 impl Manifest {
@@ -175,7 +204,20 @@ pub(crate) mod tests {
         for good in ["pong", "draw-guess", "2048"] {
             assert!(is_valid_id(good), "{good}");
         }
-        for bad in ["", "..", "a/b", "Pong", "-a", "a-", "a b", &"a".repeat(33)] {
+        for bad in [
+            "",
+            "..",
+            "a/b",
+            "Pong",
+            "-a",
+            "a-",
+            "a b",
+            "con",
+            "nul",
+            "com1",
+            "lpt9",
+            &"a".repeat(33),
+        ] {
             assert!(!is_valid_id(bad), "{bad}");
         }
     }

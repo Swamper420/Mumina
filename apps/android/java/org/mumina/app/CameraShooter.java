@@ -434,7 +434,7 @@ final class CameraShooter {
     }
 
     private File newFile(String what, String extension) {
-        String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT)
+        String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss.SSS", java.util.Locale.ROOT)
                 .format(new java.util.Date());
         folder.mkdirs();
         return new File(folder, what + " " + when + extension);

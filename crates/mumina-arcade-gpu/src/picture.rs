@@ -2,7 +2,9 @@
 
 use std::collections::VecDeque;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use mumina_arcade::abi::MAX_PICTURE_SIDE;
 
 use crate::{Gpu, GpuError};
 
@@ -38,21 +40,42 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
+    pub(crate) fn waiting_bytes(&self) -> u64 {
+        self.waiting
+            .iter()
+            .fold(0_u64, |acc, copy| acc.saturating_add(copy.buffer.size()))
+    }
+
     pub(crate) fn present(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,
+        used_bytes: u64,
     ) -> Result<(), GpuError> {
         use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba8UnormSrgb};
+        if self.waiting.len() >= IN_FLIGHT {
+            return Ok(());
+        }
         let bgra = match texture.format() {
             Rgba8Unorm | Rgba8UnormSrgb => false,
             Bgra8Unorm | Bgra8UnormSrgb => true,
             other => return Err(GpuError::new(format!("a {other:?} texture can't be shown"))),
         };
         let (width, height) = (texture.width(), texture.height());
+        if width > MAX_PICTURE_SIDE || height > MAX_PICTURE_SIDE {
+            return Err(GpuError::new("the game's picture is too large"));
+        }
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let size = u64::from(stride) * u64::from(height);
+        let waiting_bytes = self.waiting_bytes();
+        if used_bytes
+            .saturating_add(waiting_bytes)
+            .saturating_add(size)
+            > crate::MAX_BYTES
+        {
+            return Err(GpuError::new("the game needs too much graphics memory"));
+        }
         let buffer = self
             .spare
             .iter()
@@ -134,6 +157,7 @@ impl Gpu {
     /// The graphics card gave up.
     pub fn take_picture(&mut self, wait: bool) -> Result<Option<Shown>, GpuError> {
         let _ = self.device.poll(wgpu::PollType::Poll);
+        let deadline = Instant::now() + PATIENCE;
         let mut newest = None;
         while let Some(copy) = self.pictures.waiting.front() {
             let done = match copy.mapped.try_recv() {
@@ -142,12 +166,17 @@ impl Gpu {
                 Err(mpsc::TryRecvError::Empty)
                     if wait || self.pictures.waiting.len() > IN_FLIGHT =>
                 {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
                     let waited = self.device.poll(wgpu::PollType::Wait {
                         submission_index: None,
-                        timeout: Some(PATIENCE),
+                        timeout: Some(left),
                     });
                     waited.map_err(|e| GpuError::new(e.to_string()))?;
-                    copy.mapped.recv_timeout(PATIENCE).unwrap_or(false)
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    copy.mapped.recv_timeout(left).unwrap_or(false)
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
             };

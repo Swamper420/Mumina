@@ -87,10 +87,12 @@ impl ServerStore {
                     "Video file is empty or exceeds the maximum size for video emojis".into(),
                 ));
             }
+            let _job = self.inner.thumbnail_job.lock().await;
             let (frame_delay_ms, frames) =
                 tokio::time::timeout(CONVERT_TIMEOUT, transcode_video_emoji(self, &media_id))
                     .await
                     .map_err(|_| ServerError::Store("Video emoji conversion timed out".into()))??;
+            drop(_job);
             self.set_emoji(user, admin, name, frame_delay_ms, frames)
                 .await
         }
@@ -328,6 +330,12 @@ async fn probe_duration_secs(mut file: std::fs::File) -> Result<Option<f64>, Ser
         .args([
             "-v",
             "error",
+            "-max_alloc",
+            "67108864",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            "mov,matroska,avi,flv,mpegts,mpeg,ogg,yuv4mpegpipe,gif,webp_pipe",
             "-show_entries",
             "format=duration:stream=duration",
             "-of",

@@ -9,10 +9,15 @@ use mumina_arcade::gpu::{
 
 use crate::{Gpu, GpuError, Thing};
 
+/// Longest WGSL shader source a game may supply.
+const MAX_SHADER_BYTES: usize = 512 * 1024;
+/// Most readback staging bytes in flight at once.
+const MAX_READ_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Bytes on their way back to the game.
 pub(crate) struct Read {
     ticket: u32,
-    buffer: wgpu::Buffer,
+    pub(crate) buffer: wgpu::Buffer,
     mapped: mpsc::Receiver<bool>,
 }
 
@@ -29,11 +34,14 @@ fn texture_bytes(texture: &Texture) -> u64 {
     let block = texture.format.block_dimensions();
     let bytes = u64::from(texture.format.block_copy_size(None).unwrap_or(8));
     let size = texture.size;
-    let blocks = u64::from(size.width.div_ceil(block.0)) * u64::from(size.height.div_ceil(block.1));
-    let one =
-        blocks * bytes * u64::from(size.depth_or_array_layers) * u64::from(texture.sample_count);
+    let blocks = u64::from(size.width.div_ceil(block.0))
+        .saturating_mul(u64::from(size.height.div_ceil(block.1)));
+    let one = blocks
+        .saturating_mul(bytes)
+        .saturating_mul(u64::from(size.depth_or_array_layers))
+        .saturating_mul(u64::from(texture.sample_count));
     if texture.mip_level_count > 1 {
-        one * 4 / 3
+        one.saturating_mul(4) / 3
     } else {
         one
     }
@@ -43,6 +51,7 @@ impl Gpu {
     pub(crate) fn command(&mut self, command: Command) -> Result<(), GpuError> {
         match command {
             Command::CreateBuffer { id, size, usage } => {
+                self.check_new_thing(id)?;
                 self.room_for(size)?;
                 // Games never see the memory itself, so mapping is ours alone.
                 let usage = usage
@@ -58,6 +67,7 @@ impl Gpu {
                 self.keep(id, Thing::Buffer(buffer))
             }
             Command::CreateTexture { id, mut texture } => {
+                self.check_new_thing(id)?;
                 let bytes = texture_bytes(&texture);
                 self.room_for(bytes)?;
                 if texture.sample_count == 1
@@ -82,6 +92,7 @@ impl Gpu {
                 self.keep(id, Thing::Texture(texture, bytes))
             }
             Command::CreateView { id, texture, view } => {
+                self.check_new_thing(id)?;
                 let view = self
                     .texture(texture)?
                     .create_view(&wgpu::TextureViewDescriptor {
@@ -99,6 +110,7 @@ impl Gpu {
                 self.keep(id, Thing::View(view))
             }
             Command::CreateSampler { id, sampler } => {
+                self.check_new_thing(id)?;
                 let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
                     label: None,
                     address_mode_u: sampler.address_mode_u,
@@ -116,6 +128,10 @@ impl Gpu {
                 self.keep(id, Thing::Sampler(sampler))
             }
             Command::CreateShader { id, wgsl } => {
+                self.check_new_thing(id)?;
+                if wgsl.len() > MAX_SHADER_BYTES {
+                    return Err(GpuError::new("the shader is too large"));
+                }
                 // With all checks: no reading outside of buffers, and no endless loops.
                 let shader = self
                     .device
@@ -126,6 +142,7 @@ impl Gpu {
                 self.keep(id, Thing::Shader(shader))
             }
             Command::CreateBindGroupLayout { id, entries } => {
+                self.check_new_thing(id)?;
                 let layout =
                     self.device
                         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -139,6 +156,7 @@ impl Gpu {
                 pipeline,
                 index,
             } => {
+                self.check_new_thing(id)?;
                 let layout = match self.things.get(&pipeline) {
                     Some(Thing::RenderPipeline(p)) => p.get_bind_group_layout(index),
                     Some(Thing::ComputePipeline(p)) => p.get_bind_group_layout(index),
@@ -147,6 +165,7 @@ impl Gpu {
                 self.keep(id, Thing::BindGroupLayout(layout))
             }
             Command::CreatePipelineLayout { id, groups } => {
+                self.check_new_thing(id)?;
                 let groups = groups
                     .into_iter()
                     .map(|group| group.map(|id| self.bind_group_layout(id)).transpose())
@@ -165,6 +184,7 @@ impl Gpu {
                 layout,
                 entries,
             } => {
+                self.check_new_thing(id)?;
                 let entries = entries
                     .iter()
                     .map(|(binding, resource)| {
@@ -197,10 +217,12 @@ impl Gpu {
                 self.keep(id, Thing::BindGroup(group))
             }
             Command::CreateRenderPipeline { id, pipeline } => {
+                self.check_new_thing(id)?;
                 let pipeline = self.create_render_pipeline(&pipeline)?;
                 self.keep(id, Thing::RenderPipeline(pipeline))
             }
             Command::CreateComputePipeline { id, layout, stage } => {
+                self.check_new_thing(id)?;
                 let pipeline =
                     self.device
                         .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -249,13 +271,34 @@ impl Gpu {
             Command::Read { ticket, from } => self.read(ticket, from),
             Command::Present(id) => {
                 let texture = self.texture(id)?.clone();
-                self.pictures.present(&self.device, &self.queue, &texture)
+                let used = self.bytes.saturating_add(self.read_bytes());
+                self.pictures
+                    .present(&self.device, &self.queue, &texture, used)
             }
         }
     }
 
+    fn read_bytes(&self) -> u64 {
+        self.reads
+            .iter()
+            .fold(0_u64, |acc, r| acc.saturating_add(r.buffer.size()))
+    }
+
+    fn check_new_thing(&self, id: mumina_arcade::gpu::Id) -> Result<(), GpuError> {
+        if !self.things.contains_key(&id) && self.things.len() >= crate::MAX_THINGS {
+            return Err(GpuError::new(
+                "the game created too many graphics resources",
+            ));
+        }
+        Ok(())
+    }
+
     fn room_for(&self, bytes: u64) -> Result<(), GpuError> {
-        if self.bytes.saturating_add(bytes) > crate::MAX_BYTES {
+        let used = self
+            .bytes
+            .saturating_add(self.pictures.waiting_bytes())
+            .saturating_add(self.read_bytes());
+        if used.saturating_add(bytes) > crate::MAX_BYTES {
             return Err(GpuError::new("the game needs too much graphics memory"));
         }
         Ok(())
@@ -487,9 +530,14 @@ impl Gpu {
     fn read(&mut self, ticket: u32, from: Part) -> Result<(), GpuError> {
         let (source, end) = self.part(from)?;
         let size = end - from.offset;
-        if size > mumina_arcade::abi::MAX_VALUE_BYTES as u64 || self.reads.len() >= 64 {
+        let in_flight = self.read_bytes();
+        if size > mumina_arcade::abi::MAX_VALUE_BYTES as u64
+            || self.reads.len() >= 64
+            || in_flight.saturating_add(size) > MAX_READ_BYTES
+        {
             return Err(GpuError::new("the game reads back too much at once"));
         }
+        self.room_for(size)?;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size,

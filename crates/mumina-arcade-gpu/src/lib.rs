@@ -162,7 +162,10 @@ impl Gpu {
             .ok_or_else(|| GpuError::new("this Mumina doesn't know one of the game's commands"))?;
         // `wgpu` panics about a few mistakes instead of reporting them.
         let done = catch_unwind(AssertUnwindSafe(|| {
-            commands.into_iter().try_for_each(|c| self.command(c))
+            commands.into_iter().try_for_each(|c| {
+                self.failed()?;
+                self.command(c)
+            })
         }));
         done.unwrap_or_else(|panic| {
             let text = panic
@@ -181,7 +184,7 @@ impl Gpu {
 
     fn keep(&mut self, id: Id, thing: Thing) -> Result<(), GpuError> {
         self.let_go(id);
-        self.bytes += thing.bytes();
+        self.bytes = self.bytes.saturating_add(thing.bytes());
         self.things.insert(id, thing);
         if self.things.len() > MAX_THINGS || self.bytes > MAX_BYTES {
             return Err(GpuError::new("the game needs too much graphics memory"));
@@ -191,7 +194,7 @@ impl Gpu {
 
     fn let_go(&mut self, id: Id) {
         if let Some(thing) = self.things.remove(&id) {
-            self.bytes -= thing.bytes();
+            self.bytes = self.bytes.saturating_sub(thing.bytes());
         }
     }
 }

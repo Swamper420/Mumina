@@ -473,20 +473,29 @@ fn put_settings(st: &ServerState<'_>, reply: &SettingsReply) {
     st.set_settings_ready(true);
 }
 
+/// Validate the form against the previous settings and the server's memory limit.
+fn check_settings(
+    draft: &crate::ServerData,
+    old: &mumina_protocol::ServerSettings,
+    overview: Option<&ServerOverview>,
+) -> Result<mumina_protocol::ServerSettings, String> {
+    let most = overview.and_then(text::most_memory_mb);
+    form::read(draft, old).and_then(|s| match most {
+        Some(most) if u64::from(s.memory.total_mb) > most => Err(format!(
+            "Memory: at most {}, three quarters of the computer's memory.",
+            amount::show(most * amount::MB)
+        )),
+        _ => Ok(s),
+    })
+}
+
 /// The draft changed: see what is different, and whether it can be saved.
 fn edited(app: &ServerPresenter) {
     let ui = app.model.borrow();
     let Some(reply) = &ui.settings else { return };
     let st = state(app);
     let draft = st.get_draft();
-    let most = ui.overview.as_ref().and_then(text::most_memory_mb);
-    let wanted = form::read(&draft, &reply.settings).and_then(|s| match most {
-        Some(most) if u64::from(s.memory.total_mb) > most => Err(format!(
-            "Memory: at most {}, three quarters of the computer's memory.",
-            amount::show(most * amount::MB)
-        )),
-        _ => Ok(s),
-    });
+    let wanted = check_settings(&draft, &reply.settings, ui.overview.as_ref());
     st.set_memory_shares(
         form::memory(&draft, &reply.settings.memory)
             .map(|m| text::memory_shares(&m))
@@ -502,7 +511,7 @@ fn save(app: &Rc<ServerPresenter>) {
     let what = {
         let ui = app.model.borrow();
         let Some(reply) = &ui.settings else { return };
-        match form::read(&st.get_draft(), &reply.settings) {
+        match check_settings(&st.get_draft(), &reply.settings, ui.overview.as_ref()) {
             Ok(settings) => AdminRequest::SaveSettings {
                 revision: reply.revision,
                 settings: Box::new(settings),

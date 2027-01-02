@@ -302,8 +302,11 @@ impl ClientSettings {
         self.watch_party_volume_pct = self.watch_party_volume_pct.min(100);
         self.high_pass_filter_hz = self.high_pass_filter_hz.min(300);
 
-        if self.dpdfnet_model.trim().is_empty() {
+        let model = self.dpdfnet_model.trim();
+        if model.is_empty() || mumina_audio::find_model(model).is_none() {
             self.dpdfnet_model = mumina_audio::DEFAULT_DPDFNET_MODEL.to_string();
+        } else if model != self.dpdfnet_model {
+            self.dpdfnet_model = model.to_string();
         }
         if !self.dpdfnet_attenuation_limit_db.is_finite() {
             self.dpdfnet_attenuation_limit_db = 100.0;

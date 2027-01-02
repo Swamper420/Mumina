@@ -13,7 +13,7 @@ use mumina_delta::{Release, patch_file_name};
 use semver::Version;
 use serde::Deserialize;
 
-use crate::release::Http;
+use crate::release::{Http, ReleaseSource};
 use crate::{Result, UpdateError, Verifier};
 
 pub use swap::{remove_retired, swap_program};
@@ -55,6 +55,7 @@ pub struct ClientRelease {
     current: Version,
     platform: Option<&'static str>,
     asset: Option<Asset>,
+    source: Option<ReleaseSource>,
 }
 
 /// Where the parts of an update go.
@@ -114,10 +115,18 @@ pub fn parse_manifest(
         notes: manifest.notes,
         current: current.clone(),
         platform,
+        source: None,
     }))
 }
 
 impl ClientRelease {
+    /// Derive asset and delta download URLs from `source` instead of trusting manifest URLs.
+    #[must_use]
+    pub fn with_source(mut self, source: ReleaseSource) -> Self {
+        self.source = Some(source);
+        self
+    }
+
     /// Whether there is a signed file for this platform.
     #[must_use]
     pub fn is_installable(&self) -> bool {
@@ -156,8 +165,9 @@ impl ClientRelease {
             .ok_or_else(|| UpdateError::Manifest("no signed build for this platform".into()))
     }
 
-    /// Name of the full download. It has to carry the release's version: the signature covers
-    /// the name, so an older signed file cannot be passed off as this release.
+    /// Name of the full download. It has to carry the release's version and platform suffix:
+    /// the signature covers the name, so an older or wrong-platform signed file cannot be passed
+    /// off as this release.
     fn asset_name(&self) -> Result<String> {
         let url = &self.asset()?.url;
         let name = url.rsplit('/').next().unwrap_or_default();
@@ -166,6 +176,19 @@ impl ClientRelease {
             return Err(UpdateError::Manifest(format!(
                 "{url} is not a file of v{}",
                 self.version
+            )));
+        }
+        let expected_suffix = match self.platform {
+            Some("linux-x86_64") => Some("_amd64.AppImage"),
+            Some("windows-x86_64") => Some("_x64-setup.exe"),
+            Some("android-aarch64") => Some("_android.apk"),
+            _ => None,
+        };
+        if let Some(suffix) = expected_suffix
+            && !name.ends_with(suffix)
+        {
+            return Err(UpdateError::Manifest(format!(
+                "{url} does not match expected platform suffix {suffix}"
             )));
         }
         Ok(name.to_owned())
@@ -202,9 +225,14 @@ impl ClientRelease {
     ) -> Result<Prepared> {
         let asset = self.asset()?;
         let name = self.asset_name()?;
+        let url = match &self.source {
+            Some(source) => source.asset_url(&self.version, &name),
+            None => asset.url.clone(),
+        };
         let file = place.download_path(&name);
         let result = async {
-            http.download_with_progress(&asset.url, &file, |written, total| {
+            http.validate_url(&url)?;
+            http.download_with_progress(&url, &file, |written, total| {
                 progress(Progress::Downloading { written, total });
             })
             .await?;
@@ -232,16 +260,34 @@ impl ClientRelease {
         let asset = self.asset()?;
         let asset_name = self.asset_name()?;
         let patch_name = patch_file_name(&release);
+        let url = match &self.source {
+            Some(source) => source.delta_url(&patch_name),
+            None => delta.url.clone(),
+        };
         let patch = place.download_path(&patch_name);
         let out = match &place.patched {
             Patched::Asset => place.download_path(&asset_name),
             Patched::Program(path) => path.clone(),
         };
         let result = async {
-            http.download_with_progress(&delta.url, &patch, |written, total| {
-                progress(Progress::Downloading { written, total });
-            })
-            .await?;
+            http.validate_url(&url)?;
+            if delta.size == 0 || delta.size > crate::release::MAX_BUNDLE_BYTES {
+                return Err(UpdateError::Manifest(format!(
+                    "delta size {} is out of bounds",
+                    delta.size
+                )));
+            }
+            let written = http
+                .download_with_progress(&url, &patch, |written, total| {
+                    progress(Progress::Downloading { written, total });
+                })
+                .await?;
+            if written != delta.size {
+                return Err(UpdateError::Bundle(format!(
+                    "delta size mismatch: downloaded {written} bytes, manifest declared {}",
+                    delta.size
+                )));
+            }
             // Nothing in the patch is read before its signature is checked.
             verify(verifier, &patch, &delta.signature, patch_name).await?;
             progress(Progress::Patching);

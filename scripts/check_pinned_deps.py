@@ -31,6 +31,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,6 @@ ALL_TARGETS = (
     "ort",
     "appimagetool",
     "appimage-runtime",
-    "tauri-cli",
 )
 
 USER_AGENT = "mumina-pinned-deps-checker/1.0"
@@ -81,7 +81,7 @@ def parse_semver(version: str) -> tuple[int, ...] | None:
 
 def http_headers(url: str) -> dict[str, str]:
     headers = {"User-Agent": USER_AGENT}
-    if "api.github.com" in url:
+    if urllib.parse.urlparse(url).hostname == "api.github.com":
         headers["Accept"] = "application/vnd.github+json"
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:
@@ -152,7 +152,7 @@ def read_yaml_env(text: str, key: str) -> str:
 
 def replace_yaml_env(text: str, key: str, value: str) -> str:
     pattern = re.compile(rf'^(\s*{re.escape(key)}:\s*)"([^"]+)"', flags=re.MULTILINE)
-    new_text, count = pattern.subn(rf'\1"{value}"', text, count=1)
+    new_text, count = pattern.subn(lambda m: f'{m.group(1)}"{value}"', text, count=1)
     if count != 1:
         raise ValueError(f"Expected 1 occurrence of {key} in {RELEASE_YML}, found {count}")
     return new_text
@@ -167,7 +167,7 @@ def read_shell_var(text: str, key: str) -> str:
 
 def replace_shell_var(text: str, key: str, value: str) -> str:
     pattern = re.compile(rf"^({re.escape(key)}=)([^\s#]+)", flags=re.MULTILINE)
-    new_text, count = pattern.subn(rf"\1{value}", text, count=1)
+    new_text, count = pattern.subn(lambda m: f"{m.group(1)}{value}", text, count=1)
     if count != 1:
         raise ValueError(
             f"Expected 1 occurrence of {key} in {ANDROID_FFMPEG_SH}, found {count}"
@@ -180,7 +180,10 @@ def is_month_end_autobuild(tag: str) -> bool:
     match = re.match(r"^autobuild-(\d{4})-(\d{2})-(\d{2})-", tag)
     if not match:
         return False
-    day = dt.date(*map(int, match.groups()))
+    try:
+        day = dt.date(*map(int, match.groups()))
+    except ValueError:
+        return False
     return (day + dt.timedelta(days=1)).month != day.month
 
 
@@ -598,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-major",
         action="store_true",
-        help="Allow major version bumps for android-ffmpeg, ort, and tauri-cli.",
+        help="Allow major version bumps for android-ffmpeg and ort.",
     )
     parser.add_argument(
         "--json",
@@ -622,7 +625,6 @@ def main(argv: list[str] | None = None) -> int:
             "ort": read_yaml_env(release_text, "ORT_VERSION"),
             "appimagetool": read_yaml_env(release_text, "APPIMAGETOOL_VERSION"),
             "appimage-runtime": read_yaml_env(release_text, "APPIMAGE_RUNTIME_VERSION"),
-            "tauri-cli": read_yaml_env(release_text, "TAURI_CLI_VERSION"),
         }
         results = [
             CheckResult(name=k, current=current_map[k], status="pinned")
@@ -664,8 +666,6 @@ def main(argv: list[str] | None = None) -> int:
                     release_text,
                     args.cooldown_days,
                 )
-            elif target == "tauri-cli":
-                res = check_tauri_cli(release_text, args.cooldown_days, args.allow_major)
             else:
                 raise ValueError(f"Unknown target: {target}")
         except Exception as exc:  # noqa: BLE001

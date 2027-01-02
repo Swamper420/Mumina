@@ -12,6 +12,10 @@ use thiserror::Error;
 
 /// How much one game may save.
 pub const QUOTA_BYTES: u64 = 256 * 1024 * 1024;
+/// Overhead charged per saved row toward quota.
+const ROW_OVERHEAD: u64 = 64;
+/// Most rows one game may save.
+const MAX_ROWS_PER_GAME: u64 = 100_000;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -31,12 +35,23 @@ pub enum StoreError {
 pub struct ArcadeStore {
     conn: Arc<Mutex<Connection>>,
     key: Arc<StorageKey>,
-    /// Bytes each game has saved, once somebody asked.
-    used: Arc<Mutex<HashMap<String, u64>>>,
+    /// `(bytes, row_count)` each game has saved, once somebody asked.
+    /// Always locked after `conn` so DB reads, quota checks, writes, and cache updates are atomic.
+    used: Arc<Mutex<HashMap<String, (u64, u64)>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn query_usage(conn: &Connection, game: &str) -> Result<(u64, u64), StoreError> {
+    let (used, rows): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(length(ciphertext) + length(CAST(key AS BLOB)) + ?2), 0), COUNT(*)
+         FROM arcade_saves WHERE game = ?1",
+        params![game, ROW_OVERHEAD as i64],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((used.unsigned_abs(), rows.unsigned_abs()))
 }
 
 impl ArcadeStore {
@@ -91,37 +106,65 @@ impl ArcadeStore {
         if value.len() > MAX_VALUE_BYTES {
             return Err(StoreError::TooLarge);
         }
-        let used = self.used(game)?;
-        let old: Option<i64> = self
-            .conn()
+        let (nonce, data) = self.key.encrypt_arcade_value(game, key, value)?;
+        let row_size = |data_len: u64| data_len + key.len() as u64 + ROW_OVERHEAD;
+        let new_size = row_size(data.len() as u64);
+        let conn = self.conn();
+        let mut cache = lock(&self.used);
+        let (mut used, mut rows) = match cache.get(game) {
+            Some(&entry) => entry,
+            None => query_usage(&conn, game)?,
+        };
+        let old: Option<i64> = conn
             .query_row(
                 "SELECT length(ciphertext) FROM arcade_saves WHERE game = ?1 AND key = ?2",
                 params![game, key],
                 |r| r.get(0),
             )
             .optional()?;
-        let (nonce, data) = self.key.encrypt_arcade_value(game, key, value)?;
-        let size = |data: u64| data + key.len() as u64;
-        let used = used - old.map_or(0, |len| size(len.unsigned_abs())).min(used)
-            + size(data.len() as u64);
+        match old {
+            Some(len) => {
+                used = used.saturating_sub(row_size(len.unsigned_abs()));
+            }
+            None => {
+                if rows >= MAX_ROWS_PER_GAME {
+                    return Err(StoreError::Full);
+                }
+                rows = rows.saturating_add(1);
+            }
+        }
+        used = used.saturating_add(new_size);
         if used > QUOTA_BYTES {
             return Err(StoreError::Full);
         }
-        self.conn().execute(
+        conn.execute(
             "INSERT INTO arcade_saves (game, key, nonce, ciphertext) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (game, key) DO UPDATE SET nonce = ?3, ciphertext = ?4",
             params![game, key, nonce, data],
         )?;
-        lock(&self.used).insert(game.to_owned(), used);
+        cache.insert(game.to_owned(), (used, rows));
         Ok(())
     }
 
     pub(crate) fn delete(&self, game: &str, key: &str) -> Result<(), StoreError> {
-        self.conn().execute(
+        let conn = self.conn();
+        let old: Option<i64> = conn
+            .query_row(
+                "SELECT length(ciphertext) FROM arcade_saves WHERE game = ?1 AND key = ?2",
+                params![game, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        conn.execute(
             "DELETE FROM arcade_saves WHERE game = ?1 AND key = ?2",
             params![game, key],
         )?;
-        lock(&self.used).remove(game);
+        let mut cache = lock(&self.used);
+        if let (Some(len), Some((used, rows))) = (old, cache.get_mut(game)) {
+            let removed = len.unsigned_abs() + key.len() as u64 + ROW_OVERHEAD;
+            *used = used.saturating_sub(removed);
+            *rows = rows.saturating_sub(1);
+        }
         Ok(())
     }
 
@@ -153,17 +196,13 @@ impl ArcadeStore {
 
     /// Bytes a game has saved.
     pub(crate) fn used(&self, game: &str) -> Result<u64, StoreError> {
-        if let Some(used) = lock(&self.used).get(game) {
-            return Ok(*used);
+        let conn = self.conn();
+        let mut cache = lock(&self.used);
+        if let Some(&(used, _)) = cache.get(game) {
+            return Ok(used);
         }
-        let used: i64 = self.conn().query_row(
-            "SELECT COALESCE(SUM(length(ciphertext) + length(CAST(key AS BLOB))), 0)
-             FROM arcade_saves WHERE game = ?1",
-            [game],
-            |r| r.get(0),
-        )?;
-        let used = used.unsigned_abs();
-        lock(&self.used).insert(game.to_owned(), used);
+        let (used, rows) = query_usage(&conn, game)?;
+        cache.insert(game.to_owned(), (used, rows));
         Ok(used)
     }
 }
@@ -219,13 +258,13 @@ pub(crate) mod tests {
             store.put("pong", "x", &vec![0; MAX_VALUE_BYTES + 1]),
             Err(StoreError::TooLarge)
         ));
-        lock(&store.used).insert("pong".into(), QUOTA_BYTES - 100);
+        lock(&store.used).insert("pong".into(), (QUOTA_BYTES - 100, 1));
         assert!(matches!(
             store.put("pong", "x", &big),
             Err(StoreError::Full)
         ));
         store.put("golf", "x", &big).unwrap();
         store.put("golf", "x", b"small again").unwrap();
-        assert!(store.used("golf").unwrap() < 100);
+        assert!(store.used("golf").unwrap() < 200);
     }
 }

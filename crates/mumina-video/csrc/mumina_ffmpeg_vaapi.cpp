@@ -8,7 +8,10 @@
 #include "mumina_ffmpeg_internal.h"
 
 #if !defined(_WIN32) && __has_include(<va/va_backend.h>)
+#include <algorithm>
+#include <memory>
 #include <mutex>
+#include <vector>
 
 #include <va/va.h>
 #include <va/va_backend.h>
@@ -17,6 +20,7 @@ extern "C" {
 }
 
 struct MffVaapiRate {
+    std::mutex state_lock;
     VADriverContextP driver = nullptr;
     decltype(VADriverVTable::vaCreateBuffer) create_buffer = nullptr;
     decltype(VADriverVTable::vaEndPicture) end_picture = nullptr;
@@ -29,15 +33,14 @@ struct MffVaapiRate {
     uint32_t bits_per_second = 0;
     uint32_t vbv_bits = 0;
     bool dirty = false;
-    MffVaapiRate *next = nullptr;
 };
 
 static std::mutex g_rates_lock;
-static MffVaapiRate *g_rates = nullptr;
+static std::vector<std::shared_ptr<MffVaapiRate>> g_rates;
 
-static MffVaapiRate *find_rate(VADriverContextP driver) {
+static std::shared_ptr<MffVaapiRate> find_rate(VADriverContextP driver) {
     std::lock_guard<std::mutex> guard(g_rates_lock);
-    for (MffVaapiRate *r = g_rates; r; r = r->next) {
+    for (const auto &r : g_rates) {
         if (r->driver == driver) {
             return r;
         }
@@ -63,28 +66,30 @@ static void rewrite(const MffVaapiRate *r, VAEncMiscParameterHRD *hrd) {
 static VAStatus hooked_create_buffer(VADriverContextP ctx, VAContextID context, VABufferType type,
                                      unsigned int size, unsigned int count, void *data,
                                      VABufferID *id) {
-    MffVaapiRate *r = find_rate(ctx);
+    std::shared_ptr<MffVaapiRate> r = find_rate(ctx);
     if (!r) {
         return VA_STATUS_ERROR_INVALID_CONTEXT;
     }
+    auto create_fn = r->create_buffer;
     if (type == VAEncMiscParameterBufferType && data && count == 1 &&
         size >= sizeof(VAEncMiscParameterBuffer)) {
         VAEncMiscParameterBuffer *misc = static_cast<VAEncMiscParameterBuffer *>(data);
         const size_t body = size - sizeof(VAEncMiscParameterBuffer);
+        std::lock_guard<std::mutex> state_guard(r->state_lock);
         if (misc->type == VAEncMiscParameterTypeRateControl && body >= sizeof(r->rc)) {
             VAEncMiscParameterRateControl *rc =
                 reinterpret_cast<VAEncMiscParameterRateControl *>(misc->data);
-            rewrite(r, rc);
+            rewrite(r.get(), rc);
             r->rc = *rc;
             r->have_rc = true;
         } else if (misc->type == VAEncMiscParameterTypeHRD && body >= sizeof(r->hrd)) {
             VAEncMiscParameterHRD *hrd = reinterpret_cast<VAEncMiscParameterHRD *>(misc->data);
-            rewrite(r, hrd);
+            rewrite(r.get(), hrd);
             r->hrd = *hrd;
             r->have_hrd = true;
         }
     }
-    return r->create_buffer(ctx, context, type, size, count, data, id);
+    return create_fn(ctx, context, type, size, count, data, id);
 }
 
 template <typename T>
@@ -104,18 +109,33 @@ static void send_misc(MffVaapiRate *r, VAContextID context, VAEncMiscParameterTy
 }
 
 static VAStatus hooked_end_picture(VADriverContextP ctx, VAContextID context) {
-    MffVaapiRate *r = find_rate(ctx);
+    std::shared_ptr<MffVaapiRate> r = find_rate(ctx);
     if (!r) {
         return VA_STATUS_ERROR_INVALID_CONTEXT;
     }
-    if (r->dirty && r->have_rc) {
-        rewrite(r, &r->rc);
-        send_misc(r, context, VAEncMiscParameterTypeRateControl, r->rc);
-        if (r->have_hrd) {
-            rewrite(r, &r->hrd);
-            send_misc(r, context, VAEncMiscParameterTypeHRD, r->hrd);
+    bool send_rc = false;
+    bool send_hrd = false;
+    VAEncMiscParameterRateControl rc_copy = {};
+    VAEncMiscParameterHRD hrd_copy = {};
+    {
+        std::lock_guard<std::mutex> state_guard(r->state_lock);
+        if (r->dirty && r->have_rc) {
+            rewrite(r.get(), &r->rc);
+            rc_copy = r->rc;
+            send_rc = true;
+            if (r->have_hrd) {
+                rewrite(r.get(), &r->hrd);
+                hrd_copy = r->hrd;
+                send_hrd = true;
+            }
+            r->dirty = false;
         }
-        r->dirty = false;
+    }
+    if (send_rc) {
+        send_misc(r.get(), context, VAEncMiscParameterTypeRateControl, rc_copy);
+        if (send_hrd) {
+            send_misc(r.get(), context, VAEncMiscParameterTypeHRD, hrd_copy);
+        }
     }
     return r->end_picture(ctx, context);
 }
@@ -136,37 +156,50 @@ MffVaapiRate *vaapi_rate_attach(AVBufferRef *hw_device) {
         !table->vaDestroyBuffer) {
         return nullptr;
     }
-    MffVaapiRate *r = new MffVaapiRate();
+    auto r = std::make_shared<MffVaapiRate>();
     r->driver = display->pDriverContext;
     r->create_buffer = table->vaCreateBuffer;
     r->end_picture = table->vaEndPicture;
     {
         std::lock_guard<std::mutex> guard(g_rates_lock);
-        r->next = g_rates;
-        g_rates = r;
+        g_rates.push_back(r);
+        table->vaCreateBuffer = hooked_create_buffer;
+        table->vaEndPicture = hooked_end_picture;
     }
-    table->vaCreateBuffer = hooked_create_buffer;
-    table->vaEndPicture = hooked_end_picture;
-    return r;
+    return r.get();
 }
 
 void vaapi_rate_set(MffVaapiRate *r, int64_t bits_per_second, int64_t vbv_bits) {
+    if (!r) {
+        return;
+    }
+    std::lock_guard<std::mutex> state_guard(r->state_lock);
     r->bits_per_second = static_cast<uint32_t>(bits_per_second);
     r->vbv_bits = static_cast<uint32_t>(vbv_bits);
     r->dirty = true;
 }
 
 void vaapi_rate_detach(MffVaapiRate *r) {
+    if (!r) {
+        return;
+    }
+    std::shared_ptr<MffVaapiRate> removed;
     {
         std::lock_guard<std::mutex> guard(g_rates_lock);
-        for (MffVaapiRate **at = &g_rates; *at; at = &(*at)->next) {
-            if (*at == r) {
-                *at = r->next;
-                break;
+        auto it = std::find_if(g_rates.begin(), g_rates.end(),
+                               [r](const std::shared_ptr<MffVaapiRate> &entry) {
+                                   return entry.get() == r;
+                               });
+        if (it != g_rates.end()) {
+            removed = std::move(*it);
+            g_rates.erase(it);
+            if (removed->driver && removed->driver->vtable) {
+                removed->driver->vtable->vaCreateBuffer = removed->create_buffer;
+                removed->driver->vtable->vaEndPicture = removed->end_picture;
             }
         }
     }
-    delete r;
+    // `removed` drops outside `g_rates_lock`; any in-flight hook still holds its own shared_ptr.
 }
 
 #elif !defined(_WIN32)

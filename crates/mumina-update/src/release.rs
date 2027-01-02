@@ -18,6 +18,9 @@ pub const DEFAULT_REPO: &str = "Swamper420/Mumina";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// Largest accepted bundle tarball.
 pub const MAX_BUNDLE_BYTES: u64 = 1024 * 1024 * 1024;
+const JSON_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_REDIRECTS: usize = 10;
 
 /// Where releases are downloaded from.
 #[derive(Debug, Clone)]
@@ -46,8 +49,18 @@ impl ReleaseSource {
     }
 
     #[must_use]
+    pub fn manifest_sig_url(&self) -> String {
+        format!("{}/latest/download/latest.json.sig", self.base)
+    }
+
+    #[must_use]
     pub fn asset_url(&self, version: &Version, asset: &str) -> String {
         format!("{}/download/v{version}/{asset}", self.base)
+    }
+
+    #[must_use]
+    pub fn delta_url(&self, patch: &str) -> String {
+        format!("{}/download/deltas/{patch}", self.base)
     }
 }
 
@@ -67,28 +80,80 @@ pub fn parse_manifest_version(json: &str) -> Result<Version> {
 /// Small HTTPS client for the manifest and assets.
 pub struct Http {
     client: reqwest::Client,
+    https_only: bool,
 }
 
 impl Http {
     pub fn new() -> Result<Self> {
+        Self::build(true)
+    }
+
+    /// Build a client that also permits plain HTTP (for local loopback tests only).
+    #[doc(hidden)]
+    pub fn for_loopback_test() -> Result<Self> {
+        Self::build(false)
+    }
+
+    fn build(https_only: bool) -> Result<Self> {
         // Justification: `ring` matches the rest of the workspace (no NASM/Perl toolchain).
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let redirect = reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= MAX_REDIRECTS {
+                return attempt.error("too many redirects");
+            }
+            let target = attempt.url();
+            if https_only && target.scheme() != "https" {
+                return attempt.error("redirect to non-HTTPS URL refused");
+            }
+            if !matches!(target.scheme(), "https" | "http") {
+                return attempt.error("redirect to unsupported URL scheme refused");
+            }
+            let origin_host = attempt.previous().first().and_then(|u| u.host_str());
+            if !is_allowed_redirect_host(origin_host, target.host_str()) {
+                return attempt.error("redirect to untrusted host refused");
+            }
+            attempt.follow()
+        });
         let builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(60))
+            .timeout(DOWNLOAD_TIMEOUT)
+            .https_only(https_only)
+            .redirect(redirect)
             .user_agent(concat!("mumina-update/", env!("CARGO_PKG_VERSION")));
         #[cfg(target_os = "android")]
         let builder = builder.tls_certs_only(android_system_roots());
         let client = builder
             .build()
             .map_err(|e| UpdateError::Http(format!("HTTP client init failed: {e}")))?;
-        Ok(Self { client })
+        Ok(Self { client, https_only })
     }
 
-    async fn get(&self, url: &str) -> Result<reqwest::Response> {
+    /// Verify that `url` uses an allowed scheme (HTTPS in production) and has a host.
+    pub fn validate_url(&self, url: &str) -> Result<()> {
+        let parsed =
+            reqwest::Url::parse(url).map_err(|e| UpdateError::Http(format!("{url}: {e}")))?;
+        if self.https_only && parsed.scheme() != "https" {
+            return Err(UpdateError::Http(format!("{url}: HTTPS is required")));
+        }
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(UpdateError::Http(format!(
+                "{url}: unsupported URL scheme '{}'",
+                parsed.scheme()
+            )));
+        }
+        if parsed.host_str().is_none_or(str::is_empty) {
+            return Err(UpdateError::Http(format!("{url}: missing host")));
+        }
+        Ok(())
+    }
+
+    async fn get(&self, url: &str, timeout: Duration) -> Result<reqwest::Response> {
+        self.validate_url(url)?;
         self.client
             .get(url)
+            .timeout(timeout)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -97,7 +162,14 @@ impl Http {
 
     /// Fetch a small text file (manifest, signature).
     pub async fn get_text(&self, url: &str, max_bytes: u64) -> Result<String> {
-        let mut resp = self.get(url).await?;
+        let mut resp = self.get(url, JSON_TIMEOUT).await?;
+        if let Some(len) = resp.content_length()
+            && len > max_bytes
+        {
+            return Err(UpdateError::Http(format!(
+                "{url}: larger than {max_bytes} bytes"
+            )));
+        }
         let mut body = Vec::new();
         while let Some(chunk) = resp
             .chunk()
@@ -134,8 +206,15 @@ impl Http {
         dest: &Path,
         mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<u64> {
-        let mut resp = self.get(url).await?;
+        let mut resp = self.get(url, DOWNLOAD_TIMEOUT).await?;
         let content_length = resp.content_length();
+        if let Some(len) = content_length
+            && len > MAX_BUNDLE_BYTES
+        {
+            return Err(UpdateError::Http(format!(
+                "{url}: larger than {MAX_BUNDLE_BYTES} bytes"
+            )));
+        }
         let mut file = tokio::fs::File::create(dest)
             .await
             .map_err(|e| UpdateError::io(dest, e))?;
@@ -163,6 +242,22 @@ impl Http {
     }
 }
 
+fn is_allowed_redirect_host(origin: Option<&str>, target: Option<&str>) -> bool {
+    let (Some(origin), Some(target)) = (origin, target) else {
+        return false;
+    };
+    let origin = origin.to_ascii_lowercase();
+    let target = target.to_ascii_lowercase();
+    if origin == target {
+        return true;
+    }
+    let is_github = origin == "github.com" || origin.ends_with(".github.com");
+    is_github
+        && (target == "github.com"
+            || target.ends_with(".github.com")
+            || target.ends_with(".githubusercontent.com"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,7 +267,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_reports_bytes_before_the_response_finishes() {
-        let http = Http::new().unwrap();
+        let http = Http::for_loopback_test().unwrap();
         let dest =
             std::env::temp_dir().join(format!("mumina-update-progress-{}", std::process::id()));
         for content_length in [Some(8), None] {

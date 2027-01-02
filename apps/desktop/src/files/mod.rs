@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -170,6 +171,7 @@ pub fn drop_on_surface(app: &Rc<FilesPresenter>, surface: usize, paths: &[PathBu
 
 /// Files and folders dropped on the main window while the Files page shows: upload them to the
 /// open folder.
+#[cfg(not(target_os = "android"))]
 pub fn drop_on_page(app: &Rc<FilesPresenter>, paths: Vec<PathBuf>) {
     let ui = app.model.borrow().clone();
     if let Some(ui) = ui {

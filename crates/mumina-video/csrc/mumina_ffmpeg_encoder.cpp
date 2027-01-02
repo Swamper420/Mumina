@@ -1,5 +1,6 @@
 // H.264 encoder sessions of the FFmpeg shim.
 #include "mumina_ffmpeg_internal.h"
+#include <climits>
 
 // Source pixel layouts understood by the encoder (mirrors `PixelFormat` in Rust).
 // NV12 is what the GPU path reads back: both planes in one piece, rows without padding.
@@ -43,17 +44,18 @@ static void encoder_free(MffEncoder *e) {
     if (e->hw_frames) {
         p_av_buffer_unref(&e->hw_frames);
     }
+#ifndef _WIN32
+    if (e->vaapi_rate) {
+        // Restore vtable hooks while `e->hw_device` still holds the VA display alive.
+        vaapi_rate_detach(e->vaapi_rate);
+    }
+#endif
     if (e->hw_device) {
         p_av_buffer_unref(&e->hw_device);
     }
     if (e->src_frame) {
         p_av_frame_free(&e->src_frame);
     }
-#ifndef _WIN32
-    if (e->vaapi_rate) {
-        vaapi_rate_detach(e->vaapi_rate); // the VA display went with the last device reference
-    }
-#endif
 #ifdef _WIN32
     d3d11_encoder_free(e->d3d11);
 #endif
@@ -195,7 +197,8 @@ static MffEncoder *open_encoder(const MffEncoderConfig *cfg, void *d3d11_device,
     ctx->framerate = AVRational{cfg->fps, 1};
     ctx->bit_rate = static_cast<int64_t>(cfg->bitrate_kbps) * 1000;
     ctx->rc_max_rate = ctx->bit_rate;
-    ctx->rc_buffer_size = cfg->vbv_kbit * 1000;
+    const int64_t vbv_bits = static_cast<int64_t>(cfg->vbv_kbit) * 1000;
+    ctx->rc_buffer_size = vbv_bits > INT_MAX ? INT_MAX : static_cast<int>(vbv_bits < 0 ? 0 : vbv_bits);
     ctx->gop_size = cfg->gop;
     ctx->level = cfg->level;
     ctx->max_b_frames = 0;
@@ -317,12 +320,14 @@ extern "C" int mff_encoder_set_bitrate(MffEncoder *e, int kbps, int vbv_kbit) {
         return 0;
     }
     const int64_t rate = static_cast<int64_t>(kbps) * 1000;
+    const int64_t vbv_bits = static_cast<int64_t>(vbv_kbit) * 1000;
+    const int clamped_vbv = vbv_bits > INT_MAX ? INT_MAX : static_cast<int>(vbv_bits);
     e->ctx->bit_rate = rate;
     e->ctx->rc_max_rate = rate;
-    e->ctx->rc_buffer_size = vbv_kbit * 1000;
+    e->ctx->rc_buffer_size = clamped_vbv;
 #ifndef _WIN32
     if (e->vaapi_rate) {
-        vaapi_rate_set(e->vaapi_rate, rate, e->ctx->rc_buffer_size);
+        vaapi_rate_set(e->vaapi_rate, rate, vbv_bits);
     }
 #endif
     return 1;
@@ -345,7 +350,7 @@ int encoder_submit(MffEncoder *e, AVFrame *picture, int force_idr, char *err, in
 static int convert_pixels(MffEncoder *e, const uint8_t *src, int src_w, int src_h, int src_stride,
                           int src_fmt, char *err, int errlen) {
     AVPixelFormat in_fmt = src_pix_fmt(src_fmt);
-    if (!src || src_w <= 0 || src_h <= 0 || in_fmt == AV_PIX_FMT_NONE) {
+    if (!src || src_w <= 0 || src_h <= 0 || src_stride <= 0 || in_fmt == AV_PIX_FMT_NONE) {
         copy_err(err, errlen, "invalid encoder input");
         return -1;
     }

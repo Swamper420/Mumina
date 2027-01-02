@@ -26,6 +26,12 @@ const MIN_FRAME: Duration = Duration::from_micros(4_000);
 const READ_POLL: Duration = Duration::from_millis(2);
 /// Time between two frames in which the game drew nothing.
 const IDLE_FRAME: Duration = Duration::from_millis(16);
+/// Lines a game may log in [`LOG_WINDOW`].
+const MAX_LOG_LINES: u32 = 50;
+const LOG_WINDOW: Duration = Duration::from_secs(10);
+/// Pictures a game may ask to save in [`SAVE_WINDOW`].
+const MAX_SAVED_PICTURES: u32 = 5;
+const SAVE_WINDOW: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picture {
@@ -116,6 +122,10 @@ struct ClientHost {
     gpu: Option<Arc<Mutex<Gpu>>>,
     microphone: bool,
     desk: Arc<Mutex<Desk>>,
+    log_window: Instant,
+    log_lines: u32,
+    save_window: Instant,
+    saved_pictures: u32,
 }
 
 /// What the thread has to know about the calls of the last event.
@@ -154,12 +164,20 @@ impl Host for ClientHost {
             ClientCall::Copy(text) => self.shell.request(Request::Copy(text)),
             ClientCall::Paste => self.shell.request(Request::Paste),
             ClientCall::SavePicture { name, png } => {
+                if self.save_window.elapsed() > SAVE_WINDOW {
+                    self.save_window = Instant::now();
+                    self.saved_pictures = 0;
+                }
+                if self.saved_pictures >= MAX_SAVED_PICTURES {
+                    return Reply::Error("too many pictures saved at once".into());
+                }
                 if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
                     return Reply::Error("that is not a PNG".into());
                 }
                 if let Err(e) = self.shell.save_picture(&safe_name(&name), &png) {
                     return Reply::Error(e);
                 }
+                self.saved_pictures += 1;
             }
             ClientCall::Record { ms } => {
                 if !self.microphone {
@@ -192,8 +210,44 @@ impl Host for ClientHost {
     }
 
     fn log(&mut self, line: &str) {
-        tracing::info!("[game] {line}");
+        if self.log_window.elapsed() > LOG_WINDOW {
+            self.log_window = Instant::now();
+            self.log_lines = 0;
+        }
+        self.log_lines += 1;
+        if self.log_lines <= MAX_LOG_LINES {
+            tracing::info!("[game] {line}");
+        }
     }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_lowercase().as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
 }
 
 /// `name` as a file name anywhere, without an ending.
@@ -206,7 +260,12 @@ fn safe_name(name: &str) -> String {
     };
     let name: String = name.chars().map(clean).take(80).collect();
     let name = name.trim_matches(['.', ' ']);
-    if name.is_empty() { "Picture" } else { name }.to_owned()
+    if name.is_empty() || is_windows_reserved_name(name) {
+        "Picture"
+    } else {
+        name
+    }
+    .to_owned()
 }
 
 /// `screen`, made small enough for a picture.
@@ -375,6 +434,7 @@ pub(crate) fn run(setup: Setup, inputs: &Receiver<Input>) -> Option<String> {
     let info = gpu.as_ref().map(|gpu| gpu.info().clone());
     let gpu = gpu.map(|gpu| Arc::new(Mutex::new(gpu)));
     let desk = Arc::<Mutex<Desk>>::default();
+    let now = Instant::now();
     let host = ClientHost {
         saves,
         sound,
@@ -384,12 +444,15 @@ pub(crate) fn run(setup: Setup, inputs: &Receiver<Input>) -> Option<String> {
         gpu: gpu.clone(),
         microphone: ready.part.manifest.may(Permission::Microphone),
         desk: Arc::clone(&desk),
+        log_window: now,
+        log_lines: 0,
+        save_window: now,
+        saved_pictures: 0,
     };
     let sandbox = match Sandbox::new(&ready.module, Limits::CLIENT, host) {
         Ok(sandbox) => sandbox,
         Err(e) => return Some(format!("The game could not start: {e}.")),
     };
-    let now = Instant::now();
     let mut running = Running {
         sandbox,
         gpu,
@@ -443,5 +506,8 @@ mod tests {
         assert_eq!(safe_name("My: art.png"), "My- art");
         assert_eq!(safe_name("../../x"), "-..-x");
         assert_eq!(safe_name(" .. "), "Picture");
+        assert_eq!(safe_name("CON.png"), "Picture");
+        assert_eq!(safe_name("nul"), "Picture");
+        assert_eq!(safe_name("com1.txt"), "Picture");
     }
 }

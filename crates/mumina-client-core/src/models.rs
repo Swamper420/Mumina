@@ -47,12 +47,13 @@ impl ModelManager {
     }
 
     /// Resolve expected local file path and optional expected SHA-256 for a model ID.
+    /// Unknown model IDs return an empty path and `None`.
     #[must_use]
     pub fn resolve_model(&self, model_id: &str) -> (PathBuf, Option<String>) {
         if let Some(entry) = find_model(model_id) {
             (self.models_dir.join(&entry.filename), entry.sha256.clone())
         } else {
-            (self.models_dir.join(format!("{model_id}.onnx")), None)
+            (PathBuf::new(), None)
         }
     }
 
@@ -104,7 +105,12 @@ impl ModelManager {
 
         tokio::fs::create_dir_all(&self.models_dir).await?;
         let dest = self.models_dir.join(&entry.filename);
-        let tmp_dest = self.models_dir.join(format!("{}.part", entry.filename));
+        let suffix = hex::encode(mumina_crypto::random_bytes::<8>());
+        let tmp_dest = self.models_dir.join(format!(
+            "{}.{}-{suffix}.part",
+            entry.filename,
+            std::process::id()
+        ));
 
         let builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
@@ -132,9 +138,18 @@ impl ModelManager {
             .await
             .map_err(|e| ClientError::InvalidInput(format!("download stream error: {e}")))?
         {
+            let next_total = total_bytes.saturating_add(chunk.len() as u64);
+            if entry.size_bytes > 0 && next_total > entry.size_bytes {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_dest).await;
+                return Err(ClientError::InvalidInput(format!(
+                    "download exceeded expected size for {}: limit {} bytes",
+                    entry.id, entry.size_bytes
+                )));
+            }
             file.write_all(&chunk).await?;
             hasher.update(&chunk);
-            total_bytes += chunk.len() as u64;
+            total_bytes = next_total;
         }
         file.flush().await?;
         drop(file);

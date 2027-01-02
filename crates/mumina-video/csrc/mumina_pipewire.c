@@ -65,8 +65,10 @@ static void load(void) {
         return;
 #define LOAD(name)                                                                               \
     p_##name = (__typeof__(p_##name))dlsym(lib, #name);                                          \
-    if (!p_##name)                                                                               \
-        return;
+    if (!p_##name) {                                                                             \
+        dlclose(lib);                                                                            \
+        return;                                                                                  \
+    }
     PW_FUNCTIONS(LOAD)
 #undef LOAD
     p_pw_init(NULL, NULL);
@@ -360,10 +362,11 @@ static void read_cursor(Mpw *s, struct spa_buffer *buffer) {
             if (fits && copy_cursor(s->cursor_pixels, SPA_PTROFF(c, start, uint8_t), bitmap)) {
                 next.width = w;
                 next.height = h;
+                next.serial++;
             } else if (spa_meta_bitmap_is_valid(bitmap)) {
                 next.width = next.height = 0; // Applications hide the pointer like this.
+                next.serial++;
             }
-            next.serial++;
         }
         // Only meaningful with an image, but every desktop repeats it with every position.
         if (next.serial != s->cursor.serial) {
@@ -545,9 +548,11 @@ int mpw_format(Mpw *s, uint32_t *width, uint32_t *height, int32_t *dmabuf) {
     return have;
 }
 
-static void describe(Mpw *s, struct pw_buffer *buffer, MpwPicture *out) {
+static bool describe(Mpw *s, struct pw_buffer *buffer, MpwPicture *out) {
     struct spa_buffer *spa = buffer->buffer;
     Slot *slot = buffer->user_data;
+    if (!slot || s->format.size.width == 0 || s->format.size.height == 0)
+        return false;
     memset(out, 0, sizeof(*out));
     slot->held = true;
     out->handle = slot;
@@ -588,6 +593,7 @@ static void describe(Mpw *s, struct pw_buffer *buffer, MpwPicture *out) {
             out->crop_h = r->size.height;
         }
     }
+    return true;
 }
 
 // The newest picture not seen yet: 1. Only the pointer changed: 2. Nothing in time: 0. The stream
@@ -605,9 +611,14 @@ int mpw_wait(Mpw *s, uint64_t timeout_ns, MpwPicture *out, MpwCursor *cursor, ch
         snprintf(err, errlen, "%s", s->error);
         result = -1;
     } else if (s->latest) {
-        describe(s, s->latest, out);
+        struct pw_buffer *buf = s->latest;
         s->latest = NULL;
-        result = 1;
+        if (describe(s, buf, out)) {
+            result = 1;
+        } else {
+            p_pw_stream_queue_buffer(s->stream, buf);
+            result = 0;
+        }
     } else if (s->cursor_moved) {
         result = 2;
     }
@@ -636,7 +647,8 @@ int mpw_copy(Mpw *s, const MpwPicture *picture, uint8_t *dst, size_t len) {
     p_pw_thread_loop_lock(s->loop);
     const Slot *slot = picture->handle;
     const struct spa_data *data = slot->buffer ? &slot->buffer->buffer->datas[0] : NULL;
-    if (data && data->data && data->chunk->stride > 0) {
+    if (data && data->data && data->chunk->stride > 0 && picture->crop_w > 0 &&
+        picture->crop_h > 0) {
         size_t stride = (size_t)data->chunk->stride, row = (size_t)picture->crop_w * 4;
         size_t start = data->chunk->offset + picture->crop_y * stride +
                        (size_t)picture->crop_x * 4;

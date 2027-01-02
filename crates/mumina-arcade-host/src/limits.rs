@@ -49,10 +49,19 @@ impl ResourceLimiter for Limiter {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired <= 1_000_000)
+        let bytes_fit = desired
+            .checked_mul(8)
+            .is_some_and(|bytes| bytes <= self.memory_bytes);
+        let fits = desired <= 100_000 && bytes_fit;
+        self.refused |= !fits;
+        Ok(fits)
     }
 
     fn memories(&self) -> usize {
         1
+    }
+
+    fn tables(&self) -> usize {
+        16
     }
 }

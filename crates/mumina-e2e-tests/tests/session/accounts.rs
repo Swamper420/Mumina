@@ -45,8 +45,8 @@ impl Rig {
         config.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         let store = open_store(&config);
         let cert = generate_self_signed_cert(vec!["localhost".into()]).expect("cert");
-        let server =
-            MuminaServer::bind(config, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+        let server = MuminaServer::bind(config, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+            .expect("bind server");
         let addr = server.local_addr().expect("address");
         let (stop, stopped) = watch::channel(false);
         Self {
@@ -54,7 +54,7 @@ impl Rig {
             addr,
             store,
             fingerprint: cert.fingerprint_sha256,
-            fingerprint_text: cert.fingerprint_display,
+            fingerprint_text: cert.fingerprint_display.clone(),
             stop,
             server: tokio::spawn(server.run(stopped)),
         }

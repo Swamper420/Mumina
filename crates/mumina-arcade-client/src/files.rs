@@ -19,6 +19,10 @@ use crate::legacy;
 const FORGET_AFTER: Duration = Duration::from_secs(60 * 24 * 3600);
 /// How much one game may save on this device, per server.
 const MAX_SAVED_BYTES: usize = 64 * 1024 * 1024;
+/// Most keys one game may save on this device.
+const MAX_SAVED_KEYS: usize = 4096;
+/// Minimum quota cost charged for each saved file.
+const MIN_FILE_COST: usize = 4096;
 /// Compiled games to keep in memory.
 const MAX_COMPILED: usize = 3;
 
@@ -126,6 +130,10 @@ impl Files {
 
     /// What `game` saved on this device for the server with this fingerprint.
     pub(crate) fn saves(&self, server: Option<[u8; 32]>, game: &str) -> Saves {
+        if !mumina_arcade::is_valid_id(game) {
+            tracing::warn!(game, "refusing saves for invalid game id");
+            return Saves::empty();
+        }
         // The first half names it well enough, and leaves room in short paths.
         let server = server.map_or_else(|| "none".into(), |id| hex::encode(&id[..16]));
         let dir = self.dir.join("saves").join(server).join(game);
@@ -158,11 +166,18 @@ struct Saved {
 
 /// Everything one game saved here. It is read at once and written as it changes.
 pub(crate) struct Saves {
-    dir: PathBuf,
+    dir: Option<PathBuf>,
     values: BTreeMap<String, Vec<u8>>,
 }
 
 impl Saves {
+    fn empty() -> Self {
+        Self {
+            dir: None,
+            values: BTreeMap::new(),
+        }
+    }
+
     fn open(dir: PathBuf) -> Self {
         let mut values = BTreeMap::new();
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -174,11 +189,14 @@ impl Saves {
                 values.insert(saved.key, saved.value);
             }
         }
-        Self { dir, values }
+        Self {
+            dir: Some(dir),
+            values,
+        }
     }
 
-    fn path(&self, key: &str) -> PathBuf {
-        self.dir.join(hex::encode(Sha256::digest(key.as_bytes())))
+    fn path(dir: &Path, key: &str) -> PathBuf {
+        dir.join(hex::encode(Sha256::digest(key.as_bytes())))
     }
 
     pub(crate) fn get(&self, key: &str) -> Reply {
@@ -186,27 +204,40 @@ impl Saves {
     }
 
     pub(crate) fn put(&mut self, key: String, value: Vec<u8>) -> Reply {
+        let Some(dir) = self.dir.as_ref() else {
+            return Reply::Error("invalid game id".into());
+        };
         if !(1..=MAX_KEY_BYTES).contains(&key.len()) || value.len() > MAX_VALUE_BYTES {
             return Reply::Error("that key or value is too long".into());
         }
+        if !self.values.contains_key(&key) && self.values.len() >= MAX_SAVED_KEYS {
+            return Reply::Error("this game has saved as many keys as it may".into());
+        }
+        let cost = |k: usize, v: usize| k.saturating_add(v).max(MIN_FILE_COST);
         let others = self.values.iter().filter(|(k, _)| **k != key);
-        let used: usize = others.map(|(k, v)| k.len() + v.len()).sum();
-        if used + key.len() + value.len() > MAX_SAVED_BYTES {
+        let used: usize = others.map(|(k, v)| cost(k.len(), v.len())).sum();
+        if used.saturating_add(cost(key.len(), value.len())) > MAX_SAVED_BYTES {
             return Reply::Error("this game has saved as much as it may".into());
         }
         let bytes = mumina_arcade::encode(&Saved {
             key: key.clone(),
             value: value.clone(),
         });
-        let written = fs::create_dir_all(&self.dir).and_then(|()| write(&self.path(&key), &bytes));
-        // Even if the disk is full, the game goes on with what it knows.
-        self.values.insert(key, value);
-        written.map_or_else(|e| Reply::Error(e.to_string()), |()| Reply::Done)
+        let written = fs::create_dir_all(dir).and_then(|()| write(&Self::path(dir, &key), &bytes));
+        match written {
+            Ok(()) => {
+                self.values.insert(key, value);
+                Reply::Done
+            }
+            Err(e) => Reply::Error(e.to_string()),
+        }
     }
 
     pub(crate) fn delete(&mut self, key: &str) -> Reply {
-        if self.values.remove(key).is_some() {
-            let _ = fs::remove_file(self.path(key));
+        if self.values.remove(key).is_some()
+            && let Some(dir) = self.dir.as_ref()
+        {
+            let _ = fs::remove_file(Self::path(dir, key));
         }
         Reply::Done
     }

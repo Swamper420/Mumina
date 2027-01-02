@@ -100,6 +100,9 @@ pub fn open_path_in_os(path: &Path) -> Result<(), String> {
 /// Open a local file or directory in the OS file manager / default handler with stdio silenced.
 #[cfg(not(target_os = "android"))]
 pub fn open_path_in_os(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("refusing to open a relative path".into());
+    }
     #[cfg(target_os = "windows")]
     let status = Command::new("explorer")
         .arg(path)

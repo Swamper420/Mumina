@@ -102,6 +102,7 @@ public class MuminaActivity extends NativeActivity {
     private static final int REQUEST_PERMISSIONS = 4102;
     // 4104 is ScreenCapture.REQUEST_PROJECTION.
     private static final int REQUEST_CAMERA = 4105;
+    private static final long MAX_COPY_BYTES = 512L * 1024 * 1024;
     private static final String MESSAGES_CHANNEL = "messages";
 
     private final List<String[]> pendingIntents = new ArrayList<>();
@@ -351,7 +352,15 @@ public class MuminaActivity extends NativeActivity {
     }
 
     public void openUrl(String url) {
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        if (url == null) {
+            return;
+        }
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         runOnUiThread(() -> {
             try {
@@ -554,6 +563,9 @@ public class MuminaActivity extends NativeActivity {
             Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             String text = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (stream != null) {
+                if (!isAllowedUri(stream)) {
+                    return;
+                }
                 List<Uri> one = new ArrayList<>();
                 one.add(stream);
                 new Thread(() -> {
@@ -577,13 +589,57 @@ public class MuminaActivity extends NativeActivity {
         nativeIntent(kind, value);
     }
 
+    private boolean isAllowedUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if ("file".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        if ("content".equalsIgnoreCase(scheme)) {
+            String ownAuthority = getPackageName() + ".files";
+            if (ownAuthority.equalsIgnoreCase(uri.getAuthority())) {
+                return false;
+            }
+        }
+        String path = uri.getPath();
+        return path == null || !isInsideAppDir(path);
+    }
+
+    private boolean isInsideAppDir(String path) {
+        try {
+            String canonical = new File(path).getCanonicalPath();
+            File[] privateDirs = {
+                getDataDir(),
+                getFilesDir(),
+                getCacheDir(),
+            };
+            for (File dir : privateDirs) {
+                if (dir == null) {
+                    continue;
+                }
+                String root = dir.getCanonicalPath();
+                if (canonical.equals(root) || canonical.startsWith(root + File.separator)) {
+                    return true;
+                }
+            }
+        } catch (IOException ignored) {
+            // Virtual content:// paths may not map to filesystem entries.
+        }
+        return false;
+    }
+
     private String[] copyToCache(List<Uri> uris) {
         List<String> paths = new ArrayList<>();
         File dir = new File(new File(getCacheDir(), "picked"), String.valueOf(System.nanoTime()));
         dir.mkdirs();
         for (Uri uri : uris) {
+            if (!isAllowedUri(uri)) {
+                continue;
+            }
             String name = displayName(uri);
-            File out = new File(dir, name);
+            File out = uniqueFile(dir, name);
             try (InputStream in = getContentResolver().openInputStream(uri);
                     OutputStream os = new FileOutputStream(out)) {
                 if (in == null) {
@@ -596,6 +652,22 @@ public class MuminaActivity extends NativeActivity {
             }
         }
         return paths.toArray(new String[0]);
+    }
+
+    private static File uniqueFile(File dir, String name) {
+        File candidate = new File(dir, name);
+        if (!candidate.exists()) {
+            return candidate;
+        }
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            candidate = new File(dir, stem + " (" + i + ")" + ext);
+            if (!candidate.exists()) {
+                return candidate;
+            }
+        }
     }
 
     private String displayName(Uri uri) {
@@ -612,9 +684,22 @@ public class MuminaActivity extends NativeActivity {
             name = uri.getLastPathSegment();
         }
         if (name == null || name.isEmpty()) {
-            name = "file";
+            return "file";
         }
-        return name.replace('/', '_').replace('\0', '_');
+        StringBuilder clean = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char ch = name.charAt(i);
+            if (ch == '/' || ch == '\\' || ch < 0x20 || ch == 0x7F) {
+                clean.append('_');
+            } else {
+                clean.append(ch);
+            }
+        }
+        String result = clean.toString();
+        if (result.isEmpty() || ".".equals(result) || "..".equals(result)) {
+            return "file";
+        }
+        return result;
     }
 
     // ---- Helpers ---------------------------------------------------------------------------
@@ -634,8 +719,13 @@ public class MuminaActivity extends NativeActivity {
 
     private static void copy(InputStream in, OutputStream out) throws IOException {
         byte[] buf = new byte[64 * 1024];
+        long total = 0;
         int n;
         while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > MAX_COPY_BYTES) {
+                throw new IOException("file exceeds maximum copy size");
+            }
             out.write(buf, 0, n);
         }
     }

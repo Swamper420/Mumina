@@ -113,15 +113,15 @@ pub(crate) fn attach(app: &Rc<MainPresenter>) {
     }
 }
 
-/// An invite link opens the Connect dialog; a shared file is staged in the composer (or
-/// uploaded on the Files page); shared text goes into the composer.
+/// An invite link opens the Connect dialog; a shared file is always staged in the composer
+/// (never auto-uploaded on the Files page); shared text goes into the composer.
 fn on_intent(kind: &str, value: String) {
     let Some(app) = APP.with(|a| a.borrow().upgrade()) else {
         return;
     };
     match kind {
         "link" => crate::connect::open_with_address(&app, &value),
-        "file" => crate::window::drop_files(&app, vec![PathBuf::from(value)]),
+        "file" => crate::attach::attach_paths(&app, vec![PathBuf::from(value)]),
         "text" => {
             let store = app.store();
             let draft = store.get_composer();

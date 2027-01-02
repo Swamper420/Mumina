@@ -3,10 +3,11 @@
 use std::fs;
 use std::path::Path;
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
-use crate::{CryptoError, random_bytes, write_secret_file};
+use crate::{CryptoError, random_bytes, write_secret_file, write_secret_file_new};
 
 const AUTH_DOMAIN_SEPARATOR: &[u8] = b"mumina-auth-v1";
 
@@ -19,17 +20,18 @@ impl IdentityKeypair {
     /// Generate a fresh random Ed25519 keypair using OS CSPRNG.
     #[must_use]
     pub fn generate() -> Self {
-        Self {
-            signing: SigningKey::from_bytes(&random_bytes()),
-        }
+        let mut raw = random_bytes();
+        let signing = SigningKey::from_bytes(&raw);
+        raw.zeroize();
+        Self { signing }
     }
 
     /// Reconstruct from 32-byte raw secret key.
     #[must_use]
-    pub fn from_secret_bytes(bytes: [u8; 32]) -> Self {
-        Self {
-            signing: SigningKey::from_bytes(&bytes),
-        }
+    pub fn from_secret_bytes(mut bytes: [u8; 32]) -> Self {
+        let signing = SigningKey::from_bytes(&bytes);
+        bytes.zeroize();
+        Self { signing }
     }
 
     #[must_use]
@@ -61,51 +63,71 @@ impl IdentityKeypair {
 
     /// Load an identity keypair from disk, or generate and save one with restricted permissions.
     pub fn load_or_create(path: &Path) -> Result<Self, CryptoError> {
-        if path.exists() {
-            let raw = fs::read(path)?;
-            let bytes: [u8; 32] = raw
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKey("identity.key must be 32 bytes".into()))?;
-            return Ok(Self::from_secret_bytes(bytes));
-        }
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
         }
         let kp = Self::generate();
-        write_secret_file(path, &kp.secret_bytes())?;
-        Ok(kp)
+        let secret = Zeroizing::new(kp.secret_bytes());
+        match write_secret_file_new(path, secret.as_ref()) {
+            Ok(()) => Ok(kp),
+            Err(CryptoError::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let raw = Zeroizing::new(fs::read(path)?);
+                let mut bytes: [u8; 32] = raw
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| CryptoError::InvalidKey("identity.key must be 32 bytes".into()))?;
+                let loaded = Self::from_secret_bytes(bytes);
+                bytes.zeroize();
+                Ok(loaded)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Persist this identity keypair to disk with restricted permissions (`0600` on Unix).
     pub fn save(&self, path: &Path) -> Result<(), CryptoError> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
         }
-        write_secret_file(path, &self.secret_bytes())
+        let secret = Zeroizing::new(self.secret_bytes());
+        write_secret_file(path, secret.as_ref())
     }
 
     /// Export this identity's 32-byte Ed25519 secret key as `mumina-id-v1:<hex>`.
     #[must_use]
     pub fn export_hex(&self) -> String {
-        format!("mumina-id-v1:{}", hex::encode(self.secret_bytes()))
+        let secret = Zeroizing::new(self.secret_bytes());
+        let hex_secret = Zeroizing::new(hex::encode(secret.as_ref()));
+        format!("mumina-id-v1:{}", hex_secret.as_str())
     }
 
     /// Import an identity keypair from `mumina-id-v1:<64-hex>` or bare 64-char hex.
     pub fn import_hex(raw: &str) -> Result<Self, CryptoError> {
         let trimmed = raw.trim();
-        let hex_part =
-            if trimmed.len() >= 13 && trimmed[..13].eq_ignore_ascii_case("mumina-id-v1:") {
-                &trimmed[13..]
-            } else {
-                trimmed
-            }
-            .trim();
-        let decoded = hex::decode(hex_part)
-            .map_err(|_| CryptoError::InvalidKey("invalid identity key hex".into()))?;
-        let bytes: [u8; 32] = decoded
+        let hex_part = if trimmed
+            .get(..13)
+            .is_some_and(|p| p.eq_ignore_ascii_case("mumina-id-v1:"))
+        {
+            &trimmed[13..]
+        } else {
+            trimmed
+        }
+        .trim();
+        let decoded = Zeroizing::new(
+            hex::decode(hex_part)
+                .map_err(|_| CryptoError::InvalidKey("invalid identity key hex".into()))?,
+        );
+        let mut bytes: [u8; 32] = decoded
+            .as_slice()
             .try_into()
             .map_err(|_| CryptoError::InvalidKey("identity key must be 32 bytes".into()))?;
-        Ok(Self::from_secret_bytes(bytes))
+        let kp = Self::from_secret_bytes(bytes);
+        bytes.zeroize();
+        Ok(kp)
     }
 }
 
@@ -124,7 +146,7 @@ pub fn verify_auth_challenge(
     let sig = Signature::from_bytes(&sig_arr);
     let msg = build_auth_signing_input(server_nonce, server_cert_sha256);
     verifying
-        .verify(&msg, &sig)
+        .verify_strict(&msg, &sig)
         .map_err(|_| CryptoError::InvalidSignature)
 }
 
@@ -194,6 +216,8 @@ mod tests {
 
         assert!(IdentityKeypair::import_hex("mumina-id-v1:deadbeef").is_err());
         assert!(IdentityKeypair::import_hex("not-hex").is_err());
+        // Multi-byte UTF-8 character straddling byte offset 13 (12 ASCII bytes + 2-byte 'é').
+        assert!(IdentityKeypair::import_hex("123456789012érest").is_err());
 
         let dir = std::env::temp_dir().join(format!("mumina-id-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

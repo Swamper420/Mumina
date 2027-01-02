@@ -12,6 +12,8 @@ mod apply;
 mod create;
 mod format;
 pub mod layout;
+#[cfg(feature = "sign")]
+pub mod sign;
 
 pub use apply::apply;
 pub use create::create;

@@ -68,13 +68,28 @@ pub(crate) struct Plan {
 
 impl Layout {
     /// Bytes the bsdiff patch has to produce.
-    pub(crate) fn target_len(&self) -> u64 {
-        self.target.iter().fold(0u64, |sum, op| {
-            sum.saturating_add(match *op {
+    pub(crate) fn target_len(&self) -> crate::Result<u64> {
+        self.target.iter().try_fold(0u64, |sum, op| {
+            let add = match *op {
                 Op::Copy(..) => 0,
                 Op::Bytes(n) => n,
-                Op::Frame(n) => u64::from(n),
-            })
+                Op::Frame(n) => {
+                    #[cfg(target_os = "linux")]
+                    if n as usize > MAX_FRAME {
+                        return Err(crate::DeltaError::Invalid(
+                            "frame exceeds maximum size".into(),
+                        ));
+                    }
+                    u64::from(n)
+                }
+            };
+            let next = sum
+                .checked_add(add)
+                .ok_or_else(|| crate::DeltaError::Invalid("target length overflow".into()))?;
+            if next > crate::MAX_FILE_BYTES {
+                return Err(crate::DeltaError::Invalid("target is too large".into()));
+            }
+            Ok(next)
         })
     }
 }
@@ -202,19 +217,33 @@ mod linux {
             let mut out = Vec::new();
             for segment in &self.source {
                 match *segment {
-                    Segment::Bytes(at, len) => out.extend_from_slice(slice(old, at, len)?),
+                    Segment::Bytes(at, len) => {
+                        let bytes = slice(old, at, len)?;
+                        let next = (out.len() as u64)
+                            .checked_add(bytes.len() as u64)
+                            .ok_or_else(|| invalid("source is too large"))?;
+                        if next > MAX_FILE_BYTES {
+                            return Err(invalid("source is too large"));
+                        }
+                        out.extend_from_slice(bytes);
+                    }
                     Segment::Frame(at, len, raw) => {
                         let raw = raw as usize;
-                        let data = (raw <= MAX_FRAME)
-                            .then(|| bulk::decompress(slice(old, at, len).ok()?, raw).ok())
-                            .flatten()
+                        if raw > MAX_FRAME {
+                            return Err(invalid("bad source block"));
+                        }
+                        let next = (out.len() as u64)
+                            .checked_add(raw as u64)
+                            .ok_or_else(|| invalid("source is too large"))?;
+                        if next > MAX_FILE_BYTES {
+                            return Err(invalid("source is too large"));
+                        }
+                        let data = bulk::decompress(slice(old, at, len)?, raw)
+                            .ok()
                             .filter(|data| data.len() == raw)
                             .ok_or_else(|| invalid("bad source block"))?;
                         out.extend_from_slice(&data);
                     }
-                }
-                if out.len() as u64 > MAX_FILE_BYTES {
-                    return Err(invalid("source is too large"));
                 }
             }
             Ok(out)
@@ -228,6 +257,10 @@ mod linux {
             out: &mut impl Write,
         ) -> Result<()> {
             let write = |e| DeltaError::Invalid(format!("cannot write the new file: {e}"));
+            if !(1..=22).contains(&self.level) {
+                return Err(invalid("invalid zstd compression level"));
+            }
+            let level = self.level;
             let mut rest = target;
             for ops in self.target.chunks(BATCH) {
                 // The bytes of each operation, and whether they have to be compressed.
@@ -239,7 +272,12 @@ mod linux {
                             continue;
                         }
                         Op::Bytes(len) => (len, false),
-                        Op::Frame(len) => (u64::from(len), true),
+                        Op::Frame(len) => {
+                            if len as usize > MAX_FRAME {
+                                return Err(invalid("frame exceeds maximum size"));
+                            }
+                            (u64::from(len), true)
+                        }
                     };
                     let len = usize::try_from(len).map_err(|_| invalid("bad layout"))?;
                     let (part, tail) = rest
@@ -249,7 +287,7 @@ mod linux {
                     rest = tail;
                 }
                 let packed = parallel(&parts, |&(part, pack)| {
-                    pack.then(|| bulk::compress(part, self.level))
+                    pack.then(|| bulk::compress(part, level))
                 });
                 for ((part, _), packed) in parts.iter().zip(packed) {
                     match packed {
@@ -335,5 +373,59 @@ mod linux {
         });
         // The scope has joined every thread, and passes on their panics.
         results.into_iter().flatten().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MAX_FILE_BYTES;
+
+    #[test]
+    fn target_len_rejects_overflow_and_oversized_frames() {
+        let overflow = Layout {
+            zstd: String::new(),
+            level: 3,
+            source: Vec::new(),
+            target: vec![Op::Bytes(u64::MAX), Op::Bytes(1)],
+        };
+        assert!(overflow.target_len().is_err());
+
+        let too_big = Layout {
+            zstd: String::new(),
+            level: 3,
+            source: Vec::new(),
+            target: vec![Op::Bytes(MAX_FILE_BYTES + 1)],
+        };
+        assert!(too_big.target_len().is_err());
+
+        #[cfg(target_os = "linux")]
+        {
+            let bad_frame = Layout {
+                zstd: String::new(),
+                level: 3,
+                source: Vec::new(),
+                target: vec![Op::Frame((MAX_FRAME + 1) as u32)],
+            };
+            assert!(bad_frame.target_len().is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pack_target_rejects_invalid_zstd_level() {
+        for bad_level in [0, -1, 23, 99] {
+            let layout = Layout {
+                zstd: String::new(),
+                level: bad_level,
+                source: Vec::new(),
+                target: vec![Op::Bytes(4)],
+            };
+            let mut out = Vec::new();
+            assert!(
+                layout.pack_target(&[], b"abcd", &mut out).is_err(),
+                "level {bad_level}"
+            );
+        }
     }
 }

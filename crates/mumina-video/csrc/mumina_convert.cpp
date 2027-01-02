@@ -247,9 +247,15 @@ static bool open_video(Job *j, char *err, int errlen) {
     const AVCodecParameters *par = st->codecpar;
     const int matrix = is_hdr(par->color_trc) ? AVCOL_SPC_BT709 : par->color_space;
     AVRational fps = st->avg_frame_rate.num > 0 ? st->avg_frame_rate : st->r_frame_rate;
-    int fps_milli = fps.num > 0 && fps.den > 0
-                        ? static_cast<int>(static_cast<int64_t>(fps.num) * 1000 / fps.den)
-                        : 0;
+    int64_t fps_milli64 = fps.num > 0 && fps.den > 0
+                              ? static_cast<int64_t>(fps.num) * 1000 / fps.den
+                              : 0;
+    if (fps_milli64 > 1000000) {
+        fps_milli64 = 1000000;
+    } else if (fps_milli64 < 0) {
+        fps_milli64 = 0;
+    }
+    int fps_milli = static_cast<int>(fps_milli64);
     if (j->cfg.max_fps_milli > 0 && fps_milli > j->cfg.max_fps_milli) {
         fps_milli = j->cfg.max_fps_milli;
     }
@@ -758,7 +764,16 @@ static int take_sound(Job *j, char *err, int errlen) {
         }
         std::memcpy(j->swr_key, key, sizeof(key));
     }
-    const int cap = static_cast<int>(static_cast<int64_t>(f->nb_samples) * rate / f->sample_rate) + 256;
+    if (f->sample_rate <= 0 || f->nb_samples < 0 || f->nb_samples > 1048576) {
+        copy_err(err, errlen, "invalid audio frame parameters");
+        return AVERROR_INVALIDDATA;
+    }
+    const int64_t cap64 = static_cast<int64_t>(f->nb_samples) * rate / f->sample_rate + 256;
+    if (cap64 <= 0 || cap64 > 16777216) {
+        copy_err(err, errlen, "audio frame buffer exceeds safety limit");
+        return AVERROR_INVALIDDATA;
+    }
+    const int cap = static_cast<int>(cap64);
     std::vector<float> fresh[2];
     uint8_t *out[2] = {nullptr, nullptr};
     for (int c = 0; c < channels; ++c) {

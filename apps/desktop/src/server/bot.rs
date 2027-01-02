@@ -286,12 +286,18 @@ fn pick_cookies(app: &Rc<ServerPresenter>) {
 }
 
 async fn read_cookies(path: &std::path::Path) -> Result<String, String> {
+    use tokio::io::AsyncReadExt as _;
     let unreadable = |e: std::io::Error| format!("The file cannot be read: {e}");
-    let size = tokio::fs::metadata(path).await.map_err(unreadable)?.len();
-    if size > MAX_COOKIES_BYTES as u64 {
+    let limit = MAX_COOKIES_BYTES as u64;
+    let file = tokio::fs::File::open(path).await.map_err(unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
         return Err("That file is too large to be a cookies.txt.".into());
     }
-    let bytes = tokio::fs::read(path).await.map_err(unreadable)?;
     String::from_utf8(bytes).map_err(|_| "That file is not a cookies.txt.".into())
 }
 

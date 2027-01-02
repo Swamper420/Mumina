@@ -91,7 +91,22 @@ async fn fetch_release() -> Result<Option<ClientRelease>, String> {
         .get_text(&source.manifest_url(), MAX_MANIFEST_BYTES)
         .await
         .map_err(|e| e.to_string())?;
-    parse_manifest(&json, &current_version(), platform_key()).map_err(|e| e.to_string())
+    let Some(release) =
+        parse_manifest(&json, &current_version(), platform_key()).map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let sig = http
+        .get_text(
+            &source.manifest_sig_url(),
+            mumina_update::signature::MAX_SIGNATURE_BYTES,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Verifier::release()
+        .and_then(|v| v.verify_bytes(json.as_bytes(), &sig, "latest.json"))
+        .map_err(|e| e.to_string())?;
+    Ok(Some(release.with_source(source)))
 }
 
 pub fn install(app: &Rc<MainPresenter>) {

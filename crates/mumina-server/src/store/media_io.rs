@@ -491,7 +491,7 @@ pub fn sanitize_filename(raw: &str) -> String {
     let tail = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = tail
         .chars()
-        .filter(|c| !c.is_control() && *c != '\0')
+        .filter(|c| !c.is_control() && *c != '\0' && !super::accounts::is_deceptive(*c))
         .collect();
     let trimmed = cleaned.trim().trim_start_matches('.');
     let truncated: String = trimmed.chars().take(180).collect();

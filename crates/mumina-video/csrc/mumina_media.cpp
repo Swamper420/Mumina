@@ -348,8 +348,17 @@ static int emit_audio(MfmPlayer *p, MfmItem *item, char *err, int errlen) {
         }
         std::memcpy(p->swr_key, key, sizeof(key));
     }
+    if (f->nb_samples < 0 || f->nb_samples > 1048576) {
+        copy_err(err, errlen, "invalid audio frame sample count");
+        return AVERROR_INVALIDDATA;
+    }
     const int64_t in_rate = f->sample_rate > 0 ? f->sample_rate : p->out_rate;
-    const int cap = static_cast<int>(static_cast<int64_t>(f->nb_samples) * p->out_rate / in_rate) + 256;
+    const int64_t cap64 = static_cast<int64_t>(f->nb_samples) * p->out_rate / in_rate + 256;
+    if (cap64 <= 0 || cap64 > 16777216) {
+        copy_err(err, errlen, "audio resample buffer exceeds safety limit");
+        return AVERROR_INVALIDDATA;
+    }
+    const int cap = static_cast<int>(cap64);
     p->samples.resize(static_cast<size_t>(cap) * 2);
     uint8_t *out[1] = {reinterpret_cast<uint8_t *>(p->samples.data())};
     int got = m_swr_convert(p->swr, out, cap, const_cast<const uint8_t **>(f->extended_data), f->nb_samples);

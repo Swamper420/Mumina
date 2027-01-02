@@ -157,7 +157,12 @@ impl Site {
         let key = STANDARD.encode(self.keys.pk.to_box().unwrap().into_string());
         let verifier = Arc::new(Verifier::from_tauri_pubkey(&key).unwrap());
         release
-            .prepare(&Http::new().unwrap(), &verifier, place, |_| {})
+            .prepare(
+                &Http::for_loopback_test().unwrap(),
+                &verifier,
+                place,
+                |_| {},
+            )
             .await
             .map_err(|e| e.to_string())
     }
@@ -286,7 +291,7 @@ async fn progress_and_size_are_those_of_the_patch() {
     let seen = Mutex::new(Vec::new());
     release("1.0.0")
         .prepare(
-            &Http::new().unwrap(),
+            &Http::for_loopback_test().unwrap(),
             &verifier,
             &site.place(Patched::Asset),
             |p| seen.lock().unwrap().push(p),
@@ -328,4 +333,59 @@ fn manifests() {
             .is_none()
     );
     assert!(parse("{", None).is_err());
+}
+
+#[tokio::test]
+async fn verified_manifest_uses_release_source_urls() {
+    let site = Site::new("source").await;
+    let key = STANDARD.encode(site.keys.pk.to_box().unwrap().into_string());
+    let verifier = Arc::new(Verifier::from_tauri_pubkey(&key).unwrap());
+    let sig = site.sign(ASSET, &site.new);
+    // Point the manifest URL at a bogus host; `with_source` must ignore it and fetch from `site.base`.
+    let json = serde_json::json!({
+        "version": "2.0.0",
+        "platforms": {
+            PLATFORM: {
+                "signature": sig,
+                "url": format!("http://127.0.0.1:1/{ASSET}"),
+                "size": site.new.len(),
+            }
+        }
+    })
+    .to_string();
+    let manifest_sig = site.sign("latest.json", json.as_bytes());
+    verifier
+        .verify_bytes(json.as_bytes(), &manifest_sig, "latest.json")
+        .expect("manifest signature verifies");
+    assert!(
+        verifier
+            .verify_bytes(b"tampered", &manifest_sig, "latest.json")
+            .is_err()
+    );
+    let source = mumina_update::ReleaseSource::from_base_url(&site.base);
+    site.publish(&format!("download/v2.0.0/{ASSET}"), site.new.clone());
+    let release = parse_manifest(&json, &Version::new(1, 0, 0), Some(PLATFORM))
+        .unwrap()
+        .unwrap()
+        .with_source(source);
+    let place = Place {
+        installed: Some(site.dir.join("installed")),
+        downloads: site.dir.clone(),
+        prefix: "",
+        patched: Patched::Asset,
+    };
+    let prepared = release
+        .download(
+            &Http::for_loopback_test().unwrap(),
+            &verifier,
+            &place,
+            |_| {},
+        )
+        .await
+        .expect("download from release source succeeds");
+    assert_eq!(prepared, Prepared::Asset(site.dir.join(ASSET)));
+    assert_eq!(
+        *site.fetched.lock().unwrap(),
+        vec![format!("download/v2.0.0/{ASSET}")]
+    );
 }

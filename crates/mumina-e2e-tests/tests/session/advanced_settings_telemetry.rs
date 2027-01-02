@@ -126,7 +126,8 @@ async fn telemetry_and_redacted_diagnostics_bundle_work_end_to_end() {
     let mut cfg = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let server_handle = tokio::spawn(async move { server.run(shutdown_rx).await });
@@ -305,8 +306,8 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     // Restart server on the same port with the same cert.
     let mut cfg2 = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg2.listen_addr = addr;
-    let server2 =
-        MuminaServer::bind(cfg2, cert.cert_der, cert.key_pkcs8_der).expect("bind server2");
+    let server2 = MuminaServer::bind(cfg2, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server2");
     let (shutdown2_tx, shutdown2_rx) = watch::channel(false);
     let handle2 = tokio::spawn(async move { server2.run(shutdown2_rx).await });
 
@@ -341,7 +342,7 @@ async fn auto_reconnect_recovers_session_and_rejoins_channel() {
     let new_pin = format_cert_fingerprint(&new_cert.fingerprint_sha256);
     let mut cfg3 = ServerConfig::default_with_data_dir(srv_dir.clone());
     cfg3.listen_addr = addr;
-    let server3 = MuminaServer::bind(cfg3, new_cert.cert_der, new_cert.key_pkcs8_der).unwrap();
+    let server3 = MuminaServer::bind(cfg3, new_cert.cert_der.clone(), new_cert.key_pkcs8_der.clone()).unwrap();
     let (shutdown3_tx, shutdown3_rx) = watch::channel(false);
     let handle3 = tokio::spawn(server3.run(shutdown3_rx));
     tokio::time::timeout(Duration::from_secs(8), async {

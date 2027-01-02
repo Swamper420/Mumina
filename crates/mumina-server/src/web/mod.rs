@@ -18,8 +18,12 @@ pub mod wt;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -38,6 +42,9 @@ use crate::server::Shared;
 use self::ca::{WebTlsMaterial, load_or_create_web_tls};
 use self::media::MediaTokenStore;
 
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss: https:; frame-ancestors 'none'";
+
 /// Shared state for Axum HTTP/WebSocket handlers and WebTransport sessions.
 #[derive(Clone)]
 pub(crate) struct WebAppState {
@@ -46,6 +53,7 @@ pub(crate) struct WebAppState {
     pub(crate) local_ca_pem: Option<String>,
     pub(crate) local_ca_der: Option<Vec<u8>>,
     pub(crate) webtransport_enabled: bool,
+    pub(crate) tls_active: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,12 +100,14 @@ impl WebGateway {
                 (Some(acceptor), wt_ep, tls.local_ca_pem, tls.local_ca_der)
             };
 
+        let tls_active = tls_acceptor.is_some() && !config.web.behind_reverse_proxy;
         let app_state = WebAppState {
             shared,
             media_tokens: MediaTokenStore::default(),
             local_ca_pem,
             local_ca_der,
             webtransport_enabled: wt_endpoint.is_some(),
+            tls_active,
         };
 
         Ok(Self {
@@ -169,6 +179,7 @@ impl WebGateway {
 }
 
 fn build_router(state: WebAppState) -> Router {
+    let hsts = state.tls_active;
     Router::new()
         .route("/api/info", get(get_server_info))
         .route("/ws", get(ws::ws_upgrade))
@@ -178,7 +189,79 @@ fn build_router(state: WebAppState) -> Router {
         .route("/ca.mobileconfig", get(assets::get_ca_mobileconfig))
         .route("/setup", get(assets::get_setup_page))
         .fallback(get(assets::serve_static))
+        .layer(middleware::from_fn(move |req, next| {
+            security_headers(req, next, hsts)
+        }))
         .with_state(state)
+}
+
+async fn security_headers(req: Request, next: Next, send_hsts: bool) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("nosniff"));
+    headers
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("DENY"));
+    headers
+        .entry(header::REFERRER_POLICY)
+        .or_insert_with(|| HeaderValue::from_static("no-referrer"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert_with(|| HeaderValue::from_static(DEFAULT_CSP));
+    if send_hsts {
+        headers
+            .entry(header::STRICT_TRANSPORT_SECURITY)
+            .or_insert_with(|| HeaderValue::from_static("max-age=31536000; includeSubDomains"));
+    }
+    resp
+}
+
+/// Validate an `Origin` header when present against the request `Host` or configured
+/// `web.public_url`. Absent `Origin` is allowed for non-browser clients.
+pub(crate) fn is_allowed_origin(
+    origin: Option<&str>,
+    host: Option<&str>,
+    public_url: Option<&str>,
+) -> bool {
+    let Some(origin) = origin.map(str::trim).filter(|o| !o.is_empty()) else {
+        return true;
+    };
+    let Some((scheme, origin_rest)) = origin.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    let origin_authority = origin_rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.');
+    if origin_authority.is_empty() {
+        return false;
+    }
+    if let Some(host) = host.map(str::trim).filter(|h| !h.is_empty()) {
+        let host_authority = host.trim_end_matches('.');
+        if origin_authority.eq_ignore_ascii_case(host_authority) {
+            return true;
+        }
+    }
+    if let Some(public_url) = public_url.map(str::trim).filter(|u| !u.is_empty())
+        && let Some((pub_scheme, pub_rest)) = public_url.split_once("://")
+        && pub_scheme.eq_ignore_ascii_case(scheme)
+    {
+        let pub_authority = pub_rest
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('.');
+        if !pub_authority.is_empty() && origin_authority.eq_ignore_ascii_case(pub_authority) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn get_server_info(State(app): State<WebAppState>) -> Json<ServerInfoResponse> {
@@ -207,7 +290,9 @@ async fn serve_tcp_conn(
         });
 
     if let Some(acceptor) = acceptor {
-        let Ok(tls_stream) = acceptor.accept(stream).await else {
+        let Ok(Ok(tls_stream)) =
+            tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
+        else {
             return;
         };
         let io = TokioIo::new(tls_stream);

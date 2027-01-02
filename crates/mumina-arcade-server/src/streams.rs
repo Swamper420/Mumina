@@ -25,6 +25,17 @@ const WATCH_PAUSE: Duration = Duration::from_millis(150);
 /// Messages of one player that may wait for the game.
 const WAITING_MESSAGES: usize = 256;
 
+struct LeaveGuard<'a> {
+    hub: &'a Hub,
+    seat: Seat,
+}
+
+impl Drop for LeaveGuard<'_> {
+    fn drop(&mut self) {
+        self.hub.leave(&self.seat);
+    }
+}
+
 pub(crate) async fn serve(
     hub: &Arc<Hub>,
     mut send: quinn::SendStream,
@@ -39,9 +50,8 @@ pub(crate) async fn serve(
         Open::Download { game, digest } => download(hub, &mut send, &game, digest).await,
         Open::Play { game, digest, room } => match hub.join(&peer, &game, digest, room) {
             Ok(seat) => {
-                let done = play(&mut send, recv, &seat).await;
-                hub.leave(&seat);
-                done
+                let guard = LeaveGuard { hub, seat };
+                play(&mut send, recv, &guard.seat).await
             }
             Err(reason) => write_cbor_frame(&mut send, &PlayEvent::Refused(reason)).await,
         },
@@ -149,18 +159,27 @@ async fn play(send: &mut quinn::SendStream, mut recv: quinn::RecvStream, seat: &
     };
     let turns = Arc::new(Semaphore::new(WAITING_MESSAGES));
     let reader = async {
-        while let Ok(Some(PlayRequest::Message(data))) = read_cbor_frame(&mut recv).await {
+        loop {
             // A player who sends faster than the game can handle waits here, not the game.
             let Ok(turn) = Arc::clone(&turns).acquire_owned().await else {
+                return;
+            };
+            let Ok(Some(PlayRequest::Message(data))) = read_cbor_frame(&mut recv).await else {
                 return;
             };
             if data.len() > MAX_MESSAGE_BYTES {
                 return;
             }
             let message = Input::Message(seat.player.id, data.into_vec(), turn);
-            if seat.inputs.send(message).is_err() {
-                // The game is over, and the writer still has to say why.
-                pending::<()>().await;
+            match seat.inputs.try_send(message) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                    // Drop excess messages rather than blocking a Tokio worker thread.
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                    // The game is over, and the writer still has to say why.
+                    pending::<()>().await;
+                }
             }
         }
     };

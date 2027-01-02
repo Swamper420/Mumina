@@ -10,6 +10,8 @@ use crate::{EPOCH, Module, SandboxError, wasi};
 
 /// Longest call from a game: a saved value and some room for its key.
 const MAX_CALL_BYTES: usize = mumina_arcade::abi::MAX_VALUE_BYTES + 64 * 1024;
+/// Most GPU command bytes in a single call.
+const MAX_GPU_BYTES: usize = 4 * 1024 * 1024;
 /// Most sound a game may queue at once: ten seconds.
 const MAX_AUDIO_FRAMES: usize = 480_000;
 
@@ -154,6 +156,11 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
         MODULE,
         "gpu",
         |mut caller: Caller<'_, State>, ptr: u32, len: u32| -> wasmtime::Result<()> {
+            if len as usize > MAX_GPU_BYTES {
+                return Err(wasmtime::Error::msg(
+                    "the game sent too many graphics commands at once",
+                ));
+            }
             let (memory, state) = memory_and_state(&mut caller)?;
             let commands = slice(memory, ptr, len as usize)?;
             state.host.gpu(commands).map_err(wasmtime::Error::msg)

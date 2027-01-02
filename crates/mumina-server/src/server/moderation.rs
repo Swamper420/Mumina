@@ -21,6 +21,16 @@ pub(super) async fn handle(
     if !shared.state.read().await.is_admin(session_id) {
         return Err("Only server admins can do that.".into());
     }
+    let check_superuser_target = |state: &crate::state::ServerState, target: SessionId| {
+        let superuser = |id| {
+            let session = state.sessions.get(&id);
+            session.is_some_and(|s| s.peer.is_superuser)
+        };
+        if superuser(target) && !superuser(session_id) {
+            return Err("Only a SuperUser can do that to a SuperUser.".to_string());
+        }
+        Ok(())
+    };
     match message {
         ControlMessage::ServerMutePeer {
             session_id: target,
@@ -41,6 +51,10 @@ pub(super) async fn handle(
             session_id: target,
             channel_id,
         } => {
+            {
+                let state = shared.state.read().await;
+                check_superuser_target(&state, target)?;
+            }
             let update = shared
                 .parties
                 .membership(&shared.state, |s| s.join_channel(target, channel_id))
@@ -58,13 +72,7 @@ pub(super) async fn handle(
             }
             let kicked = {
                 let state = shared.state.read().await;
-                let superuser = |id| {
-                    let session = state.sessions.get(&id);
-                    session.is_some_and(|s| s.peer.is_superuser)
-                };
-                if superuser(target) && !superuser(session_id) {
-                    return Err("Only a SuperUser can do that to a SuperUser.".into());
-                }
+                check_superuser_target(&state, target)?;
                 state.kick_target(target)
             };
             let (conn, tx) = kicked.ok_or(GONE)?;
@@ -79,6 +87,10 @@ pub(super) async fn handle(
             disconnect(conn, &tx, reason);
         }
         ControlMessage::StopPeerScreenShare { session_id: target } => {
+            {
+                let state = shared.state.read().await;
+                check_superuser_target(&state, target)?;
+            }
             if !stop_screen_share(target, shared).await {
                 return Err("They are not sharing their screen anymore.".into());
             }

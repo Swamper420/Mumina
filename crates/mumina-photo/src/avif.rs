@@ -6,6 +6,7 @@
 mod av1;
 
 use std::io;
+use std::sync::Arc;
 
 use image::error::{DecodingError, ImageFormatHint};
 use image::error::{UnsupportedError, UnsupportedErrorKind};
@@ -14,12 +15,15 @@ use image::{DynamicImage, ImageError, ImageFormat, ImageResult, Limits, RgbaImag
 
 use crate::metadata::bmff::{BoxAt, Cursor, Extents, child, children, item_extents, read};
 
+const MAX_GRID_TILES: u64 = 1024;
+const DEFAULT_MAX_PIXELS: u32 = 64_000_000;
+
 /// What a file says about one of its pictures, in the order it applies.
 #[derive(Clone)]
 enum Property {
     Size(u32, u32),
     Turn(Orientation),
-    Icc(Vec<u8>),
+    Icc(Arc<[u8]>),
     Alpha,
     Other,
 }
@@ -128,7 +132,7 @@ pub fn open(bytes: &[u8], mut limits: Limits) -> ImageResult<(DynamicImage, Opti
     for property in index.of(main) {
         match property {
             Property::Turn(turn) => picture.apply_orientation(*turn),
-            Property::Icc(profile) => icc = Some(profile.clone()),
+            Property::Icc(profile) => icc = Some(profile.to_vec()),
             _ => {}
         }
     }
@@ -235,6 +239,12 @@ impl Index {
                 };
                 let rows = at.num(1).map_err(broken)? + 1;
                 let columns = at.num(1).map_err(broken)? as u32 + 1;
+                let tile_count = rows
+                    .checked_mul(u64::from(columns))
+                    .ok_or_else(|| broken("too many tiles"))?;
+                if tile_count > MAX_GRID_TILES {
+                    return Err(broken("too many tiles"));
+                }
                 let width = at.num(side).map_err(broken)? as u32;
                 let height = at.num(side).map_err(broken)? as u32;
                 let mut parts = self.references.iter();
@@ -242,7 +252,7 @@ impl Index {
                     .find(|r| &r.kind == b"dimg" && r.from == item)
                     .map(|r| r.to.clone())
                     .unwrap_or_default();
-                if tiles.len() as u64 != rows * u64::from(columns) {
+                if tiles.len() as u64 != tile_count {
                     return Err(broken("missing tiles"));
                 }
                 Ok(Grid {
@@ -337,7 +347,7 @@ fn property(kind: &[u8; 4], data: &[u8]) -> io::Result<Property> {
             _ => Orientation::FlipHorizontal,
         }),
         b"colr" if matches!(data.get(..4), Some(b"prof" | b"rICC")) => {
-            Property::Icc(data[4..].to_vec())
+            Property::Icc(Arc::from(&data[4..]))
         }
         b"auxC" => {
             let name = data.get(4..).unwrap_or_default();
@@ -362,8 +372,10 @@ fn decode_tile(
 ) -> ImageResult<RgbaImage> {
     // The boxes may lie about the size, so the decoder checks it again. A finished pixel takes
     // four bytes, and at most about as many while decoding.
-    let budget = limits.max_alloc.unwrap_or(u64::MAX) / 8;
-    let max_pixels = u32::try_from(budget).unwrap_or(u32::MAX).max(1);
+    let max_pixels = match limits.max_alloc {
+        Some(alloc) => u32::try_from(alloc / 8).unwrap_or(u32::MAX).max(1),
+        None => DEFAULT_MAX_PIXELS,
+    };
     let decode = |data: &[u8]| -> ImageResult<av1::Frame> {
         let frame = av1::Frame::decode(data, max_pixels).map_err(broken)?;
         limits.check_dimensions(frame.width(), frame.height())?;

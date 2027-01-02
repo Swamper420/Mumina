@@ -82,12 +82,6 @@ fn ort_environment() -> Result<&'static Environment, AudioError> {
             candidates.push(PathBuf::from(
                 "/usr/lib/aarch64-linux-gnu/libonnxruntime.so.1",
             ));
-            candidates.push(PathBuf::from("libonnxruntime.so.1"));
-            candidates.push(PathBuf::from("libonnxruntime.so"));
-        }
-        #[cfg(target_os = "windows")]
-        {
-            candidates.push(PathBuf::from("onnxruntime.dll"));
         }
         #[cfg(target_os = "android")]
         {
@@ -97,7 +91,6 @@ fn ort_environment() -> Result<&'static Environment, AudioError> {
         {
             candidates.push(PathBuf::from("/opt/homebrew/lib/libonnxruntime.dylib"));
             candidates.push(PathBuf::from("/usr/local/lib/libonnxruntime.dylib"));
-            candidates.push(PathBuf::from("libonnxruntime.dylib"));
         }
 
         let mut last_err = String::from("ONNX Runtime shared library not found");
@@ -490,6 +483,12 @@ impl DpdfNetDenoiser {
         let state_size = meta_state_len.or(shape_state_len).ok_or_else(|| {
             AudioError::Denoiser("could not determine DPDFNet `state_size`".into())
         })?;
+        const MAX_STATE_SIZE: usize = 16 * 1024 * 1024;
+        if state_size > MAX_STATE_SIZE {
+            return Err(AudioError::Denoiser(format!(
+                "DPDFNet `state_size` ({state_size}) exceeds safety limit ({MAX_STATE_SIZE})"
+            )));
+        }
 
         let mut state_init = vec![0.0_f32; state_size];
         if let Some(meta_ref) = meta.as_ref() {

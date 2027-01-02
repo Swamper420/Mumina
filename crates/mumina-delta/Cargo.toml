@@ -9,10 +9,16 @@ description = "Binary patches between two Mumina client releases (create in CI, 
 [lints]
 workspace = true
 
+[features]
+# Pure-Rust Minisign release signer used by CI (`mumina-delta sign`). Client updaters omit this.
+sign = ["dep:base64", "dep:minisign"]
+
 [dependencies]
+base64 = { workspace = true, optional = true }
 flate2.workspace = true
 hex.workspace = true
 memmap2.workspace = true
+minisign = { workspace = true, optional = true }
 qbsdiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

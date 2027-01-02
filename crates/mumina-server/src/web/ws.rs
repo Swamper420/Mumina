@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use mumina_protocol::StreamKind;
@@ -47,6 +48,8 @@ const DUPLEX_BUF_BYTES: usize = 64 * 1024;
 /// How long a peer has to take the close message and hang up itself.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_STREAMS: usize = 64;
+const MAX_WS_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_WS_FRAME_BYTES: usize = 1024 * 1024;
 
 fn tagged(tag: u8, payload: &[u8]) -> Bytes {
     let mut message = BytesMut::with_capacity(1 + payload.len());
@@ -58,9 +61,18 @@ fn tagged(tag: u8, payload: &[u8]) -> Bytes {
 pub(crate) async fn ws_upgrade(
     State(app): State<WebAppState>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws_session(socket, remote, app))
+) -> Response {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let cfg = app.shared.config.get();
+    if !super::is_allowed_origin(origin, host, cfg.web.public_url.as_deref()) {
+        return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
+    }
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_ws_session(socket, remote, app))
 }
 
 async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppState) {
@@ -198,8 +210,10 @@ async fn handle_ws_session(socket: WebSocket, remote: SocketAddr, app: WebAppSta
                     map.insert(stream_id, client_w);
                     drop(map);
                     let shared_clone = reader_shared.clone();
+                    let cleanup_streams = Arc::clone(&reader_streams);
                     tokio::spawn(async move {
                         serve_stream(kind, p_send, p_recv, sid, shared_clone).await;
+                        cleanup_streams.lock().await.remove(&stream_id);
                     });
                 }
                 TAG_STREAM_DATA if data.len() >= 5 => {

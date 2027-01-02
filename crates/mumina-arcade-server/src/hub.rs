@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -24,11 +24,21 @@ use crate::store::ArcadeStore;
 const MAX_LINE: usize = 120;
 /// Longest pause before a game that has to run all the time starts again after a crash.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+/// Most rooms one account may have created and open at once in a single game.
+const MAX_ROOMS_PER_ACCOUNT: usize = 4;
+/// Bounded capacity of a room's incoming event queue.
+const ROOM_INPUT_CAPACITY: usize = 1024;
+/// Most nudges stored per game across all accounts.
+const MAX_WAITING_PER_GAME: usize = 1024;
+/// Most cross-game topic publishes a game may emit in [`PUBLISH_WINDOW`].
+const MAX_PUBLISH_PER_WINDOW: u32 = 100;
+const PUBLISH_WINDOW: Duration = Duration::from_secs(10);
 
 /// A room, or the one world of a game without rooms.
 struct Room {
     place: Place,
-    inputs: Sender<Input>,
+    creator: Option<Account>,
+    inputs: SyncSender<Input>,
     players: HashMap<PlayerId, (SessionId, Player)>,
     activities: Vec<Activity>,
 }
@@ -39,6 +49,8 @@ struct Offered {
     /// Crashes since it last ran for a while.
     crashes: u32,
     start_after: Instant,
+    publish_window: Instant,
+    publish_count: u32,
 }
 
 #[derive(Default)]
@@ -66,7 +78,7 @@ pub(crate) struct Seat {
     pub(crate) room_name: Option<String>,
     pub(crate) player: Player,
     pub(crate) outbox: Arc<Outbox>,
-    pub(crate) inputs: Sender<Input>,
+    pub(crate) inputs: SyncSender<Input>,
 }
 
 fn short(text: &str) -> String {
@@ -81,13 +93,13 @@ impl Offered {
 
     fn tell(&self, event: &ServerEvent) {
         for room in self.rooms.values() {
-            let _ = room.inputs.send(Input::Event(event.clone()));
+            let _ = room.inputs.try_send(Input::Event(event.clone()));
         }
     }
 
     fn stop(&mut self, reason: &str) {
         for room in std::mem::take(&mut self.rooms).into_values() {
-            let _ = room.inputs.send(Input::Stop(reason.to_owned()));
+            let _ = room.inputs.try_send(Input::Stop(reason.to_owned()));
         }
     }
 
@@ -168,6 +180,8 @@ impl Hub {
                     rooms: BTreeMap::new(),
                     crashes: 0,
                     start_after: Instant::now(),
+                    publish_window: Instant::now(),
+                    publish_count: 0,
                 });
             }
         }
@@ -187,7 +201,7 @@ impl Hub {
         for offered in games.values_mut() {
             let due = offered.start_after <= Instant::now();
             if offered.always_on() && offered.rooms.is_empty() && due {
-                self.start(offered, None, people, last_room);
+                self.start(offered, None, None, people, last_room);
             }
         }
     }
@@ -197,6 +211,7 @@ impl Hub {
         self: &Arc<Self>,
         offered: &mut Offered,
         name: Option<String>,
+        creator: Option<Account>,
         people: &BTreeMap<SessionId, Person>,
         last_room: &mut u32,
     ) -> Option<u32> {
@@ -207,10 +222,10 @@ impl Hub {
             name,
             always_on: offered.always_on(),
         };
-        let (inputs, received) = channel();
+        let (inputs, received) = sync_channel(ROOM_INPUT_CAPACITY);
         if place.always_on {
             for person in people.values() {
-                let _ = inputs.send(Input::Event(ServerEvent::Online(person.clone())));
+                let _ = inputs.try_send(Input::Event(ServerEvent::Online(person.clone())));
             }
         }
         let thread = {
@@ -230,6 +245,7 @@ impl Hub {
         }
         let room = Room {
             place,
+            creator,
             inputs,
             players: HashMap::new(),
             activities: Vec::new(),
@@ -267,7 +283,10 @@ impl Hub {
         let room = match (manifest.rooms, wanted) {
             (Rooms::World, wire::Place::World) => match offered.rooms.keys().next() {
                 Some(room) => Some(*room),
-                None => self.start(offered, None, people, last_room),
+                None if offered.start_after > Instant::now() => {
+                    return Err("The game just stopped. Try again in a moment.".into());
+                }
+                None => self.start(offered, None, None, people, last_room),
             },
             (Rooms::Rooms, wire::Place::Room(room)) => {
                 let there = offered.rooms.contains_key(&room);
@@ -277,9 +296,23 @@ impl Hub {
                 if offered.rooms.len() >= MAX_ROOMS {
                     return Err("There are too many rooms already. Join one of them.".into());
                 }
+                let own_rooms = offered
+                    .rooms
+                    .values()
+                    .filter(|r| r.creator == Some(peer.account_id))
+                    .count();
+                if own_rooms >= MAX_ROOMS_PER_ACCOUNT {
+                    return Err("You already have too many rooms open. Join one of them.".into());
+                }
                 let name = wire::clean_room_name(&name)
                     .unwrap_or_else(|| format!("{}'s room", peer.display_name));
-                self.start(offered, Some(name), people, last_room)
+                self.start(
+                    offered,
+                    Some(name),
+                    Some(peer.account_id),
+                    people,
+                    last_room,
+                )
             }
             _ => return Err("The game was just updated. Open it again.".into()),
         };
@@ -297,7 +330,9 @@ impl Hub {
         };
         let outbox = Arc::new(Outbox::default());
         let join = Input::Join(player.clone(), Arc::clone(&outbox));
-        let _ = room.inputs.send(join);
+        if room.inputs.try_send(join).is_err() {
+            return Err("The game is too busy right now. Try again.".into());
+        }
         room.players
             .insert(player.id, (peer.session_id, player.clone()));
         let seat = Seat {
@@ -322,7 +357,7 @@ impl Hub {
         }
         let _ = seat
             .inputs
-            .send(Input::Event(ServerEvent::Leave(seat.player.id)));
+            .try_send(Input::Event(ServerEvent::Leave(seat.player.id)));
         drop(state);
         self.touch();
     }
@@ -387,16 +422,37 @@ impl Hub {
         let who = (account, game.to_owned());
         let mut state = self.state();
         match text {
-            Some(text) => state.waiting.insert(who, short(&text)),
-            None => state.waiting.remove(&who),
-        };
+            Some(text) => {
+                if !state.waiting.contains_key(&who) {
+                    let count = state.waiting.keys().filter(|(_, g)| g == game).count();
+                    if count >= MAX_WAITING_PER_GAME {
+                        return;
+                    }
+                }
+                state.waiting.insert(who, short(&text));
+            }
+            None => {
+                state.waiting.remove(&who);
+            }
+        }
         drop(state);
         self.touch();
     }
 
     pub(crate) fn publish(&self, game: &str, topic: &str, data: &[u8]) {
         let topic = format!("{game}/{topic}");
-        let state = self.state();
+        let mut state = self.state();
+        let Some(sender) = state.games.get_mut(game) else {
+            return;
+        };
+        if sender.publish_window.elapsed() > PUBLISH_WINDOW {
+            sender.publish_window = Instant::now();
+            sender.publish_count = 0;
+        }
+        if sender.publish_count >= MAX_PUBLISH_PER_WINDOW {
+            return;
+        }
+        sender.publish_count += 1;
         for offered in state.games.values() {
             if offered.loaded.manifest.listens.contains(&topic) {
                 offered.tell(&ServerEvent::Topic {
@@ -426,7 +482,7 @@ impl Hub {
                     if player.name != person.name {
                         player.name.clone_from(&person.name);
                         let changed = ServerEvent::Changed(player.clone());
-                        let _ = room.inputs.send(Input::Event(changed));
+                        let _ = room.inputs.try_send(Input::Event(changed));
                     }
                 }
             }

@@ -111,7 +111,8 @@ pub(super) async fn start_server(tag: &str) -> TestServer {
     let mut cfg = ServerConfig::default_with_data_dir(dir.clone());
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let handle = tokio::spawn(async move { server.run(shutdown_rx).await });
@@ -171,7 +172,8 @@ async fn a_share_starts_at_a_keyframe_counts_watchers_and_cleans_up() {
     cfg.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
     let store = open_store(&cfg);
-    let server = MuminaServer::bind(cfg, cert.cert_der, cert.key_pkcs8_der).expect("bind server");
+    let server = MuminaServer::bind(cfg, cert.cert_der.clone(), cert.key_pkcs8_der.clone())
+        .expect("bind server");
     let addr = server.local_addr().expect("local_addr");
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);

@@ -164,6 +164,7 @@ fn side_button(event: &WindowEvent) -> Option<crate::pages::Side> {
 }
 
 /// Files dropped on the main window: uploads on the Files page, else chat attachments.
+#[cfg(not(target_os = "android"))]
 pub fn drop_files(app: &Rc<MainPresenter>, paths: Vec<std::path::PathBuf>) {
     if app.store().get_page() == crate::PageId::Files {
         crate::files::drop_on_page(&app.model.files, paths);

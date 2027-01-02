@@ -372,6 +372,9 @@ impl GlContext {
                 strides.as_mut_ptr(),
                 offsets.as_mut_ptr(),
             );
+            if exported != 1 {
+                return Err(failed());
+            }
             // Planes in the same memory may come without a descriptor of their own.
             let mut fds = Vec::new();
             let mut planes = Vec::new();
@@ -385,7 +388,7 @@ impl GlContext {
                     stride: strides[i] as u32,
                 });
             }
-            if exported != 1 || fds.is_empty() {
+            if fds.is_empty() {
                 return Err(failed());
             }
             Ok(DmaBuf {
