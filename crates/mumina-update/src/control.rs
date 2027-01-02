@@ -58,7 +58,7 @@ impl Request {
             if !fs::symlink_metadata(path).ok()?.is_file() {
                 return None;
             }
-            File::open(path).ok()?
+            fs::File::open(path).ok()?
         };
         let mut line = String::new();
         file.take(MAX_LINE_BYTES).read_to_string(&mut line).ok()?;

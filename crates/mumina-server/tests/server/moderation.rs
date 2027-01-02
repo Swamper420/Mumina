@@ -86,8 +86,15 @@ async fn a_server_mute_covers_every_device_and_survives_reconnecting() {
         device.peer(own, "the mute", |p| p.server_muted).await;
     }
     assert!(!hears(&admin, &laptop).await);
-    let listed = admin.event("the accounts", accounts).await;
-    assert!(listed.iter().any(|a| a.account_id == account_id && a.muted));
+    admin
+        .event("the accounts showing the mute", |event| {
+            let listed = accounts(event)?;
+            listed
+                .iter()
+                .any(|a| a.account_id == account_id && a.muted)
+                .then_some(())
+        })
+        .await;
 
     // Coming back, and unmuting oneself, change nothing.
     let device = laptop.device;
