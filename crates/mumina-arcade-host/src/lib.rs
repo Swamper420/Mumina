@@ -13,12 +13,12 @@ mod wasi;
 
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use wasmtime::{Config, Engine};
+use wasmtime::{Config, Engine, EngineWeak};
 
 pub use limits::Limits;
 pub use sandbox::{Host, Picture, Sandbox};
@@ -45,36 +45,37 @@ pub enum SandboxError {
     Crashed(String),
 }
 
-/// The engine every game of this process shares, with its clock running.
-fn engine() -> Result<&'static Engine, SandboxError> {
-    static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| {
-            let mut config = Config::new();
-            config.epoch_interruption(true);
-            // Android's own runtime handles the signals that would otherwise catch bad memory
-            // accesses, so there the compiled code checks each one itself.
-            if cfg!(target_os = "android") {
-                config.signals_based_traps(false);
-                config.memory_reservation(0);
-                config.memory_guard_size(0);
+/// The engine every running game of this process shares, with its clock running. Once the last
+/// [`Module`] and [`Sandbox`] are dropped, the engine and its clock thread go away too.
+fn engine() -> Result<Engine, SandboxError> {
+    static ENGINE: Mutex<Option<EngineWeak>> = Mutex::new(None);
+    let mut current = ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(engine) = current.as_ref().and_then(EngineWeak::upgrade) {
+        return Ok(engine);
+    }
+    let mut config = Config::new();
+    config.epoch_interruption(true);
+    // Android's own runtime handles the signals that would otherwise catch bad memory
+    // accesses, so there the compiled code checks each one itself.
+    if cfg!(target_os = "android") {
+        config.signals_based_traps(false);
+        config.memory_reservation(0);
+        config.memory_guard_size(0);
+    }
+    let engine = Engine::new(&config).map_err(|e| SandboxError::Engine(format!("{e:#}")))?;
+    let clock = engine.weak();
+    std::thread::Builder::new()
+        .name("arcade-clock".into())
+        .spawn(move || {
+            while let Some(engine) = clock.upgrade() {
+                engine.increment_epoch();
+                drop(engine);
+                std::thread::sleep(EPOCH);
             }
-            let engine = Engine::new(&config).map_err(|e| format!("{e:#}"))?;
-            let clock = engine.weak();
-            std::thread::Builder::new()
-                .name("arcade-clock".into())
-                .spawn(move || {
-                    while let Some(engine) = clock.upgrade() {
-                        engine.increment_epoch();
-                        drop(engine);
-                        std::thread::sleep(EPOCH);
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-            Ok(engine)
         })
-        .as_ref()
-        .map_err(|e| SandboxError::Engine(e.clone()))
+        .map_err(|e| SandboxError::Engine(e.to_string()))?;
+    *current = Some(engine.weak());
+    Ok(engine)
 }
 
 const CHECKSUM: usize = 32;
@@ -123,7 +124,8 @@ impl Module {
     /// # Errors
     /// It is not WebAssembly this Mumina can run.
     pub fn compile(wasm: &[u8]) -> Result<Self, SandboxError> {
-        wasmtime::Module::from_binary(engine()?, wasm)
+        let engine = engine()?;
+        wasmtime::Module::from_binary(&engine, wasm)
             .map(Self)
             .map_err(|e| module_error(&e))
     }
@@ -135,7 +137,8 @@ impl Module {
     /// # Errors
     /// See [`compile`](Self::compile).
     pub fn compile_kept(wasm: &[u8], kept: &Path) -> Result<Self, SandboxError> {
-        if let Some(module) = load_kept(engine()?, wasm, kept) {
+        let engine = engine()?;
+        if let Some(module) = load_kept(&engine, wasm, kept) {
             return Ok(Self(module));
         }
         let module = Self::compile(wasm)?;
@@ -166,7 +169,7 @@ mod tests {
         let kept = dir.path().join("code");
         let game = wat::parse_str("(module (func (export \"a\")))").unwrap();
         let other = wat::parse_str("(module (func (export \"b\")))").unwrap();
-        let load = |wasm| load_kept(engine().unwrap(), wasm, &kept);
+        let load = |wasm| load_kept(&engine().unwrap(), wasm, &kept);
         assert!(load(&game).is_none());
         Module::compile_kept(&game, &kept).unwrap();
         assert!(load(&game).is_some());
@@ -178,5 +181,17 @@ mod tests {
         // It is made again then.
         Module::compile_kept(&game, &kept).unwrap();
         assert!(load(&game).is_some());
+    }
+
+    #[test]
+    fn engine_is_shared_while_used_and_recreated_after_drop() {
+        let wasm = wat::parse_str("(module (func (export \"a\")))").unwrap();
+        let first = Module::compile(&wasm).unwrap();
+        let second = Module::compile(&wasm).unwrap();
+        assert!(Engine::same(first.0.engine(), second.0.engine()));
+        drop(first);
+        drop(second);
+        let fresh = Module::compile(&wasm).unwrap();
+        assert!(!fresh.uses_gpu());
     }
 }

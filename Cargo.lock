@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-android"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "mumina-desktop",
  "slint",
@@ -4180,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "ciborium",
  "flate2",
@@ -4193,7 +4193,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-client"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "hex",
  "mumina-arcade",
@@ -4214,7 +4214,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-gpu"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "mumina-arcade",
  "pollster 0.4.0",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-host"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "getrandom 0.4.4",
  "mumina-arcade",
@@ -4238,7 +4238,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-sdk"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytemuck",
  "ciborium",
@@ -4251,7 +4251,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-server"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "hex",
@@ -4271,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-slint"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytemuck",
  "i-slint-core",
@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-arcade-tool"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "clap",
  "image",
@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-audio"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "cc",
@@ -4316,7 +4316,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-bot"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4344,7 +4344,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-client-core"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "ashpd",
  "bytes",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-crypto"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -4389,7 +4389,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-delta"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "ab_glyph",
  "bytes",
@@ -4449,7 +4449,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-desktop-ui"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "slint",
  "slint-build",
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-e2e-tests"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "mumina-arcade-client",
  "mumina-audio",
@@ -4474,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-net"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4490,7 +4490,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-photo"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "ab_glyph",
  "image",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-protocol"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "ciborium",
@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-server"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4550,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-session"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "mumina-crypto",
@@ -4568,7 +4568,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-update"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -4591,7 +4591,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-video"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "bytes",
  "cc",
@@ -4611,7 +4611,7 @@ dependencies = [
 
 [[package]]
 name = "mumina-web-core"
-version = "10.6.2"
+version = "10.6.3"
 dependencies = [
  "base64 0.23.1",
  "bytes",

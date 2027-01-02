@@ -108,7 +108,12 @@ pub(crate) fn start(at: Result<At, &'static str>, shell: Arc<dyn Shell>) -> Play
         let (shared, inputs) = (Arc::clone(&shared), inputs.clone());
         tokio::spawn(async move {
             let played = match at {
-                Ok(at) => play(at, &shared, inputs, received).await,
+                Ok(at) => {
+                    let threads = at.threads.clone();
+                    let result = play(at, &shared, inputs, received).await;
+                    threads.trim_if_idle();
+                    result
+                }
                 Err(reason) => Err(reason.into()),
             };
             if let Err(reason) = played {
@@ -214,8 +219,8 @@ async fn play(
     received: Receiver<Input>,
 ) -> Result<(), String> {
     let ready = get_ready(&at, shared).await?;
-    if ready.part.manifest.id != at.game.manifest.id
-        || ready.part.manifest.permissions != at.game.manifest.permissions
+    if ready.manifest.id != at.game.manifest.id
+        || ready.manifest.permissions != at.game.manifest.permissions
     {
         return Err("The downloaded game did not match what the server listed.".into());
     }
@@ -236,7 +241,7 @@ async fn play(
     let setup = {
         let files = at.files.clone();
         let server = at.session.server_cert_fingerprint();
-        let id = ready.part.manifest.id.clone();
+        let id = ready.manifest.id.clone();
         let saves = blocking(move || Ok(files.saves(Some(server), &id))).await?;
         Setup {
             ready,

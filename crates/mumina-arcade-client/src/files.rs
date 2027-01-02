@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use mumina_arcade::Manifest;
 use mumina_arcade::abi::{MAX_KEY_BYTES, MAX_KEYS, MAX_VALUE_BYTES, Reply};
 use mumina_arcade::package::{ClientPart, digest};
 use mumina_arcade_host::Module;
@@ -26,10 +27,11 @@ const MIN_FILE_COST: usize = 4096;
 /// Compiled games to keep in memory.
 const MAX_COMPILED: usize = 3;
 
-/// A game that is ready to start.
+/// A game that is ready to start. Only the manifest and compiled module stay in memory;
+/// the unpacked `.wasm` bytes are dropped as soon as compilation finishes.
 #[derive(Clone)]
 pub(crate) struct Ready {
-    pub(crate) part: Arc<ClientPart>,
+    pub(crate) manifest: Manifest,
     pub(crate) module: Module,
 }
 
@@ -99,10 +101,11 @@ impl Files {
 
     fn prepare(&self, digest: [u8; 32], file: &[u8]) -> Result<Ready, String> {
         let part = ClientPart::from_file(file).map_err(|e| e.to_string())?;
+        let module = Module::compile_kept(&part.client, &self.code_path(&digest))
+            .map_err(|e| e.to_string())?;
         let ready = Ready {
-            module: Module::compile_kept(&part.client, &self.code_path(&digest))
-                .map_err(|e| e.to_string())?,
-            part: Arc::new(part),
+            manifest: part.manifest,
+            module,
         };
         let mut compiled = self.compiled.lock().unwrap_or_else(PoisonError::into_inner);
         if compiled.len() >= MAX_COMPILED {
@@ -110,6 +113,15 @@ impl Files {
         }
         compiled.push((digest, ready.clone()));
         Ok(ready)
+    }
+
+    /// Drop compiled games kept in memory once nothing is playing. Their machine code stays
+    /// on disk (`code_path`), so opening a game again stays quick without holding RAM.
+    pub(crate) fn clear_compiled(&self) {
+        self.compiled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// Keep a download and make it ready.
@@ -298,5 +310,41 @@ mod tests {
         fs::write(files.game_path(&[0; 32]), b"x").unwrap();
         assert!(files.load(&[0; 32]).unwrap().is_none());
         assert!(!files.game_path(&[0; 32]).exists());
+    }
+
+    #[test]
+    fn clear_compiled_drops_in_memory_cache_while_keeping_disk_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::new(dir.path().into());
+        let package = mumina_arcade::package::Package {
+            manifest: Manifest {
+                api: mumina_arcade::ARCADE_API,
+                id: "pong".into(),
+                name: "Pong".into(),
+                version: "1.0.0".into(),
+                summary: "Test".into(),
+                author: String::new(),
+                rooms: mumina_arcade::Rooms::Rooms,
+                max_players: 2,
+                gpu: false,
+                touch: true,
+                landscape: false,
+                permissions: Vec::new(),
+                listens: Vec::new(),
+            },
+            icon: Vec::new(),
+            server: b"\0asm\x01\0\0\0".to_vec(),
+            client: b"\0asm\x01\0\0\0".to_vec(),
+        };
+        let download = package.client_file().unwrap();
+        let wanted = digest(&download);
+        let ready = files.store(&wanted, &download).unwrap();
+        assert_eq!(ready.manifest.id, "pong");
+        assert_eq!(files.compiled.lock().unwrap().len(), 1);
+        files.clear_compiled();
+        assert!(files.compiled.lock().unwrap().is_empty());
+        // Still reloads cleanly from the on-disk copy.
+        let reloaded = files.load(&wanted).unwrap().unwrap();
+        assert_eq!(reloaded.manifest.id, "pong");
     }
 }

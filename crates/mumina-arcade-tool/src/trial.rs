@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -35,6 +37,12 @@ pub struct Options {
     /// Save the first player's last picture as a PNG
     #[arg(long)]
     picture: Option<PathBuf>,
+    /// Write the first player's frames as raw RGBA bytes (e.g. to a FIFO for ffmpeg)
+    #[arg(long)]
+    raw_video: Option<PathBuf>,
+    /// Time in seconds at which `--raw-video` starts recording
+    #[arg(long, default_value_t = 0.)]
+    from: f64,
     /// What the first player does and when: 1.5:Enter presses a key, 2:+ArrowUp holds it,
     /// 4:-ArrowUp lets go, "3:tap 100,200" clicks and "3:touch 100,200" leaves a finger there
     #[arg(long = "do", value_name = "SECONDS:ACTION")]
@@ -318,6 +326,10 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
         deliver(&mut server, id, calls)?;
     }
 
+    let mut video = match &options.raw_video {
+        Some(path) => Some(BufWriter::new(File::create(path)?)),
+        None => None,
+    };
     let frames = (options.seconds * 60.).ceil() as u32;
     let began = Instant::now();
     for frame in 0..frames {
@@ -354,6 +366,16 @@ pub fn run(package: &Package, options: &Options) -> Result<(), Box<dyn Error>> {
                 deliver(&mut server, client.id, calls)?;
             }
         }
+        if let Some(out) = video.as_mut()
+            && now >= options.from * 1000.
+            && let Some((w, h, rgba)) = clients.first().and_then(|c| c.picture.as_ref())
+            && (*w, *h) == (options.width, options.height)
+        {
+            out.write_all(rgba)?;
+        }
+    }
+    if let Some(mut out) = video {
+        out.flush()?;
     }
     server.event(&ServerEvent::Stop)?;
     server.report();

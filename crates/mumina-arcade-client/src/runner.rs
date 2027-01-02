@@ -428,7 +428,7 @@ pub(crate) fn run(setup: Setup, inputs: &Receiver<Input>) -> Option<String> {
         outgoing,
     } = setup;
     let gpu = ready.module.uses_gpu().then(Gpu::open).flatten();
-    if ready.part.manifest.gpu && gpu.is_none() {
+    if ready.manifest.gpu && gpu.is_none() {
         return Some("This game needs a graphics card that this device doesn't have.".into());
     }
     let info = gpu.as_ref().map(|gpu| gpu.info().clone());
@@ -442,7 +442,7 @@ pub(crate) fn run(setup: Setup, inputs: &Receiver<Input>) -> Option<String> {
         slot: Arc::clone(&slot),
         outgoing,
         gpu: gpu.clone(),
-        microphone: ready.part.manifest.may(Permission::Microphone),
+        microphone: ready.manifest.may(Permission::Microphone),
         desk: Arc::clone(&desk),
         log_window: now,
         log_lines: 0,
@@ -453,6 +453,7 @@ pub(crate) fn run(setup: Setup, inputs: &Receiver<Input>) -> Option<String> {
         Ok(sandbox) => sandbox,
         Err(e) => return Some(format!("The game could not start: {e}.")),
     };
+    drop(ready);
     let mut running = Running {
         sandbox,
         gpu,

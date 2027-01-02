@@ -72,13 +72,15 @@ impl Arcade {
     #[must_use]
     pub fn new(controller: Arc<ClientController>, dir: PathBuf) -> Self {
         let signals = controller.session_signals();
+        let files = Files::new(dir);
+        let threads = Threads::new(files.clone());
         let inner = Arc::new(Inner {
             controller,
             lobby: watch::Sender::default(),
-            files: Files::new(dir),
+            files,
             session: Mutex::default(),
             follower: Mutex::default(),
-            threads: Threads::default(),
+            threads,
         });
         // It only holds a weak reference, so it ends with the last clone.
         let follower = tokio::spawn(follow_sessions(Arc::downgrade(&inner), signals));
@@ -132,15 +134,25 @@ impl Arcade {
 }
 
 /// The games whose threads still run.
-#[derive(Clone, Default)]
-struct Threads(Arc<(Mutex<usize>, Condvar)>);
+#[derive(Clone)]
+struct Threads {
+    count: Arc<(Mutex<usize>, Condvar)>,
+    files: Files,
+}
 
 /// Counts one thread until it is dropped.
 struct Counted(Threads);
 
 impl Threads {
+    fn new(files: Files) -> Self {
+        Self {
+            count: Arc::default(),
+            files,
+        }
+    }
+
     fn count(&self) -> MutexGuard<'_, usize> {
-        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.count.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn enter(&self) -> Counted {
@@ -148,16 +160,29 @@ impl Threads {
         Counted(self.clone())
     }
 
+    fn trim_if_idle(&self) {
+        if *self.count() == 0 {
+            self.files.clear_compiled();
+        }
+    }
+
     fn wait(&self, longest: Duration) {
-        let done = &self.0.1;
+        let done = &self.count.1;
         let _ = done.wait_timeout_while(self.count(), longest, |running| *running > 0);
     }
 }
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        *self.0.count() -= 1;
-        self.0.0.1.notify_all();
+        let remaining = {
+            let mut count = self.0.count();
+            *count -= 1;
+            *count
+        };
+        if remaining == 0 {
+            self.0.files.clear_compiled();
+        }
+        self.0.count.1.notify_all();
     }
 }
 

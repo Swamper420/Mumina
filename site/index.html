@@ -90,11 +90,11 @@
             <div class="eyebrow">New in the arcade</div>
             <h2 id="dogfight-title">Dogfight</h2>
           </div>
-          <p>Fighter jets over an island, for up to 16 players and bots. It runs right inside Mumina, so you can hear exactly how your friend feels about that missile.</p>
+          <p>Fighter jets over an island, the Torne Valley or Toholampi, for up to 16 players and bots. It runs right inside Mumina, so you can hear exactly how your friend feels about that missile.</p>
         </div>
 
         <div class="film">
-          <video id="trailer" poster="assets/dogfight-storm.webp" width="1600" height="900" muted loop playsinline controls preload="none" aria-label="Dogfight trailer without sound: jets race between cliffs and low over the sea, fly through day, sunset, a thunderstorm and night, and end with a kill in slow motion">
+          <video id="trailer" poster="assets/dogfight-storm.webp" width="1600" height="900" muted loop playsinline controls preload="none" aria-label="Dogfight trailer without sound: jets race over the Torne Valley, Toholampi and the island, fly through day, a thunderstorm, winter snow, valley mist and night, and punch through mid-air fireballs">
             <source src="assets/dogfight-av1.mp4" type='video/mp4; codecs="av01.0.09M.10"'>
             <source src="assets/dogfight.mp4" type='video/mp4; codecs="avc1.640028"'>
           </video>
@@ -105,16 +105,22 @@
           <div>
             <div class="stage">
               <a class="shot" id="sky-day" href="assets/dogfight-day.webp" data-title="Dogfight by day">
-                <img src="assets/dogfight-day.webp" width="1600" height="900" loading="lazy" alt="An F-15 banking hard over a green island with a beach and turquoise water">
+                <img src="assets/dogfight-day.webp" width="1600" height="900" loading="lazy" alt="An F-16C banking hard over the Torne Valley by day with wingtip condensation trails">
               </a>
               <a class="shot" id="sky-sunset" href="assets/dogfight-sunset.webp" data-title="Dogfight at sunset" hidden>
-                <img src="assets/dogfight-sunset.webp" width="1600" height="900" loading="lazy" alt="The same turn at sunset, with orange cliffs under a violet sky">
+                <img src="assets/dogfight-sunset.webp" width="1600" height="900" loading="lazy" alt="The same turn at sunset, with warm lights across the valley below">
               </a>
               <a class="shot" id="sky-night" href="assets/dogfight-night.webp" data-title="Dogfight at night" hidden>
-                <img src="assets/dogfight-night.webp" width="1600" height="900" loading="lazy" alt="The same turn at night, with stars and lights on the wing tips">
+                <img src="assets/dogfight-night.webp" width="1600" height="900" loading="lazy" alt="The same turn at night under the northern lights, with afterburner glow and wingtip lights">
               </a>
               <a class="shot" id="sky-storm" href="assets/dogfight-storm.webp" data-title="Dogfight in a storm" hidden>
-                <img src="assets/dogfight-storm.webp" width="1600" height="900" loading="lazy" alt="The same turn in a storm, with rain on the lens and lightning striking behind the cliffs">
+                <img src="assets/dogfight-storm.webp" width="1600" height="900" loading="lazy" alt="The same turn in a storm, with rain streaks and droplets on the lens">
+              </a>
+              <a class="shot" id="sky-winter" href="assets/dogfight-winter.webp" data-title="Dogfight in winter" hidden>
+                <img src="assets/dogfight-winter.webp" width="1920" height="1080" loading="lazy" alt="Snow falling above the frozen Torne river and the lit town at Aavasaksa">
+              </a>
+              <a class="shot" id="sky-mist" href="assets/dogfight-mist.webp" data-title="Dogfight in valley mist" hidden>
+                <img src="assets/dogfight-mist.webp" width="1920" height="1080" loading="lazy" alt="Aavasaksa rising out of thick fog filling the Torne Valley">
               </a>
             </div>
             <div class="switcher" hidden role="group" aria-label="Sky">
@@ -122,15 +128,17 @@
               <button aria-controls="sky-sunset" aria-pressed="false">Sunset</button>
               <button aria-controls="sky-night" aria-pressed="false">Night</button>
               <button aria-controls="sky-storm" aria-pressed="false">Storm</button>
+              <button aria-controls="sky-winter" aria-pressed="false">Winter</button>
+              <button aria-controls="sky-mist" aria-pressed="false">Mist</button>
             </div>
           </div>
           <div>
             <h3>Pick a plane, then a sky</h3>
-            <p>The sky can change every round. Hide from a missile in the clouds, or watch lightning hit the mountains.</p>
+            <p>Time, season and weather can change every round. Cut through valley mist, fly over frozen rivers, or watch lightning hit the hills.</p>
             <ul>
-              <li>Eight planes with guns, guided missiles and flares</li>
-              <li>Teams or everyone for themselves, with bots to fill the sky</li>
-              <li>Two carriers and an airfield for repairs</li>
+              <li>Twelve planes with guns, guided missiles and flares</li>
+              <li>Teams, free-for-all or Strike, with bots to fill the sky</li>
+              <li>Three maps with bases, airfields and orbiting refueling tankers</li>
               <li>Keyboard controls on desktop, thumb controls on Android</li>
             </ul>
           </div>
@@ -138,15 +146,32 @@
 
         <div class="columns pair">
           <article>
+            <a class="shot" href="assets/dogfight-aavasaksa.webp" data-title="Ylitornio-Aavasaksa">
+              <img src="assets/dogfight-aavasaksa.webp" width="1920" height="1080" loading="lazy" alt="Looking north along the Torne river past the border bridge with Ylitornio and Aavasaksa on the right">
+            </a>
+            <h3>Torne Valley &amp; Toholampi</h3>
+            <p>Fly over real Finnish landscapes with satellite-coloured forests, rivers, bridges and destructible towns — or stick to the classic island.</p>
+          </article>
+          <article>
+            <a class="shot" href="assets/dogfight-toholampi.webp" data-title="Toholampi">
+              <img src="assets/dogfight-toholampi.webp" width="1920" height="1080" loading="lazy" alt="Flying along the Lestijoki river over farmland towards Toholampi and wind turbines on the skyline">
+            </a>
+            <h3>Damage &amp; destruction</h3>
+            <p>Lost wingtips and tail fins change how your jet flies, explosions carve craters into the ground, and hits shatter airframes mid-flight.</p>
+          </article>
+        </div>
+
+        <div class="columns pair">
+          <article>
             <a class="shot" href="assets/dogfight-missile.webp" data-title="Missile camera">
-              <img src="assets/dogfight-missile.webp" width="1600" height="900" loading="lazy" alt="View from behind a missile flying over the sea at 2378 km/h">
+              <img src="assets/dogfight-missile.webp" width="1600" height="900" loading="lazy" alt="View from behind a missile flying over the Torne Valley at 2741 km/h">
             </a>
             <h3>Ride your missile</h3>
             <p>Hold a key to fly along with it, all the way to the hit. Just don’t forget who’s flying your plane.</p>
           </article>
           <article>
             <a class="shot" href="assets/dogfight-kill.webp" data-title="Final kill">
-              <img src="assets/dogfight-kill.webp" width="1600" height="900" loading="lazy" alt="A jet bursting into a fireball in slow motion under the words Final kill">
+              <img src="assets/dogfight-kill.webp" width="1600" height="900" loading="lazy" alt="A jet bursting into a fireball in slow motion over the forest under the words Final kill">
             </a>
             <h3>Watch the last kill again</h3>
             <p>Every round ends with its final shot in slow motion, with both names below it. Someone won’t hear the end of it.</p>
@@ -156,7 +181,7 @@
         <div class="actions">
           <a class="button primary" href="https://github.com/Swamper420/mumina-dogfight/releases/latest/download/dogfight.mgame"><img src="assets/icons/download.svg" alt="">Download Dogfight</a>
           <a class="button" href="https://github.com/Swamper420/mumina-dogfight#add-it-to-a-server">How to add and play it<img src="assets/icons/arrow-right.svg" alt=""></a>
-          <span>One file for your server (9 MB), then everyone on it can play. Needs Mumina 10.6 or newer and a graphics card.</span>
+          <span>One file for your server (21 MB), then everyone on it can play. Needs Mumina 10.6 or newer and a graphics card.</span>
         </div>
       </div>
     </section>

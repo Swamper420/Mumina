@@ -1,8 +1,8 @@
 {
   "AGENTS.md": {
-    "mtime": 1798724734.5259252,
-    "seen": 1798724757.1246672,
-    "ast_hash": "f5b6a551af7237442114b70fcf3a7af4",
+    "mtime": 1798919146.6787202,
+    "seen": 1798919260.5839806,
+    "ast_hash": "304438b9b2b7a07288182210c9db03cd",
     "semantic_hash": ""
   },
   "ARCHITECTURE.md": {
@@ -12,11 +12,10 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1798909858.0027146,
-    "seen": 1798909976.6206336,
-    "ast_hash": "176daaf4294c8b4f22c364fb130d4228",
-    "semantic_hash": "176daaf4294c8b4f22c364fb130d4228",
-    "ast_empty": true
+    "mtime": 1798919146.67172,
+    "seen": 1798919260.5833201,
+    "ast_hash": "71f232e9d83397c285e64dde04679be2",
+    "semantic_hash": ""
   },
   "crates/mumina-audio/Cargo.toml": {
     "mtime": 1798559785.3748646,
@@ -3769,10 +3768,10 @@
     "semantic_hash": "be40709c40064a337747d65b31c7c0f4"
   },
   "crates/mumina-server/tests/server/moderation.rs": {
-    "mtime": 1798566225.7464552,
-    "seen": 1798567709.6640234,
-    "ast_hash": "3924e81d59610224a3e0fd5bf9848c41",
-    "semantic_hash": "3924e81d59610224a3e0fd5bf9848c41"
+    "mtime": 1798911361.2351582,
+    "seen": 1798919035.9520986,
+    "ast_hash": "1ba850b03d5610eb2570492126eda7f2",
+    "semantic_hash": ""
   },
   "graphify-out/memory/query_20261228_234408_abd8136d_how_do_i_inspect_in_flight_media_usage_safely.md": {
     "mtime": 1798546352.8472157,
@@ -5187,9 +5186,9 @@
     "semantic_hash": ""
   },
   "site/index.html": {
-    "mtime": 1798724573.982188,
-    "seen": 1798724757.1247945,
-    "ast_hash": "308f5e938b4c267fc3cfa4f93d03a102",
+    "mtime": 1798918597.2272167,
+    "seen": 1798919035.9524252,
+    "ast_hash": "0dfd8373f1df570b17b654c6e0967f83",
     "semantic_hash": ""
   },
   "site/assets/carbon.svg": {
@@ -5835,10 +5834,10 @@
     "semantic_hash": "193eff007693c2f86d00b6f31a649ec0"
   },
   "crates/mumina-update/src/control.rs": {
-    "mtime": 1798907452.2413065,
-    "seen": 1798908120.361025,
-    "ast_hash": "7cdaa1d21f166ae27f9b08dc88ee58fd",
-    "semantic_hash": "7cdaa1d21f166ae27f9b08dc88ee58fd"
+    "mtime": 1798911346.9808476,
+    "seen": 1798919035.9521337,
+    "ast_hash": "2fcc634ca5cf29fc0864bd8a34f86264",
+    "semantic_hash": ""
   },
   "crates/mumina-update/tests/client.rs": {
     "mtime": 1798909038.2318354,
@@ -6477,10 +6476,10 @@
     "semantic_hash": "6a8a23eb57edfe5ffa99af0f9486c6a5"
   },
   "apps/desktop/src/arcade/game.rs": {
-    "mtime": 1798907240.7819462,
-    "seen": 1798908120.3342297,
-    "ast_hash": "5a81dfcec097d68cce93621e350fe8b9",
-    "semantic_hash": "5a81dfcec097d68cce93621e350fe8b9"
+    "mtime": 1798918200.0071673,
+    "seen": 1798919035.951439,
+    "ast_hash": "82bacc9a1653c8fd2eeb37c4161b1528",
+    "semantic_hash": ""
   },
   "apps/desktop/src/arcade/keys.rs": {
     "mtime": 1798704144.2062633,
@@ -6531,10 +6530,10 @@
     "semantic_hash": "7cc7ce53330d3f66987e1048466f7c86"
   },
   "crates/mumina-arcade-client/src/files.rs": {
-    "mtime": 1798907452.2493067,
-    "seen": 1798908120.3419206,
-    "ast_hash": "062636af1b3a7c25981512e9dc5967a9",
-    "semantic_hash": "062636af1b3a7c25981512e9dc5967a9"
+    "mtime": 1798918200.0031674,
+    "seen": 1798919035.951656,
+    "ast_hash": "ca7b1dc8dd0b9d35aca671f06461ac00",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-client/src/legacy.rs": {
     "mtime": 1798704144.20918,
@@ -6543,10 +6542,10 @@
     "semantic_hash": "a15c1e2cf944ac905a0cc69daa378fc7"
   },
   "crates/mumina-arcade-client/src/lib.rs": {
-    "mtime": 1798907252.5552268,
-    "seen": 1798908120.3419816,
-    "ast_hash": "3253debea04bc9609270cdbb4593a391",
-    "semantic_hash": "3253debea04bc9609270cdbb4593a391"
+    "mtime": 1798918187.8118942,
+    "seen": 1798919035.951658,
+    "ast_hash": "cead3d85a3892947bb2d101ee82db740",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-client/src/lobby.rs": {
     "mtime": 1798907252.5522265,
@@ -6555,16 +6554,16 @@
     "semantic_hash": "6475b8d61c32fd3265865e7aeac35ace"
   },
   "crates/mumina-arcade-client/src/play.rs": {
-    "mtime": 1798907252.560227,
-    "seen": 1798908120.3420224,
-    "ast_hash": "6b49cf6893404e824cca1b3c6a143e6c",
-    "semantic_hash": "6b49cf6893404e824cca1b3c6a143e6c"
+    "mtime": 1798918199.9991672,
+    "seen": 1798919035.9516592,
+    "ast_hash": "b7182fdea0fbc238e6ae1a069d067516",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-client/src/runner.rs": {
-    "mtime": 1798907252.566227,
-    "seen": 1798908120.342043,
-    "ast_hash": "150c8e6859b41b55ed78b1ce309265c0",
-    "semantic_hash": "150c8e6859b41b55ed78b1ce309265c0"
+    "mtime": 1798918187.8178942,
+    "seen": 1798919035.9516604,
+    "ast_hash": "0090aa91cbf57813e65d147b6f81f316",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-client/src/sound.rs": {
     "mtime": 1798907252.563227,
@@ -6591,16 +6590,16 @@
     "semantic_hash": "85eb64e113de3f39b0b198f758599ce0"
   },
   "crates/mumina-arcade-gpu/src/lib.rs": {
-    "mtime": 1798907234.5787961,
-    "seen": 1798908120.342181,
-    "ast_hash": "bcaff77cb3e43d41bf006239837d5018",
-    "semantic_hash": "bcaff77cb3e43d41bf006239837d5018"
+    "mtime": 1798918187.8238945,
+    "seen": 1798919035.951665,
+    "ast_hash": "ffa201db4bed782a5044e1fc0dd09d96",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-gpu/src/picture.rs": {
-    "mtime": 1798907234.571796,
-    "seen": 1798908120.342201,
-    "ast_hash": "fe1373c485b91613e9afdb4039f5de80",
-    "semantic_hash": "fe1373c485b91613e9afdb4039f5de80"
+    "mtime": 1798918187.8208945,
+    "seen": 1798919035.9516656,
+    "ast_hash": "8b82ab877a512d8d51662a8da6bd59b2",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-host/Cargo.toml": {
     "mtime": 1798704144.209478,
@@ -6609,10 +6608,10 @@
     "semantic_hash": "e5e9f6072a35dd5bf1c8154f9ad47b1f"
   },
   "crates/mumina-arcade-host/src/lib.rs": {
-    "mtime": 1798710170.1814086,
-    "seen": 1798908120.3422577,
-    "ast_hash": "e56ab076a01fb1934c1f763bfd5894e6",
-    "semantic_hash": "e56ab076a01fb1934c1f763bfd5894e6"
+    "mtime": 1798918187.8058941,
+    "seen": 1798919035.951668,
+    "ast_hash": "dfc9bfbc54bf4fa0cbedfa7ce29f459e",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade-host/src/limits.rs": {
     "mtime": 1798907216.301344,
@@ -6837,10 +6836,10 @@
     "semantic_hash": "c460e39b75abd79358643b6cd869fce7"
   },
   "crates/mumina-arcade-tool/src/trial.rs": {
-    "mtime": 1798704144.2116861,
-    "seen": 1798704323.8813198,
-    "ast_hash": "69bb76d2b7b253392fec52ffac81afae",
-    "semantic_hash": "69bb76d2b7b253392fec52ffac81afae"
+    "mtime": 1798918332.3011305,
+    "seen": 1798919035.951707,
+    "ast_hash": "343f66552c3ee91001f2690b9a198cb4",
+    "semantic_hash": ""
   },
   "crates/mumina-arcade/Cargo.toml": {
     "mtime": 1798704144.2116861,
@@ -6981,39 +6980,39 @@
     "semantic_hash": ""
   },
   "site/assets/dogfight-day.webp": {
-    "mtime": 1798723841.5306423,
-    "seen": 1798724757.1249652,
-    "ast_hash": "ee0b4a6e40f2db6ec06fedd7b215314b",
+    "mtime": 1798918216.480007,
+    "seen": 1798919035.9526186,
+    "ast_hash": "12b8e0537b394c851e5482870398381e",
     "semantic_hash": ""
   },
   "site/assets/dogfight-kill.webp": {
-    "mtime": 1798723842.5576665,
-    "seen": 1798724757.124966,
-    "ast_hash": "05d37515be366278586bf684c15cdcc9",
+    "mtime": 1798918216.4849238,
+    "seen": 1798919035.9526203,
+    "ast_hash": "4f6571bb9ca27d93608b0d68d6050155",
     "semantic_hash": ""
   },
   "site/assets/dogfight-missile.webp": {
-    "mtime": 1798723842.3716621,
-    "seen": 1798724757.1249666,
-    "ast_hash": "c8b18c804457d1f0b3121bb4aa3d1601",
+    "mtime": 1798918216.4838233,
+    "seen": 1798919035.9526215,
+    "ast_hash": "3db85936349a6be42845a4386df26f96",
     "semantic_hash": ""
   },
   "site/assets/dogfight-night.webp": {
-    "mtime": 1798723841.983653,
-    "seen": 1798724757.124967,
-    "ast_hash": "ea1d9aec00bed43c70b4322b4e9177e2",
+    "mtime": 1798918216.4818776,
+    "seen": 1798919035.952624,
+    "ast_hash": "2e5ad4efd9515a83f6c1f1bea89d78ee",
     "semantic_hash": ""
   },
   "site/assets/dogfight-storm.webp": {
-    "mtime": 1798723842.1826577,
-    "seen": 1798724757.124968,
-    "ast_hash": "1c4d3cb0fbdb5e364a7e5bf6e86e2437",
+    "mtime": 1798918216.4829755,
+    "seen": 1798919035.952625,
+    "ast_hash": "1c1d30c72ce01d6fff954000a557305f",
     "semantic_hash": ""
   },
   "site/assets/dogfight-sunset.webp": {
-    "mtime": 1798723841.765648,
-    "seen": 1798724757.1249688,
-    "ast_hash": "be5373fd70ab8b00798b9445885a09b7",
+    "mtime": 1798918216.4810102,
+    "seen": 1798919035.9526267,
+    "ast_hash": "4c27b2915e0596f3f6252c48a74e4437",
     "semantic_hash": ""
   },
   "site/assets/draw.webp": {
@@ -7089,21 +7088,57 @@
     "semantic_hash": ""
   },
   "site/assets/dogfight-av1.mp4": {
-    "mtime": 1798723841.166872,
-    "seen": 1798908120.3659832,
-    "ast_hash": "759b03ff641f976020c35f8592f957ed",
-    "semantic_hash": "759b03ff641f976020c35f8592f957ed"
+    "mtime": 1798918581.1553411,
+    "seen": 1798919035.9526665,
+    "ast_hash": "a9c651ebf2e10661465825b57adad55e",
+    "semantic_hash": ""
   },
   "site/assets/dogfight.mp4": {
-    "mtime": 1798723828.638338,
-    "seen": 1798908120.3660028,
-    "ast_hash": "7ec44289cb89514fdf548fe1c6534f04",
-    "semantic_hash": "7ec44289cb89514fdf548fe1c6534f04"
+    "mtime": 1798918570.1288428,
+    "seen": 1798919035.9526675,
+    "ast_hash": "9792cf4c608f1385f484d37360b67535",
+    "semantic_hash": ""
   },
   "crates/mumina-delta/src/sign.rs": {
     "mtime": 1798909024.1965764,
     "seen": 1798909342.190389,
     "ast_hash": "1f2d936e7012d8c4ca8acd0721a13fa2",
     "semantic_hash": "1f2d936e7012d8c4ca8acd0721a13fa2"
+  },
+  "docs/release-notes/v10.6.2.md": {
+    "mtime": 1798909858.022715,
+    "seen": 1798919035.952353,
+    "ast_hash": "fa6d6f44d9e2418cc0dba60852295ff9",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-aavasaksa.webp": {
+    "mtime": 1798918216.488591,
+    "seen": 1798919035.9526174,
+    "ast_hash": "664ba6fffa0497f0f36e9bc10a879b22",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-mist.webp": {
+    "mtime": 1798918216.4869797,
+    "seen": 1798919035.9526227,
+    "ast_hash": "8f1efe1fa3952da4c4dac308e2e44999",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-toholampi.webp": {
+    "mtime": 1798918216.48778,
+    "seen": 1798919035.9526277,
+    "ast_hash": "01f7ce90019389d9bcc3b9382d3ea6a0",
+    "semantic_hash": ""
+  },
+  "site/assets/dogfight-winter.webp": {
+    "mtime": 1798918216.485844,
+    "seen": 1798919035.952629,
+    "ast_hash": "5b5b9745cc1417b9e884eb5efc2bfa25",
+    "semantic_hash": ""
+  },
+  "docs/release-notes/v10.6.3.md": {
+    "mtime": 1798919146.6857204,
+    "seen": 1798919260.5840366,
+    "ast_hash": "aef31f9c7d5e5091f1b45d9df69250da",
+    "semantic_hash": ""
   }
 }

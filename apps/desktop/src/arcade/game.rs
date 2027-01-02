@@ -168,6 +168,7 @@ impl GameUi {
             }
             Surface::Main(window) => {
                 state.set_phase(GamePhase::None);
+                state.set_icon(Image::default());
                 #[cfg(target_os = "android")]
                 {
                     super::touch::set(None);

@@ -40,6 +40,11 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
+    pub(crate) fn clear(&mut self) {
+        self.waiting.clear();
+        self.spare.clear();
+    }
+
     pub(crate) fn waiting_bytes(&self) -> u64 {
         self.waiting
             .iter()

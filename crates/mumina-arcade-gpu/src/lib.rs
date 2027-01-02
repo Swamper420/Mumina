@@ -199,6 +199,15 @@ impl Gpu {
     }
 }
 
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        self.things.clear();
+        self.pictures.clear();
+        self.reads.clear();
+        self.device.destroy();
+    }
+}
+
 fn fail(failure: &Failure, message: String) {
     failure
         .lock()
